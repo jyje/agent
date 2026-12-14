@@ -1,0 +1,22 @@
+[project]
+name = "agent-workbench-core"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.28,<1",
+  "httpx2>=2,<3",
+  "opentelemetry-api>=1,<2",
+  "pydantic>=2,<3",
+  "deepagents>=0.4,<1",
+  "langchain>=1,<2",
+  "langchain-anthropic>=1,<2",
+  "langchain-core>=1,<2",
+  "langchain-openai>=1.8.8,<2",
+  "langchain-nvidia-ai-endpoints>=1,<2",
+  "langchain-openrouter>=0.1,<2",
+  "langgraph>=1,<2",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"

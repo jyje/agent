@@ -1,0 +1,197 @@
+"""Deterministic LangChain chat model for examples and offline tests."""
+
+import asyncio
+import json
+import re
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import PositiveInt
+
+
+@dataclass(frozen=True)
+class FakeRule:
+    """Match the latest message by role and regular expression, in declaration order."""
+
+    pattern: str
+    reply: str = ""
+    role: Literal["human", "tool"] = "human"
+    tool: str | None = None
+    arguments: str = "{}"
+
+
+WORKFLOW_PROMPT = r"^Plan and run (?:a text|an AI) review:\s*(.+)$"
+WORKFLOW_TITLES = ["Normalize text", "Count words", "Format uppercase", "Collect results"]
+
+DEFAULT_RULES = (
+    FakeRule(r"^Workflow brief: (.+?)\n", "{1}"),
+    FakeRule(r"^Review for clarity: (.+)$", "Try a more direct instruction: “{1}” Add a clear owner and deadline."),
+    FakeRule(r"^Plan and run an AI review:", tool="write_todos", arguments=json.dumps({
+        "todos": [{"content": title, "status": "pending"} for title in
+                  ["Normalize text", "Count words", "AI review", "Collect results"]],
+    })),
+    FakeRule(WORKFLOW_PROMPT, tool="write_todos", arguments=json.dumps({
+        "todos": [{"content": title, "status": "pending"} for title in WORKFLOW_TITLES],
+    })),
+    FakeRule(r"^remember this document title: (.+)$", "I’ll use the document title **{1}** in the next step."),
+    FakeRule(r"^Review this draft excerpt and count its words: (.+)$",
+             tool="count_words", arguments='{"text":"{1}"}'),
+    FakeRule(r"^plan a documentation update[.!]?$", tool="write_todos", arguments=json.dumps({
+        "todos": [
+            {"content": "Review the current docs", "status": "in_progress"},
+            {"content": "Draft updates", "status": "pending"},
+            {"content": "Check the changes", "status": "pending"},
+        ],
+    })),
+    FakeRule(r"^Review the task dependencies for the deployment guide\.$",
+             "The draft updates and link checks can run after the review. Final verification waits for both."),
+    FakeRule(r"^Updated todo list", "I added the documentation tasks to the plan.", role="tool"),
+    FakeRule(r"count(?: the)? words(?: in|:)?\s+(.+)", tool="count_words", arguments='{"text":"{1}"}'),
+    FakeRule(r"^(\d+)$", "Word count: {1}.", role="tool"),
+    FakeRule(r"^(hello|hi)[!.]?$", "Hello! This is a local FakeLLM response."),
+)
+
+
+class FakeLLM(BaseChatModel):
+    rules: tuple[FakeRule, ...] = DEFAULT_RULES
+    fallback: str = "FakeLLM received your message."
+    chunk_size: PositiveInt = 8
+    latency: float = 0
+    tokens_per_second: PositiveInt = 200
+    bound_tools: frozenset[str] = frozenset()
+
+    @property
+    def _llm_type(self) -> str:
+        return "workbench-fake"
+
+    def bind_tools(self, tools, **kwargs):
+        definitions = [convert_to_openai_tool(tool) for tool in tools]
+        names = frozenset(item["function"]["name"] for item in definitions if "function" in item)
+        return self.model_copy(update={"bound_tools": names})
+
+    @staticmethod
+    def _expand(template: str, match: re.Match, *, json_value: bool = False) -> str:
+        def replace(reference: re.Match) -> str:
+            value = match[int(reference[1])] or ""
+            return json.dumps(value)[1:-1] if json_value else value
+
+        return re.sub(r"\{(\d+)\}", replace, template)
+
+    def _reply(self, messages: list[BaseMessage], stop: list[str] | None) -> AIMessage:
+        latest = messages[-1]
+        reply = self.fallback
+        if latest.type == "tool" and latest.name == "write_todos" and "propose_workflow" in self.bound_tools:
+            prompt = next((message.text for message in reversed(messages) if message.type == "human"), "")
+            if match := re.match(WORKFLOW_PROMPT, prompt, flags=re.IGNORECASE | re.DOTALL):
+                return AIMessage(content="", tool_calls=[{
+                    "id": f"fake-{len(messages)}-propose_workflow",
+                    "name": "propose_workflow",
+                    "args": {"steps": [
+                        {"todo_index": 0, "handler": "normalize_text", "text": match[1]},
+                        {"todo_index": 1, "handler": "count_words", "depends_on": [0]},
+                        {"todo_index": 2, "handler": "llm_review" if prompt.lower().startswith("plan and run an ai") else "uppercase", "depends_on": [0]},
+                        {"todo_index": 3, "handler": "collect", "depends_on": [1, 2]},
+                    ]},
+                }])
+        if latest.type == "tool" and latest.name == "propose_workflow":
+            return AIMessage(content="The text review plan is ready. Approve it to run the four tasks.")
+        if latest.type == "human" and latest.text.startswith("Suggest an update plan based on the draft review"):
+            review = next((message.text for message in reversed(messages[:-1])
+                           if message.type == "tool" and message.text.isdigit()), "")
+            if not review:
+                return AIMessage(content="Please review the draft excerpt first.")
+            return AIMessage(content=(
+                f"The reviewed excerpt has {review} words. I suggest three steps:\n\n"
+                "1. Review the deployment instructions.\n"
+                "2. Draft clearer local and LAN setup steps.\n"
+                "3. Verify the changes from a second device."
+            ))
+        if latest.type == "human" and latest.text in (
+            "Create a to-do list for the document we discussed.",
+            "Mark the first task in that list complete and start the second.",
+        ) and "write_todos" in self.bound_tools:
+            title = next((message.text.partition(": ")[2] for message in reversed(messages[:-1])
+                          if message.type == "human" and message.text.lower().startswith("remember this document title: ")), "")
+            if not title:
+                return AIMessage(content="Please provide a document title first.")
+            if latest.text.startswith("Mark"):
+                previous_plan = next((
+                    call["args"]["todos"]
+                    for message in reversed(messages[:-1]) if isinstance(message, AIMessage)
+                    for call in message.tool_calls if call["name"] == "write_todos" and "todos" in call["args"]
+                ), [])
+                if len(previous_plan) < 2:
+                    return AIMessage(content="Create the to-do list first.")
+                todos = [
+                    {**todo, "status": "completed" if index == 0 else "in_progress" if index == 1 else todo["status"]}
+                    for index, todo in enumerate(previous_plan)
+                ]
+            else:
+                todos = [
+                    {"content": f"Review {title}", "status": "in_progress"},
+                    {"content": f"Draft updates to {title}", "status": "pending"},
+                    {"content": "Check the rollout links", "status": "pending"},
+                    {"content": "Check the changes", "status": "pending"},
+                ]
+            return AIMessage(content="", tool_calls=[{
+                "id": f"fake-{len(messages)}-write_todos", "name": "write_todos",
+                "args": {"todos": todos},
+            }])
+        for rule in self.rules:
+            if latest.type != rule.role or (rule.tool and rule.tool not in self.bound_tools):
+                continue
+            match = re.search(rule.pattern, latest.text, flags=re.IGNORECASE | re.DOTALL)
+            if not match:
+                continue
+            reply = self._expand(rule.reply, match)
+            if rule.tool:
+                return AIMessage(content=reply, tool_calls=[{
+                    "name": rule.tool,
+                    "args": json.loads(self._expand(rule.arguments, match, json_value=True)),
+                    "id": f"fake-{len(messages)}-{rule.tool}",
+                }])
+            break
+
+        end = min((pos for word in stop or [] if (pos := reply.find(word)) >= 0), default=len(reply))
+        return AIMessage(content=reply[:end])
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        if messages[-1].text.startswith("Review for clarity: "):
+            # Give the offline example a visible inference interval.
+            await asyncio.sleep(2.5)
+        elif self.latency:
+            await asyncio.sleep(self.latency)
+        return self._generate(messages, stop, **kwargs)
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs: Any) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=self._reply(messages, stop))])
+
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs: Any) -> Iterator[ChatGenerationChunk]:
+        reply = self._reply(messages, stop)
+        for start in range(0, len(reply.text), self.chunk_size):
+            yield ChatGenerationChunk(message=AIMessageChunk(content=reply.text[start:start + self.chunk_size]))
+        if reply.tool_calls or not reply.text:
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[
+                {"name": call["name"], "args": json.dumps(call["args"]), "id": call["id"], "index": index}
+                for index, call in enumerate(reply.tool_calls)
+            ]))
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
+        if self.latency:
+            await asyncio.sleep(self.latency)
+        # Approximate tokens locally without downloading a tokenizer. Pace to a deadline
+        # so chunk processing time is included in the budget.
+        clock = asyncio.get_running_loop()
+        deadline = clock.time()
+        for chunk in self._stream(messages, stop, **kwargs):
+            if self.latency:
+                text = chunk.message.text
+                tokens = sum(0.25 if char.isascii() else 1 for char in text)
+                deadline += tokens / self.tokens_per_second
+                await asyncio.sleep(max(0, deadline - clock.time()))
+            yield chunk

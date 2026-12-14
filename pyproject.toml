@@ -1,0 +1,32 @@
+[project]
+name = "agent-workbench"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "agent-workbench-core",
+  "fastapi>=0.115,<1",
+  "github-copilot-sdk==1.0.35",
+  "langgraph-sdk>=0.4.16,<0.5",
+  "opentelemetry-sdk>=1,<2",
+  "psycopg[binary,pool]>=3.2,<4",
+  "uvicorn>=0.34,<1",
+]
+
+[dependency-groups]
+dev = ["agent-workbench-cli", "httpx>=0.28,<1", "pytest>=8,<10", "watchfiles>=1,<2"]
+notebooks = ["ipykernel>=6,<8", "jupyterlab>=4,<5", "nbclient>=0.10,<1"]
+observability = ["opentelemetry-sdk>=1,<2", "opentelemetry-exporter-otlp-proto-http>=1,<2"]
+sidecar = ["pyinstaller>=6,<7"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+agent-workbench-cli = { workspace = true }
+agent-workbench-core = { workspace = true }
+
+[tool.uv.workspace]
+members = ["core", "apps/cli"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

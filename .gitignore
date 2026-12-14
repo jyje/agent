@@ -1,0 +1,26 @@
+.venv/
+__pycache__/
+.env
+.env.local
+node_modules/
+.next/
+dist/
+target/
+gen/
+*.tsbuildinfo
+next-env.d.ts
+/apps/ui/tauri/src-tauri/binaries/
+
+.DS_Store
+/apps/ui/next/AGENTS.md
+.ipynb_checkpoints/
+.pytest_cache/
+/.langfuse-lab/
+
+# Private development inputs and local web diagnostics
+/.codex-attachments/
+/.playwright-mcp/
+.env.*
+!.env.example
+*.pem
+*.key
