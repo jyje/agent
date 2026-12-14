@@ -1,0 +1,231 @@
+import { EventSource } from "eventsource";
+import type { components } from "./schema.js";
+
+type Snapshot = components["schemas"]["Snapshot"];
+type OptionalDetails = "trace_id" | "provider" | "model_label" | "model_activity" | "workflow_brief" | "workflow_execution" | "workflow_results" | "workflow_tasks" | "workflow_plan" | "todos" | "tool_results" | "workflow_logs" | "workflow_draft" | "workflow_nodes" | "workflow_artifacts";
+export type Run = Required<Omit<Snapshot, OptionalDetails>> & Pick<Snapshot, OptionalDetails>;
+export type Kind = Run["kind"];
+export type WorkflowExecution = components["schemas"]["WorkflowExecution"];
+export type WorkflowPlanUpdate = components["schemas"]["WorkflowPlanUpdate"];
+export type WorkflowTask = components["schemas"]["WorkflowTask"];
+export type Status = Run["status"];
+
+export function latestTaskRun(items: readonly Run[]) {
+  let latest: Run | undefined;
+  for (let index = items.length - 1; index >= 0; index--) {
+    const run = items[index];
+    if (!latest && (run.workflow_tasks != null || run.todos != null)) {
+      latest = run;
+      if (run.workflow_execution || !run.workflow_tasks?.length) return run;
+    }
+    const tasks = latest?.workflow_tasks;
+    if (latest && tasks && run.thread_id === latest.thread_id &&
+        run.workflow_execution && run.status === "completed" &&
+        run.workflow_plan?.plan_revision === latest.workflow_plan?.plan_revision &&
+        run.workflow_tasks?.length === tasks.length &&
+        run.workflow_tasks.every((task, offset) =>
+          task.task_id === tasks[offset].task_id && task.content === tasks[offset].content &&
+          task.status === tasks[offset].status)) {
+      return run;
+    }
+  }
+  return latest;
+}
+
+export function workflowApprovalText(run: Run) {
+  const execution = run.workflow_execution;
+  if (!execution) return run.approval ?? "";
+  const steps = execution.tasks.map(task => {
+    const step = execution.steps[task.task_id];
+    const inputs = step.inputs && Object.keys(step.inputs).length ? ` ${JSON.stringify(step.inputs)}` : "";
+    return `• ${task.content} (${step.handler})${inputs}`;
+  });
+  return [run.approval, ...steps].join("\n");
+}
+
+export const isTerminal = (status: Status) => status !== "running" && status !== "waiting";
+
+export type ModelChoice = "fake" | "none" | "server" | "openai" | "nim" | "copilot" | "codex";
+export function canEnterKey() {
+  return window.isSecureContext || location.protocol === "tauri:";
+}
+
+export function workflowProgress(run: Run, labels?: { waiting: string; reviewing: string; summarizing: string }) {
+  const states = Object.values(run.workflow_nodes ?? {});
+  const done = states.filter(state => state === "done").length;
+  const count = run.workflow_execution ? `${done} / ${states.length}` : "";
+  const activity = run.model_activity === "Reviewing text" ? labels?.reviewing || run.model_activity
+    : run.model_activity === "Writing progress update" ? labels?.summarizing || run.model_activity
+    : run.model_activity || (run.status === "waiting" ? labels?.waiting || "Awaiting approval" : "");
+  return [run.model_label, count, activity].filter(Boolean).join(" · ");
+}
+
+export function createClient(baseUrl: string, token?: string, initial: ModelChoice = "server") {
+  let choice = initial;
+  let key = "";
+  let model = "";
+  const base = baseUrl.replace(/\/$/, "");
+  const authorization = token ? { Authorization: `Bearer ${token}` } : undefined;
+  async function request(path: string, body?: object): Promise<Run> {
+    const modelHeaders: Record<string, string> = {};
+    if (choice !== "server" && (path === "/runs" || path.endsWith("/resume"))) {
+      modelHeaders["X-Orbit-Provider"] = choice;
+      if (key) modelHeaders["X-Orbit-Key"] = key;
+      if (model) modelHeaders["X-Orbit-Model"] = model;
+    }
+    const response = await fetch(base + path, body === undefined ? { headers: authorization } : {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", ...authorization, ...modelHeaders },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(typeof error.detail === "string" ? error.detail : `HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
+  return {
+    configure(next: ModelChoice, secret: string, name = "") {
+      choice = next;
+      key = secret.trim();
+      model = name;
+    },
+    create: (kind: Kind, prompt: string, thread_id?: string, request_id?: string, plan?: { workflow_plan_update?: WorkflowPlanUpdate; workflow_tasks?: WorkflowTask[]; workflow_execution?: WorkflowExecution }) =>
+      request("/runs", { kind, prompt, thread_id, request_id, ...plan }),
+    read: (id: string) => request(`/runs/${id}`),
+    resume: (id: string, approved: boolean) => request(`/runs/${id}/resume`, { approved }),
+    cancel: (id: string) => request(`/runs/${id}/cancel`, {}),
+    subscribe(id: string, update: (run: Run) => void, onConnection: (connected: boolean) => void, afterRevision?: number) {
+      const source = new EventSource(`${base}/runs/${id}/events`, {
+        fetch: (input, init) => {
+          const headers = new Headers(init?.headers);
+          if (token) headers.set("Authorization", `Bearer ${token}`);
+          if (afterRevision !== undefined && !headers.has("Last-Event-ID")) {
+            headers.set("Last-Event-ID", String(afterRevision));
+          }
+          return fetch(input, { ...init, headers });
+        },
+      });
+      source.onopen = () => onConnection(true);
+      source.onerror = () => onConnection(false);
+      source.onmessage = ({ data }) => {
+        const run: Run = JSON.parse(data);
+        update(run);
+        if (isTerminal(run.status)) source.close();
+      };
+      return () => source.close();
+    },
+  };
+}
+
+export interface WorkbenchState {
+  run?: Run;
+  history: Run[];
+  busy: boolean;
+  connected: boolean;
+  error: string;
+}
+
+export function createWorkbench(baseUrl: string, update: (state: WorkbenchState) => void, token?: string, initial: ModelChoice = "server") {
+  const client = createClient(baseUrl, token, initial);
+  let state: WorkbenchState = { history: [], busy: false, connected: true, error: "" };
+  let unsubscribe: (() => void) | undefined;
+  let frame: ReturnType<typeof setTimeout> | undefined;
+  const pending: Run[] = [];
+
+  function publish(changes: Partial<WorkbenchState>) {
+    state = { ...state, ...changes };
+    update(state);
+  }
+
+  function accept(run: Run) {
+    if (state.run?.id === run.id && state.run.revision >= run.revision) return;
+    publish({ run });
+  }
+
+  function presentFrame() {
+    const next = pending.shift();
+    if (!next) {
+      frame = undefined;
+      return;
+    }
+    accept(next);
+    frame = setTimeout(presentFrame, 100);
+  }
+
+  function streamUpdate(run: Run) {
+    // Make bursts of real SSE transitions visible without delaying a lone update.
+    if (run.workflow_execution && run.status !== "waiting" && !run.model_activity && !run.workflow_brief &&
+        typeof window !== "undefined") {
+      pending.push(run);
+      if (frame === undefined) presentFrame();
+    } else {
+      accept(run);
+    }
+  }
+
+  function unwatch() {
+    unsubscribe?.();
+    unsubscribe = undefined;
+    clearTimeout(frame);
+    frame = undefined;
+    pending.length = 0;
+  }
+
+  function watch(run: Run) {
+    unwatch();
+    publish({ run, connected: true });
+    if (!isTerminal(run.status)) {
+      unsubscribe = client.subscribe(run.id, streamUpdate, connected => publish({ connected }), run.revision);
+    }
+  }
+
+  async function perform(action: () => Promise<void>) {
+    if (state.busy) return;
+    publish({ busy: true, error: "" });
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      publish({ error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      publish({ busy: false });
+    }
+  }
+
+  return {
+    configure: client.configure,
+    start: (kind: Kind, prompt: string) => perform(async () => {
+      const previous = state.run;
+      const continuation = kind === "chat" && previous?.kind === "chat" &&
+        (previous.status === "completed" || (previous.workflow_execution && isTerminal(previous.status)))
+        ? previous : undefined;
+      const run = await client.create(kind, prompt, continuation?.thread_id);
+      publish({ history: continuation ? [...state.history, continuation] : [] });
+      watch(run);
+    }),
+    load: (id: string, prior: string[] = []) => perform(async () => {
+      const run = await client.read(id);
+      const history = await Promise.all(prior.map(other => client.read(other)));
+      publish({ history: history.filter(item => item.thread_id === run.thread_id) });
+      watch(run);
+    }),
+    decide: (approved: boolean) => perform(async () => {
+      if (state.run) accept(await client.resume(state.run.id, approved));
+    }),
+    cancel: () => perform(async () => {
+      if (state.run) accept(await client.cancel(state.run.id));
+    }),
+    reset() {
+      if (state.busy) return;
+      unwatch();
+      publish({ run: undefined, history: [], connected: true, error: "" });
+    },
+    close() {
+      unwatch();
+      client.configure("fake", "");
+    },
+  };
+}

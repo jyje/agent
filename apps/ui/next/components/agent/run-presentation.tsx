@@ -1,0 +1,190 @@
+"use client";
+
+import { useCopy } from "./copy";
+
+import { Fragment } from "react";
+import { AlertCircle, GitBranch, ShieldCheck, Wrench } from "lucide-react";
+import Markdown from "react-markdown";
+import { workflowProgress, workflowApprovalText, type Run } from "@workbench/api-client";
+import { copy, type Copy } from "@workbench/design-tokens/locale";
+import { Feedback, type Controls } from "./model-settings";
+import { liveWorkflow } from "@workbench/design-tokens/workflow";
+import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
+import { WorkflowDag } from "@/components/agent/workflow-dag";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import { Button } from "@/components/ui/button";
+import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { Message, MessageContent } from "@/components/ui/message";
+import {
+  MessageScroller, MessageScrollerButton, MessageScrollerContent,
+  MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
+} from "@/components/ui/message-scroller";
+import { Spinner } from "@/components/ui/spinner";
+import {
+  Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
+  TraceIcon, TraceLine, TraceTitle,
+} from "@/components/ui/trace";
+
+export function RunStatus({ status, t = copy("en", "next") }: { t?: Copy; status: Run["status"] }) {
+  return (
+    <Badge variant={status === "failed" ? "destructive" : status === "waiting" ? "secondary" : "outline"} role="status">
+      {t[status]}
+    </Badge>
+  );
+}
+
+export function RunFeedback({ error, reconnecting }: { error?: string | null; reconnecting?: boolean }) {
+  const t = useCopy();
+  return (
+    <>
+      {error && (
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {reconnecting && (
+        <Alert role="status">
+          <Spinner />
+          <AlertDescription>{t.reconnect}</AlertDescription>
+        </Alert>
+      )}
+    </>
+  );
+}
+
+function revealApproval(section: HTMLElement | null) {
+  section?.scrollIntoView({ block: "nearest" });
+}
+
+export function Confirmation({ t, draft, title = "Review draft", busy, blockApproval, onDecide }: {
+  t: Copy;
+  draft: string;
+  title?: string;
+  busy?: boolean;
+  blockApproval?: boolean;
+  onDecide: (approved: boolean) => void;
+}) {
+  return (
+    <section aria-label="Approval requested" ref={revealApproval}>
+      <Item variant="outline" size="sm" className="bg-card">
+        <ItemMedia variant="icon"><ShieldCheck aria-hidden="true" /></ItemMedia>
+        <ItemContent className="min-w-0 basis-40">
+          <ItemTitle>{title}</ItemTitle>
+          <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{draft}</p>
+        </ItemContent>
+        <ItemActions>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => onDecide(false)}>{t.reject}</Button>
+          <Button size="sm" disabled={busy || blockApproval} onClick={() => onDecide(true)}>{t.approve}</Button>
+        </ItemActions>
+      </Item>
+    </section>
+  );
+}
+
+export function PipelineProgress({ run, t }: { run?: Run; t: Copy }) {
+  return (
+    <section aria-label="Workflow progress" className="space-y-3">
+      <h2 className="flex items-center gap-2 text-sm font-semibold"><GitBranch className="size-4" /> {t.workflowSteps}</h2>
+      <WorkflowDag graph={liveWorkflow(run)} />
+    </section>
+  );
+}
+
+export function ToolTrace({ tools, results, prefix = "Ran" }: { prefix?: string; tools: string[]; results?: string[] }) {
+  return (
+    <Trace className="min-w-0 max-w-full touch-manipulation" aria-label="Tools used">
+      {tools.map((tool, index) => {
+        const key = `${tool}-${index}`;
+        const output = results?.[index];
+        const line = (
+          <TraceLine key={key}>
+            <TraceIcon><Wrench /></TraceIcon>
+            <TraceTitle>{prefix} {tool}</TraceTitle>
+          </TraceLine>
+        );
+        if (output === undefined) return line;
+        return (
+          <TraceCollapsible key={key}>
+            <TraceCollapsibleTrigger className="touch-manipulation" onDoubleClick={event => event.preventDefault()}>
+              {line}
+            </TraceCollapsibleTrigger>
+            <TraceCollapsibleContent>
+              <CodeBlock size="sm">
+                <CodeBlockContent wrap className="max-h-64 break-all">{output || "(empty)"}</CodeBlockContent>
+              </CodeBlock>
+            </TraceCollapsibleContent>
+          </TraceCollapsible>
+        );
+      })}
+    </Trace>
+  );
+}
+
+export function RunConversation({ controls, items, busy, onDecide, showRunId = true }: {
+  controls?: Controls;
+  items: Run[];
+  busy?: boolean;
+  onDecide: (approved: boolean) => void;
+  showRunId?: boolean;
+}) {
+  const t = controls?.t ?? copy("en", "next");
+  return (
+    <MessageScrollerProvider autoScroll>
+      <MessageScroller>
+        <MessageScrollerViewport>
+          <MessageScrollerContent aria-label="Conversation" className="mx-auto max-w-3xl gap-5 px-5 py-6 sm:px-8">
+            {items.map(item => (
+              <Fragment key={item.id}>
+                <MessageScrollerItem messageId={`${item.id}-user`}>
+                  <Message align="end"><MessageContent>
+                    <Bubble align="end" variant="muted">
+                      <BubbleContent className="whitespace-pre-wrap break-words">{item.prompt}</BubbleContent>
+                    </Bubble>
+                  </MessageContent></Message>
+                </MessageScrollerItem>
+                <MessageScrollerItem messageId={`${item.id}-assistant`}>
+                  <Message><MessageContent className="w-full gap-3">
+                    <h3 className="text-sm font-semibold">
+                      {item.kind === "chat" ? t.chat : item.output ? t.result : t.pipeline}
+                    </h3>
+                    {!!item.tools.length && <ToolTrace prefix={t.tools} tools={item.tools} results={item.tool_results} />}
+                    {item.status === "running" && !item.output && (
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                        <Spinner /> {item.kind === "chat" ? t.preparing : t.running}
+                      </div>
+                    )}
+                    {item.output && (item.kind === "chat"
+                      ? <div className="workbench-markdown"><Markdown skipHtml>{item.output}</Markdown></div>
+                      : <p className="workbench-result whitespace-pre-wrap break-words">{item.output}</p>)}
+                    {item.model_label && (item.workflow_brief || item.kind === "pipeline") && (
+                      <div className="model-progress" role="status" data-active={!!item.model_activity}>
+                        <strong>{workflowProgress(item, t)}</strong>
+                        {item.workflow_brief && <p>{item.workflow_brief}</p>}
+                      </div>
+                    )}
+                    {item.error && <RunFeedback error={item.error} />}
+                    {item.status === "waiting" && (
+                      <Confirmation t={t} title={item.workflow_execution ? t.reviewPlan : t.draft}
+                        draft={workflowApprovalText(item)} busy={busy} blockApproval={!!controls?.ui.reconnect} onDecide={onDecide} />
+                    )}
+                    {controls && <Feedback run={item} controls={controls} />}
+                    {showRunId && !controls && (
+                      <details className="text-xs text-muted-foreground">
+                        <summary className="cursor-pointer">Run details</summary>
+                        <p className="mt-1 break-all font-mono">{item.id}</p>
+                      </details>
+                    )}
+                  </MessageContent></Message>
+                </MessageScrollerItem>
+              </Fragment>
+            ))}
+          </MessageScrollerContent>
+        </MessageScrollerViewport>
+        <MessageScrollerButton />
+      </MessageScroller>
+    </MessageScrollerProvider>
+  );
+}

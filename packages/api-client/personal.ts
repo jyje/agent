@@ -1,0 +1,332 @@
+import { canEnterKey, createWorkbench, isTerminal, type Kind, type ModelChoice, type Run, type WorkbenchState } from "./index";
+
+export const external = ["openai", "codex", "nim", "copilot"] as const;
+export type External = typeof external[number];
+export const names = { openai: "OpenAI", codex: "Codex", nim: "NVIDIA NIM", copilot: "GitHub Copilot",
+  fake: "FakeLLM", none: "No LLM", server: "Server default" };
+export type Model = { provider: ModelChoice; id: string; label: string };
+type Connection = { enabled: boolean; busy?: boolean; error?: string; code?: string; url?: string };
+type Session = { id: string; title: string; runs: string[] };
+type Rating = { value: number; sync: "local" | "sent" | "retry" };
+export type Span = {
+  id: string; name: string; parent?: string; duration_ms: number; failed: boolean;
+  inference?: { model: string; provider: string; input_tokens?: number; output_tokens?: number; characters?: number; tools: string[] };
+};
+export type Observation = { session: string; trace: string; spans: Span[] };
+
+export function spanTree(trace?: Observation) {
+  const spans = trace?.spans || [];
+  const children = new Map<string | undefined, Span[]>();
+  const ids = new Set(spans.map(s => s.id));
+  for (const span of spans) {
+    const key = span.parent && ids.has(span.parent) ? span.parent : undefined;
+    if (!children.has(key)) children.set(key, []);
+    children.get(key)!.push(span);
+  }
+  function visit(parent?: string, depth = 0): Array<Span & { depth: number }> {
+    return (children.get(parent) ?? []).flatMap(span => [
+      { ...span, depth }, ...visit(span.id, depth + 1),
+    ]);
+  }
+  return visit();
+}
+
+export async function copyDeviceCode(code: string, feedback: (copied: boolean | undefined) => void) {
+  try {
+    await navigator.clipboard.writeText(code);
+    feedback(true);
+  } catch {
+    feedback(false);
+  }
+  setTimeout(() => feedback(undefined), 2200);
+}
+
+export interface PersonalState {
+  model: Model;
+  models: Model[];
+  connections: Partial<Record<External, Connection>>;
+  sessions: Session[];
+  ratings: Record<string, Rating>;
+  observations: Record<string, Observation>;
+  locale: "en" | "ko";
+  server?: Record<Kind, "fake" | "live" | "none" | "server"> & { managed: boolean };
+  reconnect?: Model;
+  pending?: string;
+  error?: string;
+  traceError?: string;
+}
+const fake: Model = { provider: "fake", id: "", label: names.fake };
+const fixed: Model[] = [fake, { provider: "none", id: "", label: names.none }, { provider: "server", id: "", label: names.server }];
+export const defaults: PersonalState = { model: fake, models: fixed, connections: {}, sessions: [], ratings: {}, observations: {}, locale: "en" };
+const storageKey = "orbit:personal:v1";
+const codexSelection = "orbit:codex-model:v1";
+
+export function reconnecting(ui: PersonalState) {
+  return !!ui.reconnect && !!ui.connections[ui.reconnect.provider as External]?.busy;
+}
+
+export function reconnectNotice(ui: PersonalState, t: { unavailable: string; reconnectModel: string }) {
+  if (!ui.reconnect || reconnecting(ui)) return "";
+  return ui.models.some(m => m.provider === ui.reconnect?.provider) ? t.unavailable : t.reconnectModel;
+}
+
+export function inference(ui: PersonalState, kind: Kind) {
+  return ui.model.provider === "server" ? ui.server?.[kind] || "server" : ui.model.provider;
+}
+
+export function choices(state: PersonalState, kind: Kind, search: string) {
+  return state.models.filter(m => (m.provider !== "none" || kind === "pipeline") &&
+    [names[m.provider], m.id, m.label].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+}
+
+export function createPersonal(base: string, onRun: (state: WorkbenchState) => void,
+  onChange: (state: PersonalState) => void, token?: string) {
+  let ui = { ...defaults };
+  let current: Run | undefined;
+  let closed = false;
+  const localDevices = token ? base : ["http://localhost:1420", "http://127.0.0.1:1420",
+    "http://localhost:3000", "http://127.0.0.1:3000"].includes(location.origin) ? "http://127.0.0.1:8000" : "";
+  const keys = new Map<ModelChoice, string>();
+  const attempts = new Map<External, number>();
+  const update = (changes: Partial<PersonalState>) => {
+    if (closed) return;
+    ui = { ...ui, ...changes };
+    onChange(ui);
+    if (changes.sessions || changes.ratings || changes.locale) {
+      const { sessions, ratings, locale } = ui;
+      try { localStorage.setItem(storageKey, JSON.stringify({ sessions, ratings, locale })); } catch {}
+    }
+  };
+  try {
+    const { sessions = [], ratings = {}, locale } = JSON.parse(localStorage.getItem(storageKey) || "{}");
+    ui = { ...ui, sessions, ratings, locale: locale === "ko" ? "ko" : "en" };
+  } catch {}
+  // Remember only the chosen model ID for this tab. Never persist a grant or API key.
+  if (localDevices && canEnterKey()) {
+    try {
+      const id = sessionStorage.getItem(codexSelection);
+      if (id) {
+        const model: Model = { provider: "codex", id, label: id };
+        ui = { ...ui, model, reconnect: model, connections: { codex: { enabled: true, busy: true } } };
+      }
+    } catch {}
+  }
+  onChange(ui);
+  const client = createWorkbench(base, state => {
+    const r = state.run;
+    if (r && current?.id !== r.id) {
+      const old = ui.sessions.find(s => s.id === r.thread_id);
+      const runs = [...new Set([...(old?.runs || []), r.id])];
+      const entry = { id: r.thread_id, title: old?.title || r.prompt.slice(0, 64), runs };
+      update({ sessions: [entry, ...ui.sessions.filter(s => s.id !== r.thread_id)].slice(0, 100) });
+    }
+    current = r;
+    onRun(state);
+  }, token, "fake");
+
+  async function request<T>(path: string, body?: object, key?: string, local = false): Promise<T> {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = "Bearer " + token;
+    if (key) headers["X-Orbit-Key"] = key;
+    if (body) headers["Content-Type"] = "application/json";
+    if (local) headers["X-Orbit-Local"] = "1";
+    const response = await fetch((local ? localDevices : base) + path, { headers, method: body ? "POST" : "GET",
+      keepalive: path === "/providers/device/disconnect",
+      redirect: "error", cache: "no-store", body: body ? JSON.stringify(body) : undefined });
+    if (!response.ok) {
+      const detail = (await response.json().catch(() => ({}))).detail;
+      throw new Error(typeof detail === "string" ? detail : "HTTP " + response.status);
+    }
+    return response.json();
+  }
+
+  const restoreSelection = ui.reconnect;
+  void request<NonNullable<PersonalState["server"]>>("/providers/default").then(server => {
+    if (closed) return;
+    if (server.managed) {
+      const model = fixed.find(m => m.provider === "server")!;
+      update({ server, models: [model], connections: {} });
+      choose(model);
+    } else {
+      update({ server });
+      if (restoreSelection && !attempts.has("codex")) {
+        if (ui.reconnect?.provider === "codex") void connect("codex", "", true);
+        else connection("codex", { enabled: false });
+      }
+    }
+  }).catch(() => {
+    if (restoreSelection && !attempts.has("codex")) connection("codex", { enabled: false });
+  });
+
+  function choose(model: Model) {
+    const same = current && (current.provider || "server") === model.provider &&
+      (!model.id || current.model_label === model.id);
+    if (!same && current && !isTerminal(current.status)) return false;
+    if (!same && current) client.reset();
+    client.configure(model.provider, keys.get(model.provider) || "", model.id);
+    if (localDevices) {
+      try {
+        if (model.provider === "codex") sessionStorage.setItem(codexSelection, model.id);
+        else sessionStorage.removeItem(codexSelection);
+      } catch {}
+    }
+    update({ model, error: "", reconnect: undefined });
+    return true;
+  }
+
+  function connection(provider: External, value: Connection) {
+    update({ connections: { ...ui.connections, [provider]: value } });
+  }
+  function disconnect(provider: External) {
+    attempts.set(provider, (attempts.get(provider) || 0) + 1);
+    const key = keys.get(provider);
+    if (key && (provider === "copilot" || provider === "codex"))
+      void request("/providers/device/disconnect", {}, key).catch(() => {});
+    keys.delete(provider);
+  }
+  function drop(provider: External) {
+    disconnect(provider);
+    if (ui.model.provider === provider && !ui.reconnect) choose(fake);
+    update({ models: ui.models.filter(m => m.provider !== provider) });
+    connection(provider, { enabled: false });
+  }
+
+  async function connect(provider: External, key = "", restore = false) {
+    if (!canEnterKey()) return;
+    drop(provider);
+    const attempt = attempts.get(provider);
+    const stale = () => closed || attempts.get(provider) !== attempt;
+    connection(provider, { enabled: true, busy: true });
+    try {
+      let catalog: Record<string, string>;
+      if (provider === "codex" || provider === "copilot") {
+        const device = await request<{handle: string; code?: string; url?: string; available?: boolean}>(
+          "/providers/" + provider + "/device" + (restore ? "?restore=true" : ""), {}, undefined, !!localDevices);
+        if (device.available === false) {
+          if (!stale()) connection(provider, { enabled: true });
+          return;
+        }
+        if (stale()) { void request("/providers/device/disconnect", {}, device.handle).catch(() => {}); return; }
+        key = device.handle;
+        keys.set(provider, key);
+        connection(provider, { enabled: true, busy: true, code: device.code, url: device.url });
+        do {
+          await new Promise(resolve => setTimeout(resolve, restore ? 500 : 2500));
+          if (stale()) return;
+          catalog = await request("/providers/device/status", {}, key);
+        } while (!Object.keys(catalog).length);
+      } else {
+        key = key.trim();
+        catalog = await request("/providers/" + provider + "/models", {}, key);
+      }
+      if (stale()) return;
+      const models = Object.entries(catalog).map(([id, label]) => ({ provider, id, label }));
+      if (!models.length) throw new Error("No chat models available");
+      keys.set(provider, key);
+      update({ models: [...ui.models, ...models] });
+      connection(provider, { enabled: true });
+      const original = models.find(m => m.provider === ui.reconnect?.provider && m.id === ui.reconnect.id);
+      if (original) choose(original);
+    } catch (err) {
+      if (!stale()) connection(provider, { enabled: true, error: String(err) });
+    }
+  }
+
+  let inspection = 0;
+  async function inspect(run: Pick<Run, "id">) {
+    const sequence = ++inspection;
+    try {
+      const data = await request<Observation>("/runs/" + run.id + "/observability");
+      if (sequence === inspection) update({ observations: { ...ui.observations, [run.id]: data }, traceError: "" });
+    } catch (err) { if (sequence === inspection) update({ traceError: String(err) }); }
+  }
+
+  // Only the visible running trace needs polling. SSE status changes trigger a final read.
+  function followTrace(id: string, status: Run["status"]) {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      await inspect({ id });
+      if (!stopped && !closed && status === "running") timer = setTimeout(read, 1000);
+    }
+    void read();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      inspection++;
+    };
+  }
+
+  function release(event: PageTransitionEvent) {
+    // A running task may still need its CLI process after navigation.
+    if (event.persisted) return;
+    for (const provider of ["codex", "copilot"] as const) {
+      if (keys.has(provider) && !(current?.status === "running" && current.provider === provider)) disconnect(provider);
+    }
+  }
+  window.addEventListener("pagehide", release);
+  return {
+    ...client, choose, connect, inspect, followTrace, localDevices: !!localDevices,
+    reset() {
+      client.reset();
+      if (ui.reconnect) choose(fake);
+      update({ error: "" });
+    },
+    start(kind: Kind, prompt: string) {
+      if (ui.reconnect) return Promise.resolve(false);
+      return client.start(kind, prompt);
+    },
+    decide(approved: boolean) {
+      if (approved && ui.reconnect) return Promise.resolve(false);
+      return client.decide(approved);
+    },
+    setLocale(locale: PersonalState["locale"]) { update({ locale }); },
+    toggle(provider: External, enabled: boolean) {
+      if (enabled && localDevices && (provider === "codex" || provider === "copilot")) {
+        void connect(provider, "", true);
+      } else if (enabled) connection(provider, { enabled });
+      else {
+        drop(provider);
+        if (ui.reconnect?.provider === provider && !current) choose(fake);
+        if (provider === "codex") {
+          try { sessionStorage.removeItem(codexSelection); } catch {}
+        }
+      }
+    },
+    async rate(id: string, value: number) {
+      if (ui.pending) return;
+      update({ pending: id, error: "" });
+      try {
+        const result = await request<Rating>("/runs/" + id + "/feedback", { value });
+        update({ ratings: { ...ui.ratings, [id]: result } });
+      } catch (err) { update({ error: String(err) }); }
+      finally { update({ pending: undefined }); }
+    },
+    async open(id: string) {
+      const session = ui.sessions.find(s => s.id === id);
+      const ids = session?.runs || [id];
+      const loaded = await client.load(ids[ids.length - 1], ids.slice(0, -1));
+      if (loaded && current) {
+        const model = ui.models.find(m => m.provider === (current?.provider || "server") &&
+          (!m.id || m.id === current?.model_label));
+        if (model) choose(model);
+        else {
+          const provider = current.provider as ModelChoice;
+          const id = current.model_label || "";
+          client.configure(provider, "", id);
+          const reconnect = { provider, id, label: id };
+          update({ model: reconnect, reconnect });
+        }
+      }
+      return loaded;
+    },
+    close() {
+      window.removeEventListener("pagehide", release);
+      closed = true;
+      for (const provider of external) disconnect(provider);
+      client.close();
+    },
+  };
+}
+
+export type Personal = ReturnType<typeof createPersonal>;

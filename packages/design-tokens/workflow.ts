@@ -1,0 +1,270 @@
+import { pipelineStageLabels, pipelineStages, type PipelineStageState } from "./workspace";
+
+export type WorkflowLogEntry = { message: string; timestamp?: string };
+export type WorkflowArtifact = { name: string; content: string };
+
+export type WorkflowNode = {
+  id: string;
+  label: string;
+  kind: "task" | "review" | "artifact";
+  state: PipelineStageState;
+  position: { x: number; y: number };
+  logs?: readonly WorkflowLogEntry[];
+  artifacts?: readonly WorkflowArtifact[];
+};
+export type WorkflowEdge = {
+  id: string;
+  source: string;
+  target: string;
+  kind: "control" | "artifact";
+  label?: string;
+  sourceHandle?: "right";
+  targetHandle?: "left";
+};
+export type WorkflowGraph = { nodes: WorkflowNode[]; edges: WorkflowEdge[] };
+
+// Reserve space for the zoom controls. Explicit units work across both xyflow versions.
+export const workflowFit = { padding: { left: "48px", right: "14px", y: "12px" }, maxZoom: 1 } as const;
+
+// The proposed dependencies can change the layout without changing the task count.
+// Ignore SSE updates that only affect status so manual pan and zoom survive.
+export function workflowLayoutKey(nodes: readonly Pick<WorkflowNode, "position">[]) {
+  return nodes.map(({ position: { x, y } }) => `${x},${y}`).join(";");
+}
+
+export function horizontalWorkflowPosition({ x, y }: WorkflowNode["position"]) {
+  return { x: y * 1.8, y: x * 0.65 };
+}
+
+export function workflowEdgeHandles(edge: WorkflowEdge, horizontal: boolean) {
+  return {
+    sourceHandle: horizontal ? (edge.sourceHandle ? "bottom" : "right") : (edge.sourceHandle ?? "bottom"),
+    targetHandle: horizontal ? (edge.targetHandle ? "top" : "left") : (edge.targetHandle ?? "top"),
+  };
+}
+
+type WorkflowRun = NonNullable<Parameters<typeof pipelineStages>[0]> & {
+  approval?: string | null;
+  output?: string;
+  workflow_draft?: string | null;
+  workflow_nodes?: Record<string, string>;
+  workflow_artifacts?: Record<string, string>;
+  workflow_execution?: unknown;
+  todos?: readonly WorkflowTodo[] | null;
+  workflow_tasks?: readonly (WorkflowTodo & { task_id: string })[] | null;
+  workflow_plan?: TaskPlan | null;
+  workflow_results?: Record<string, unknown>;
+  workflow_logs?: readonly (WorkflowLogEntry & { node_id: string })[];
+};
+
+export function chatWorkflow(run?: WorkflowRun): WorkflowGraph {
+  const graph = todoWorkflow(run?.workflow_tasks ?? run?.todos ?? [], run?.workflow_plan);
+  if (!run?.workflow_execution) return graph;
+  for (const node of graph.nodes) {
+    const reported = run.workflow_nodes?.[node.id];
+    if (reported && Object.hasOwn(pipelineStageLabels, reported)) node.state = reported as PipelineStageState;
+    node.logs = run.workflow_logs?.filter(log => log.node_id === node.id);
+    if (Object.hasOwn(run.workflow_results ?? {}, node.id)) {
+      node.artifacts = [{ name: "result.json", content: JSON.stringify(run.workflow_results?.[node.id], null, 2) }];
+    }
+  }
+  return graph;
+}
+
+export function liveWorkflow(run?: WorkflowRun): WorkflowGraph {
+  if (run?.workflow_execution) return chatWorkflow(run);
+  if (run && Object.keys(run.workflow_nodes ?? {}).length) return parallelWorkflow(run);
+  const draft = run?.workflow_draft ?? run?.approval;
+  const nodes: WorkflowNode[] = pipelineStages(run).map(({ id, label, state }, index) => ({
+    id, label, state, kind: id === "review" ? "review" : "task",
+    position: { x: 0, y: index * 106 },
+    logs: run?.workflow_logs?.filter(entry => entry.node_id === id),
+    artifacts: id === "result"
+      ? run?.status === "completed" && run.output !== undefined ? [{ name: "result.txt", content: run.output }] : []
+      : draft != null ? [{ name: "draft.txt", content: draft }] : [],
+  }));
+  return {
+    nodes,
+    edges: [
+      { id: "draft-review", source: "draft", target: "review", kind: "control" },
+      { id: "review-result", source: "review", target: "result", kind: "control" },
+    ],
+  };
+}
+
+type DemoNode = Omit<WorkflowNode, "state">;
+const demoNodes: DemoNode[] = [
+  { id: "prepare", label: "Prepare input", kind: "task", position: { x: 200, y: 0 } },
+  { id: "extract", label: "Extract findings", kind: "task", position: { x: 25, y: 115 } },
+  { id: "validate", label: "Run checks", kind: "task", position: { x: 375, y: 115 } },
+  { id: "draft", label: "draft.json", kind: "artifact", position: { x: 0, y: 237 } },
+  { id: "review", label: "Human review", kind: "review", position: { x: 200, y: 275 } },
+  { id: "publish", label: "Publish result", kind: "task", position: { x: 60, y: 410 } },
+  { id: "stop", label: "Close workflow", kind: "task", position: { x: 345, y: 410 } },
+];
+const demoEdges: WorkflowEdge[] = [
+  { id: "prepare-extract", source: "prepare", target: "extract", kind: "control" },
+  { id: "prepare-validate", source: "prepare", target: "validate", kind: "control" },
+  { id: "extract-review", source: "extract", target: "review", kind: "control" },
+  { id: "validate-review", source: "validate", target: "review", kind: "control" },
+  { id: "extract-draft", source: "extract", target: "draft", kind: "artifact" },
+  { id: "draft-review", source: "draft", target: "review", kind: "artifact", sourceHandle: "right", targetHandle: "left" },
+  { id: "review-publish", source: "review", target: "publish", kind: "control", label: "Approved" },
+  { id: "review-stop", source: "review", target: "stop", kind: "control", label: "Rejected" },
+];
+
+function parallelWorkflow(run: WorkflowRun): WorkflowGraph {
+  const runtimeId: Record<string, string> = { prepare: "draft", draft: "artifact" };
+  const stages = pipelineStages(run);
+  const draft = run.workflow_artifacts?.["draft.txt"] ?? run.workflow_draft;
+  const terminal = ["completed", "rejected"].includes(run.status);
+  const nodes = demoNodes.map<WorkflowNode>(node => {
+    const id = runtimeId[node.id] ?? node.id;
+    const reported = run.workflow_nodes?.[id];
+    let state: PipelineStageState = reported && reported in pipelineStageLabels ? reported as PipelineStageState : "pending";
+    if (id === "artifact" && draft != null) state = "done";
+    if (id === "review") state = stages[1].state;
+    if (terminal && state === "pending" && (id === "publish" || id === "stop")) state = "skipped";
+    return {
+      ...node, id, state,
+      label: id === "draft" ? "Prepare draft" : id === "artifact" ? "draft.txt" : node.label,
+      logs: run.workflow_logs?.filter(log => log.node_id === id || (id === "publish" && log.node_id === "result")),
+      artifacts: id === "publish" && run.status === "completed"
+        ? [{ name: "result.txt", content: run.output ?? "" }]
+        : ["artifact", "draft", "extract", "validate", "review"].includes(id) && draft != null
+          ? [{ name: "draft.txt", content: draft }] : [],
+    };
+  });
+  const edges = demoEdges.map(edge => ({
+    ...edge,
+    source: edge.id === "extract-draft" ? "draft" : runtimeId[edge.source] ?? edge.source,
+    target: runtimeId[edge.target] ?? edge.target,
+  }));
+  return { nodes, edges };
+}
+
+export const plannedWorkflowScenarioId = "pipeline.dag.execute-plan";
+
+export const workflowScenarios = [
+  { id: "pipeline.dag.parallel", title: "Parallel execution", summary: "Extraction and validation run at the same time." },
+  { id: "pipeline.dag.approval", title: "Artifact and approval", summary: "The draft artifact reaches the review gate after both tasks finish." },
+  { id: "pipeline.dag.approved", title: "Approved branch", summary: "Approval publishes the result and skips the rejection branch." },
+  { id: "pipeline.dag.rejected", title: "Rejected branch", summary: "Rejection closes the workflow and skips publishing." },
+  { id: "pipeline.dag.node-inspection", title: "Inspect node details", summary: "Select Human review to inspect its status, execution log, and draft artifact." },
+  { id: plannedWorkflowScenarioId, title: "Execute a workflow plan", summary: "Count words and format the normalized text in parallel, then combine their outputs." },
+] as const;
+
+export type WorkflowScenarioId = typeof workflowScenarios[number]["id"];
+
+export const workflowSources = {
+  next: "apps/ui/next/components/agent/workflow-dag.tsx",
+  nextDetails: "apps/ui/next/components/agent/workflow-node-details.tsx",
+  nextSheet: "apps/ui/next/components/ui/sheet.tsx",
+  vue: "apps/ui/vue/src/components/agent/WorkflowDag.vue",
+  vueNode: "apps/ui/vue/src/components/agent/WorkflowDagNode.vue",
+  vueDetails: "apps/ui/vue/src/components/agent/WorkflowNodeDetails.vue",
+  vueSheet: "apps/ui/vue/src/components/ui/sheet/SheetContent.vue",
+  scenarios: "packages/design-tokens/workflow.ts",
+  replay: "packages/design-tokens/workflow-replay.ts",
+  executor: "core/src/agent_workbench_core/workflow_execution.py",
+  runLogs: "apps/api/fastapi/run_state.py",
+  states: "packages/design-tokens/workspace.ts",
+  styles: "packages/design-tokens/theme.css",
+} as const;
+
+export function workflowScenarioId(value: string | null): WorkflowScenarioId {
+  return workflowScenarios.find(({ id }) => id === value)?.id ?? workflowScenarios[0].id;
+}
+
+const waitingForApproval = {
+  prepare: "done", extract: "done", validate: "done", draft: "done", review: "waiting",
+} as const;
+
+const demoStates: Record<WorkflowScenarioId, Partial<Record<string, PipelineStageState>>> = {
+  "pipeline.dag.parallel": { prepare: "done", extract: "running", validate: "running" },
+  "pipeline.dag.approval": waitingForApproval,
+  "pipeline.dag.approved": { prepare: "done", extract: "done", validate: "done", draft: "done", review: "done", publish: "done", stop: "skipped" },
+  "pipeline.dag.rejected": { prepare: "done", extract: "done", validate: "done", draft: "done", review: "rejected", publish: "skipped", stop: "done" },
+  "pipeline.dag.node-inspection": waitingForApproval,
+  [plannedWorkflowScenarioId]: {},
+};
+
+const demoMessages: Partial<Record<PipelineStageState, string>> = {
+  running: "Task started.",
+  waiting: "Waiting for a human decision.",
+  done: "Step finished.",
+  rejected: "Draft rejected.",
+  skipped: "Skipped after branch selection.",
+};
+
+const demoDraft = {
+  name: "draft.json",
+  content: JSON.stringify({ findings: ["Input normalized", "Required fields present"] }, null, 2),
+};
+
+export function previewWorkflow(id: WorkflowScenarioId): WorkflowGraph {
+  const states = demoStates[id];
+  return {
+    nodes: demoNodes.map(node => {
+      const state = states[node.id] ?? "pending";
+      const message = demoMessages[state];
+      return {
+        ...node, state, logs: message ? [{ message }] : [],
+        artifacts: states.draft === "done" && ["extract", "draft", "review"].includes(node.id) ? [demoDraft] : [],
+      };
+    }),
+    edges: demoEdges,
+  };
+}
+
+export type WorkflowTodo = { content: string; status: "pending" | "in_progress" | "completed" };
+
+export const documentationPlan: WorkflowTodo[] = [
+  { content: "Review the current docs", status: "completed" },
+  { content: "Draft updates", status: "in_progress" },
+  { content: "Check the changes", status: "pending" },
+];
+
+export type TaskPlan = {
+  plan_revision: number;
+  dependencies?: readonly { from_task_id: string; to_task_id: string }[];
+};
+
+export function todoWorkflow(
+  todos: readonly (WorkflowTodo & { task_id?: string })[], plan?: TaskPlan | null,
+): WorkflowGraph {
+  const states = { pending: "pending", in_progress: "running", completed: "done" } as const;
+  const nodes = todos.map<WorkflowNode>((todo, index) => ({
+    id: todo.task_id ?? `todo-${index + 1}`,
+    label: todo.content,
+    kind: "task",
+    state: states[todo.status],
+    position: { x: 0, y: index * 112 },
+  }));
+  const depths = new Map(nodes.map(node => [node.id, 0]));
+  const edges = (plan?.dependencies ?? []).filter(edge => depths.has(edge.from_task_id) && depths.has(edge.to_task_id))
+    .map<WorkflowEdge>(({ from_task_id, to_task_id }) => ({
+      id: `${from_task_id}-${to_task_id}`, source: from_task_id, target: to_task_id, kind: "control",
+    }));
+  if (!edges.length) return { nodes, edges };
+  for (let step = 0; step < nodes.length; step++) {
+    let changed = false;
+    for (const { source, target } of edges) {
+      const depth = depths.get(source)! + 1;
+      if (depth <= depths.get(target)!) continue;
+      depths.set(target, depth);
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  const layers = new Map<number, WorkflowNode[]>();
+  for (const node of nodes) {
+    const depth = depths.get(node.id)!;
+    if (!layers.has(depth)) layers.set(depth, []);
+    layers.get(depth)!.push(node);
+  }
+  for (const [depth, layer] of layers) {
+    layer.forEach((node, index) => { node.position = { x: (index - (layer.length - 1) / 2) * 210, y: depth * 112 }; });
+  }
+  return { nodes, edges };
+}

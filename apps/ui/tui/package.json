@@ -1,0 +1,21 @@
+{
+  "name": "@workbench/tui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.tsx",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@workbench/api-client": "workspace:*",
+    "ink": "^7",
+    "ink-text-input": "^6",
+    "react": "^19"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "tsx": "^4",
+    "typescript": "^5.9"
+  }
+}

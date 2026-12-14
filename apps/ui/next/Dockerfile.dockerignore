@@ -1,0 +1,17 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/
+!apps/ui/
+!apps/ui/next/
+!apps/ui/next/**
+!packages/
+!packages/api-client/
+!packages/api-client/**
+!packages/design-tokens/
+!packages/design-tokens/**
+**/node_modules
+**/.next
+**/.env*
+**/*.tsbuildinfo

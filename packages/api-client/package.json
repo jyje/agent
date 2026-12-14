@@ -1,0 +1,19 @@
+{
+  "name": "@workbench/api-client",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": { "test": "node --import tsx --test personal.test.ts" },
+  "exports": {
+    ".": "./index.ts",
+    "./personal": "./personal.ts",
+    "./gallery-playback": "./gallery-playback.ts",
+    "./workflow-gallery-playback": "./workflow-gallery-playback.ts"
+  },
+  "dependencies": {
+    "eventsource": "^4"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  }
+}
