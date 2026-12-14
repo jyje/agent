@@ -1,0 +1,65 @@
+# 아키텍처
+
+[English](architecture.md) / [한국어](architecture-ko.md) / [홈](../README-ko.md)
+
+## 구성과 책임
+
+```mermaid
+flowchart LR
+    NX["Next.js"] -->|"동일 출처 /api"| DEV["로컬 FastAPI"]
+    VU["Vue 웹"] -->|"동일 출처 /api"| DEV
+    INK["Ink TUI"] -->|"HTTP / SSE"| DEV
+    TA["Vue를 담은 Tauri"] -->|"토큰 인증 루프백 HTTP"| SC["FastAPI 사이드카"]
+    DEV --> CORE["Python SDK"]
+    SC --> CORE
+    CLI["Typer CLI"] -->|"SDK 직접 호출"| CORE
+    CORE --> LG["LangGraph 파이프라인"]
+    CORE --> DA["Deep Agents 대화"]
+```
+
+- `core/`는 `agent-workbench-core` 패키지로 빌드됩니다. 파이프라인 그래프, 대화 에이전트와 도구, 체크포인터 설정을 포함합니다. FastAPI는 SDK를 가져와 호출하고 HTTP와 실행 수명을 관리합니다.
+- `apps/api/fastapi/main.py`는 공통 API 앱을 정의합니다. 데스크톱용 `sidecar.py`는 같은 앱을 사용 가능한 루프백 포트에서 띄웁니다. Tauri가 실행별 토큰을 제공하며, Vue는 `/health`가 응답한 뒤 입력창을 활성화합니다.
+- `packages/api-client`는 JSON 요청, SSE, 현재 대화 상태를 관리합니다. 두 웹 앱 모두 공식 레지스트리의 Message Scroller, Message, Bubble, Input Group으로 같은 응답 형식을 렌더링합니다. 모델 응답은 Markdown을 지원하며 원시 HTML은 비활성화했습니다. [shadcn/ui AI Elements](https://ui.shadcn.com/docs/ai-elements), [shadcn-vue Chat](https://www.shadcn-vue.com/docs/ai-elements/chat)
+
+[서드파티 고지](third-party-notices.md)
+
+## 실행 수명
+
+| 경로 | 동작 |
+| --- | --- |
+| `POST /runs` | 실행을 생성하고 선택한 런타임을 시작합니다. |
+| `GET /runs/{id}` | 최신 실행 스냅샷을 반환합니다. |
+| `GET /runs/{id}/events` | 스냅샷을 revision 순서로 전송하고 `Last-Event-ID`를 받습니다. |
+| `POST /runs/{id}/resume` | 대기 중인 실행에 승인 또는 거절을 전달합니다. |
+| `POST /runs/{id}/cancel` | 실행 중이거나 대기 중인 작업을 취소합니다. |
+| `GET /health` | API 준비 상태를 반환합니다. |
+
+파이프라인은 초안을 만든 뒤 LangGraph 인터럽트에서 대기하고, 사용자의 결정으로 재개됩니다. 완료된 대화의 `thread_id`를 보내면 후속 질문이 같은 스레드에서 이어집니다. 각 턴은 고유한 실행 ID를 받습니다. PostgreSQL을 사용하는 SSE는 저장한 revision을 순서대로 재생합니다. 메모리 모드에서는 여러 revision을 합칠 수 있습니다. Next.js는 작은 SSE 이벤트를 즉시 전달하도록 프록시 응답 압축을 비활성화했습니다.
+
+## 로컬 상태
+
+Next.js와 Vue 웹의 API가 실행 상태를 공유하면 실행 ID로 같은 실행을 열 수 있습니다. Tauri는 별도의 FastAPI 프로세스를 시작하고 상태도 독립적으로 관리합니다. 직접 실행 모드는 실행 스냅샷과 그래프 체크포인트를 메모리에 보관합니다. Aegra 모드에서는 `AGENT_RUN_DATABASE_URL`을 설정하면 제품 실행 상태를 PostgreSQL에 저장합니다. 실행 ID로 열면 해당 턴을 표시합니다. 현재 대화 화면은 그 세션에서 보낸 이전 턴을 유지합니다. 기본 대화 모델을 사용하려면 모델 자격 증명과 네트워크 연결이 필요합니다.
+
+## Aegra 실행
+
+FastAPI는 시작할 때 실행 모드를 선택합니다. `aegra` 모드에서는 LangGraph SDK를 통해 `core/`에서 등록한 그래프를 실행합니다. Aegra는 PostgreSQL 체크포인터를 제공하고, Compose 실습 환경은 Redis를 스트림 브로커로 사용합니다. 두 모드에서 제품 API의 요청과 스냅샷 스키마는 같습니다. [Aegra API](https://github.com/aegra/aegra/tree/main/libs/aegra-api)
+
+제품 스레드 ID를 Aegra 스레드 ID로 사용합니다. 파이프라인이 멈추면 FastAPI가 Aegra 체크포인트에서 승인 요청을 읽습니다. 재개할 때는 같은 스레드에서 새 Aegra 실행을 만들고 제품 실행 ID를 유지합니다.
+
+공유 저장소를 사용하면 FastAPI는 한 PostgreSQL 트랜잭션에서 `workbench.runs`를 갱신하고 해당 revision을 `workbench.run_events`에 추가합니다. 갱신은 이전 revision이 일치할 때만 성공하므로 동시에 승인해도 재개는 한 번만 요청됩니다. 어느 복제본에서든 `Last-Event-ID` 이후 저장된 revision을 재생할 수 있습니다.
+
+`AGENT_AEGRA_RECOVERY=1`이면 승인 결정과 작업 ID도 같은 트랜잭션에 저장합니다. API 복제본은 작업을 전달하거나 상태를 조회하는 동안 PostgreSQL 세션 advisory lock을 유지합니다. 복제본이 중단되면 다른 복제본이 해당 작업을 가져갑니다. Aegra 실행 설정의 작업 ID에 대한 고유 인덱스가 전달 재시도 시 중복 실행을 막습니다. 이미 Aegra가 받은 작업은 같은 ID로 찾아 상태를 확인하고, 최종 체크포인트 결과를 제품 SSE 이벤트로 기록합니다.
+
+이 복구 경로는 Aegra 0.13.3과 공유 PostgreSQL을 사용합니다. FastAPI가 시작 시 Aegra의 `public.runs` 테이블에 고유 인덱스를 생성하므로 DB 역할에 해당 권한이 필요합니다. Compose에서는 PostgreSQL을 계속 실행하면서 FastAPI, Aegra, Redis를 각각 중단하는 시나리오를 검증했습니다. Aegra worker가 종료되면 lease 만료 후 브로커를 사용하는 worker가 같은 실행을 다시 가져갑니다. Kubernetes 롤아웃은 배포 단계에서 검증합니다. [의존 서비스 재시작 테스트](../README-ko.md#aegra와-redis-재시작)
+
+[Compose 재시작과 복제본 전환 테스트](../README-ko.md#fastapi-재시작과-복제본-전환)
+
+[Langfuse Gateway 추론과 OTLP 관측 설계](gateway-langfuse-ko.md)
+
+## Kubernetes 배포 목표
+
+Helm 차트로 웹 클라이언트, FastAPI, 독립 워커를 배포하는 것이 목표입니다. 이를 위해 공유 실행 상태와 체크포인트, 영속 작업 큐, 다른 API 복제본에서도 재연결 가능한 스트림이 필요합니다. Pod 장애 테스트에서 실행 중이거나 승인 대기 중인 작업을 복구하고, 승인 요청을 한 번만 반영하며, 재연결한 클라이언트에 결과를 전달하는지 검증합니다.
+
+## 검증
+
+각 UI의 파이프라인에서 초안 표시, 승인, 완료 결과를 확인할 수 있습니다. 파이프라인은 모델 키 없이 동작합니다. 대화 경로는 단어 수 도구 호출과 같은 스레드에서의 후속 질문으로 확인합니다. HTTP 계약 변경 후에는 `pnpm generate:api`를 실행합니다.
