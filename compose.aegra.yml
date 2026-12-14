@@ -1,0 +1,84 @@
+# Isolated development lab. All published endpoints are loopback-only.
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: aegra
+      POSTGRES_PASSWORD: aegra-dev
+      POSTGRES_DB: aegra
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aegra -d aegra"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres:/var/lib/postgresql
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  aegra:
+    build:
+      context: .
+      dockerfile: apps/api/aegra/Dockerfile
+    image: agent-workbench-aegra:0.13.3
+    working_dir: /app/apps/api/aegra
+    command: ["uvicorn", "aegra_api.main:app", "--host", "0.0.0.0", "--port", "2026"]
+    environment:
+      DATABASE_URL: postgresql://aegra:aegra-dev@postgres:5432/aegra
+      AUTH_TYPE: noop
+      REDIS_BROKER_ENABLED: "true"
+      REDIS_URL: redis://redis:6379/0
+      LLM_PROVIDER: fake
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WORKBENCH_AEGRA_PORT:-18426}:2026"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:2026/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api: &api
+    extends:
+      file: compose.web.yml
+      service: api
+    environment:
+      AGENT_EXECUTION_MODE: ${AGENT_EXECUTION_MODE:-aegra}
+      AGENT_RUN_DATABASE_URL: postgresql://aegra:aegra-dev@postgres:5432/aegra
+      AGENT_AEGRA_RECOVERY: "1"
+      AEGRA_URL: http://aegra:2026
+      LLM_PROVIDER: fake
+    depends_on:
+      aegra:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WORKBENCH_API_PORT:-18400}:8000"
+
+  api-replica:
+    <<: *api
+    profiles: [replicas]
+    ports:
+      - "127.0.0.1:${WORKBENCH_API_REPLICA_PORT:-18401}:8000"
+
+  web:
+    extends:
+      file: compose.web.yml
+      service: web
+    profiles: [web]
+    ports: !override
+      - "127.0.0.1:${WORKBENCH_AEGRA_WEB_PORT:-18410}:3000"
+
+volumes:
+  postgres:

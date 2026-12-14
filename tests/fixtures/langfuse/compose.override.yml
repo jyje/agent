@@ -1,0 +1,38 @@
+# Overlay for the official Langfuse v4.97.0 Docker Compose file.
+services:
+  langfuse-web:
+    restart: "no"
+    ports: !override
+      - "127.0.0.1:${LANGFUSE_LAB_WEB_PORT:-18320}:3000"
+    environment:
+      HOSTNAME: "0.0.0.0"
+      LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST: agent-fixture
+      LANGFUSE_LLM_CONNECTION_ALLOWED_HOSTS: agent-fixture
+  langfuse-ai-gateway:
+    restart: "no"
+    ports: !override
+      - "127.0.0.1:${LANGFUSE_LAB_GATEWAY_PORT:-18321}:3031"
+    environment:
+      LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST: agent-fixture
+      LANGFUSE_LLM_CONNECTION_ALLOWED_HOSTS: agent-fixture
+  langfuse-worker:
+    restart: "no"
+    ports: !reset []
+  postgres:
+    restart: "no"
+    ports: !reset []
+  clickhouse:
+    restart: "no"
+    ports: !reset []
+  redis:
+    restart: "no"
+    ports: !reset []
+  minio:
+    restart: "no"
+    ports: !override
+      - "127.0.0.1:${LANGFUSE_LAB_OBJECT_PORT:-18322}:9000"
+  agent-fixture:
+    image: python:3.13-alpine
+    volumes:
+      - "${LANGFUSE_FIXTURE_PATH:?Run scripts.langfuse_lab}:/fixture.py:ro"
+    command: ["python", "/fixture.py"]
