@@ -73,6 +73,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
   padding: 0 1rem 1.8rem;
 }
 .workbench-heading {
+  text-wrap: balance;
   font-family: "Iowan Old Style", Charter, Georgia, serif;
   font-size: clamp(2rem, 3.75vw, 3.35rem);
   letter-spacing: -.046em;
@@ -453,4 +454,77 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
   .model-picker { flex-wrap: wrap; gap: 0; }
   .model-picker small { width: 100%; padding-left: .5rem; }
   .workbench-suggestions button { font-size: .75rem; padding-inline: .65rem; }
+}
+
+/* Shared gallery controls and the inspection area below each preview. */
+.scenario-list { display: grid; gap: .25rem; margin-top: .8rem; }
+.scenario-list button { min-width: 0; line-height: 1.4; padding: .55rem .7rem; }
+.scenario-list button[aria-pressed="true"] { color: var(--color-primary); }
+.scenario-details { border-top: 1px solid var(--color-border); padding: .85rem 1rem; font-size: .85rem; }
+.scenario-details code { font-size: .75rem; color: var(--color-muted-foreground); overflow-wrap: anywhere; }
+.scenario-details details { margin-top: .45rem; }
+.scenario-details summary { cursor: pointer; font-weight: 500; padding-block: .25rem; }
+.scenario-details pre {
+  padding: .8rem; margin-block: .4rem; background: var(--color-muted); border-radius: .5rem;
+  max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem;
+}
+@media (min-width: 360px) and (max-width: 1023px) {
+  .scenario-list { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .scenario-list button { font-size: .8rem; padding: .5rem; }
+}
+
+/* Animate the shell and state changes once, never each streamed text update. */
+:root { --orbit-ease: cubic-bezier(.22, 1, .36, 1); }
+@keyframes orbit-enter { from { opacity: .5; translate: 0 5px; } }
+@keyframes orbit-leave { to { opacity: 0; translate: 0 4px; } }
+@keyframes orbit-panel-in { from { opacity: .55; translate: min(18%,4rem) 0; } }
+@keyframes orbit-panel-out { to { opacity: 0; translate: min(18%,4rem) 0; } }
+@keyframes orbit-fade { from { opacity: 0; } }
+@keyframes orbit-dim { to { opacity: 0; } }
+@keyframes orbit-columns { from { opacity: .42; } }
+@keyframes orbit-rows { from { opacity: .42; } }
+@keyframes orbit-expand { from { height: 0; opacity: 0; } to { height: var(--orbit-height); opacity: 1; } }
+@keyframes orbit-collapse { from { height: var(--orbit-height); } to { height: 0; opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.workbench, .workbench-gallery, .orbit-sheet, .orbit-menu) :is(button, [role="tab"], .pipeline-marker, .orbit-provider) {
+    transition: background-color 160ms, border-color 160ms, color 160ms, box-shadow 200ms, opacity 160ms;
+  }
+  .workbench-gallery [role="tabpanel"][data-state="active"], .scenario-title,
+  .workbench-gallery [role="status"], [data-slot="message"], .workbench-steps,
+  .workbench-keys:popover-open, .orbit-provider :is(form, p), .orbit-span, .model-progress,
+  .orbit-menu[data-state="open"] { animation: orbit-enter 220ms var(--orbit-ease); }
+  .orbit-menu[data-state="closed"] { animation: orbit-leave 125ms ease-in; }
+  [data-slot="sheet-content"][data-state="open"] { animation: orbit-panel-in 260ms var(--orbit-ease); }
+  [data-slot="sheet-content"][data-state="closed"] { animation: orbit-panel-out 150ms ease-in; }
+  [data-slot="sheet-overlay"][data-state="open"] { animation: orbit-fade 200ms ease-out; }
+  [data-slot="sheet-overlay"][data-state="closed"] { animation: orbit-dim 150ms ease-in; }
+  [data-slot="trace-collapsible-content"] {
+    --orbit-height: var(--radix-collapsible-content-height, var(--reka-collapsible-content-height, auto));
+  }
+  [data-slot="trace-collapsible-content"][data-state="open"] { animation: orbit-expand 210ms var(--orbit-ease); }
+  [data-slot="trace-collapsible-content"][data-state="closed"] { animation: orbit-collapse 150ms ease-in; }
+  .workflow-dag[data-orientation="horizontal"] :is(.react-flow__viewport, .vue-flow__transformationpane) {
+    animation: orbit-rows 250ms var(--orbit-ease);
+  }
+  .workflow-dag[data-orientation="vertical"] :is(.react-flow__viewport, .vue-flow__transformationpane) {
+    animation: orbit-columns 250ms var(--orbit-ease);
+  }
+  .orbit-span summary::before { transition: transform 180ms var(--orbit-ease); }
+  @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+    details::details-content {
+      interpolate-size: allow-keywords;
+      block-size: 0; opacity: 0; overflow: clip;
+      transition: block-size 230ms var(--orbit-ease), opacity 160ms ease-out, content-visibility 230ms allow-discrete;
+    }
+    details[open]::details-content { block-size: auto; opacity: 1; }
+  }
+  @supports not ((interpolate-size: allow-keywords) and selector(details::details-content)) {
+    details[open] > :not(summary) { animation: orbit-enter 180ms var(--orbit-ease); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.workbench, .workbench-gallery, .orbit-menu, [data-slot="sheet-content"], [data-slot="sheet-overlay"]),
+  :is(.workbench, .workbench-gallery, .orbit-menu, [data-slot="sheet-content"]) * {
+    transition: none !important; animation: none !important; scroll-behavior: auto !important;
+  }
 }

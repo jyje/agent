@@ -4,21 +4,38 @@ import { galleryArchive, type GalleryRecording } from "./gallery-recordings";
 const legacyTurns = [
   { title: "Remember the document", prompt: "Remember this document title: LAN deployment guide" },
   { title: "To-do list appears", prompt: "Create a to-do list for the document we discussed." },
-  { title: "Update task progress", prompt: "Mark the first task in that list complete and start the second." },
+  { id: "chat.progress", title: "Update task progress", prompt: "Mark the first task in that list complete and start the second." },
 ] as const;
 
-type Scenario = { title: string; prompt: string; dependencies?: readonly (readonly [number, number])[] };
+type Scenario = { id?: string; title: string; prompt: string; dependencies?: readonly (readonly [number, number])[] };
 
 const diamond = [[0, 1], [0, 2], [1, 3], [2, 3]] as const;
 export const galleryTurns: readonly Scenario[] = [
-  { title: "Set the objective", prompt: "Remember this document title: LAN deployment guide" },
-  { title: "Review the draft", prompt: "Review this draft excerpt and count its words: Bind the web server and verify LAN access" },
-  { title: "Agree on the plan", prompt: "Suggest an update plan based on the draft review without creating tasks yet." },
-  { title: "Create the to-do list", prompt: "Create a to-do list for the document we discussed." },
-  { title: "Map task dependencies", prompt: "Review the task dependencies for the deployment guide.", dependencies: diamond },
-  { title: "Update task progress", prompt: "Mark the first task in that list complete and start the second.",
+  { id: "chat.objective", title: "Set the objective", prompt: "Remember this document title: LAN deployment guide" },
+  { id: "chat.review", title: "Review the draft", prompt: "Review this draft excerpt and count its words: Bind the web server and verify LAN access" },
+  { id: "chat.plan", title: "Agree on the plan", prompt: "Suggest an update plan based on the draft review without creating tasks yet." },
+  { id: "chat.todos", title: "Create the to-do list", prompt: "Create a to-do list for the document we discussed." },
+  { id: "chat.dependencies", title: "Map task dependencies", prompt: "Review the task dependencies for the deployment guide.", dependencies: diamond },
+  { id: "chat.progress", title: "Update task progress", prompt: "Mark the first task in that list complete and start the second.",
     dependencies: [...diamond, [1, 2]] },
 ];
+
+export const chatSources = [
+  "packages/api-client/gallery-playback.ts",
+  "apps/ui/next/app/gallery/live-chat-gallery.tsx",
+  "apps/ui/next/components/agent/run-presentation.tsx",
+  "apps/ui/vue/src/components/agent/LiveChatGallery.vue",
+  "apps/ui/vue/src/components/agent/ToolTrace.vue",
+  "core/src/agent_workbench_core/runtime.py",
+];
+
+export function galleryState(run?: Run, plan = run) {
+  return JSON.stringify({
+    thread_id: run?.thread_id, run_id: run?.id, status: run?.status ?? "idle",
+    revision: run?.revision, tools: run?.tools, todos: plan?.workflow_tasks ?? plan?.todos ?? [],
+    workflow_plan: plan?.workflow_plan, nodes: run?.workflow_nodes, results: run?.workflow_results,
+  }, null, 2);
+}
 
 export type GalleryPlaybackState = {
   index: number;
@@ -69,7 +86,8 @@ export function newGalleryRunId() {
   return hex.replace(/^(........)(....)(....)(....)(............)$/, "$1-$2-$3-$4-$5");
 }
 
-export function createGalleryPlayback(connection: string | ReturnType<typeof createClient>, publish: (state: GalleryPlaybackState) => void) {
+export function createGalleryPlayback(connection: string | ReturnType<typeof createClient>, publish: (state: GalleryPlaybackState) => void,
+  navigate?: (step: number) => void, initial?: number) {
   const client = typeof connection === "string" ? createClient(connection) : connection;
   const saved = restoreRecording();
   const archive = galleryArchive<SavedPlayback>(recordingKey);
@@ -77,8 +95,8 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
   let scenarios: readonly Scenario[] = saved ? saved.scenarios ?? legacyTurns : galleryTurns;
   let turns: Turn[] = saved?.turns.map(turn => ({ ...turn, requested: false })) ?? freshTurns();
   let generation = 0;
-  let index = saved?.index ?? 0;
-  let cursor = saved?.cursor ?? -1;
+  let index = initial !== undefined && scenarios[initial] ? initial : saved?.index ?? 0;
+  let cursor = saved?.index === index ? saved.cursor : -1;
   let playing = false;
   let stopAt = turns.length - 1;
   let error = "";
@@ -139,6 +157,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
       timer = setTimeout(() => {
         timer = undefined;
         index += 1;
+        navigate?.(index);
         cursor = -1;
         persist();
         render();
@@ -199,6 +218,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
     const missing = turns.slice(0, index).findIndex(turn => turn.frames.at(-1)?.status !== "completed");
     if (missing >= 0) {
       index = missing;
+      navigate?.(index);
       cursor = -1;
     } else if (turns[index].frames[cursor]?.status === "completed" && index === last) {
       cursor = -1;
@@ -228,6 +248,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
     scenarios = saved ? saved.scenarios ?? legacyTurns : galleryTurns;
     turns = saved?.turns.map(turn => ({ ...turn, requested: false })) ?? freshTurns();
     index = saved?.index ?? 0;
+    navigate?.(index);
     cursor = saved?.cursor ?? -1;
     error = "";
     persist();
@@ -238,12 +259,13 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
   render();
 
   return {
-    select(next: number, { autoplay = false } = {}) {
+    select(next: number, autoplay = false, push = true) {
       if (next < 0 || next >= turns.length || closed) return;
       clearTimeout(timer);
       timer = undefined;
       playing = false;
       index = next;
+      if (push) navigate?.(index);
       cursor = -1;
       error = "";
       if (autoplay) {

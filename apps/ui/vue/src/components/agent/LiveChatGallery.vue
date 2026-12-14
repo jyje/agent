@@ -2,18 +2,19 @@
 import { computed, onMounted, onUnmounted, shallowRef, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { createClient, latestTaskRun } from "@workbench/api-client";
-import { createGalleryPlayback, galleryTurns, type GalleryPlaybackState } from "@workbench/api-client/gallery-playback";
+import { chatSources, galleryState, createGalleryPlayback, galleryTurns, type GalleryPlaybackState } from "@workbench/api-client/gallery-playback";
 import { runLabels } from "@workbench/design-tokens/workspace";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import { Button } from "@/components/ui/button";
 import { Message, MessageContent } from "@/components/ui/message";
 import { MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "@/components/ui/message-scroller";
+import ScenarioDetails from "./ScenarioDetails.vue";
 import ScenarioControls from "./ScenarioControls.vue";
 import ChatWorkflow from "./ChatWorkflow.vue";
 import ReplyMarkdown from "./ReplyMarkdown.vue";
 import ToolTrace from "./ToolTrace.vue";
 
-const props = defineProps<{ active: boolean }>();
+const props = defineProps<{ active: boolean; step?: number }>();
+const emit = defineEmits<{ select: [index: number] }>();
 const state = shallowRef<GalleryPlaybackState>({ index: 0, playing: false, items: [], error: "", recording: "empty", scenarios: galleryTurns, recordings: [] });
 let playback: ReturnType<typeof createGalleryPlayback> | undefined;
 let disposed = false;
@@ -22,34 +23,30 @@ onMounted(async () => {
     const sidecar = isTauri() ? await invoke<{ port: number; token: string }>("local_api") : undefined;
     if (disposed) return;
     const client = sidecar ? createClient(`http://127.0.0.1:${sidecar.port}`, sidecar.token, "fake") : createClient("/api");
-    playback = createGalleryPlayback(client, value => { state.value = value; });
+    playback = createGalleryPlayback(client, value => { state.value = value; }, i => emit("select", i), props.step);
   } catch (error) {
     state.value = { ...state.value, error: String(error) };
   }
 });
 onUnmounted(() => { disposed = true; playback?.close(); });
 watch(() => props.active, active => { if (!active) playback?.pause(); });
+watch(() => props.step, step => {
+  if (step !== undefined && step !== state.value.index) playback?.select(step, false, false);
+});
 const latest = computed(() => state.value.items.at(-1));
 const taskRun = computed(() => latestTaskRun(state.value.items));
-const todos = computed(() => taskRun.value?.workflow_tasks ?? taskRun.value?.todos ?? []);
 </script>
 
 <template>
   <div class="mt-5 grid min-w-0 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
     <section aria-label="Conversation scenarios" class="h-fit space-y-3 rounded-xl border bg-card p-4">
-      <ScenarioControls :index="state.index" :count="state.scenarios.length" :playing="state.playing" :recording="state.recording" :recordings="state.recordings"
+      <ScenarioControls :index="state.index" :scenarios="state.scenarios" :playing="state.playing" :recording="state.recording" :recordings="state.recordings"
         @new-session="playback?.newSession()" @open-recording="playback?.openRecording($event)"
-        @select="playback?.select($event)" @toggle="state.playing ? playback?.pause() : playback?.play()" />
-      <div class="grid gap-1">
-        <Button v-for="(turn, position) in state.scenarios" :key="turn.title"
-          :variant="position === state.index ? 'secondary' : 'ghost'" :aria-pressed="position === state.index"
-          class="h-auto justify-start whitespace-normal text-start"
-          @click="playback?.select(position, { autoplay: true })">{{ turn.title }}</Button>
-      </div>
+        @select="(i, play) => playback?.select(i, play)" @toggle="state.playing ? playback?.pause() : playback?.play()" />
     </section>
     <section aria-label="Conversation preview" class="min-w-0 overflow-hidden rounded-xl border bg-card">
       <header class="flex items-center justify-between border-b px-4 py-3">
-        <h2 class="font-semibold">{{ state.scenarios[state.index].title }}</h2>
+        <h2 :key="state.index" class="scenario-title font-semibold">{{ state.scenarios[state.index].title }}</h2>
         <span v-if="latest" role="status" class="text-sm text-muted-foreground">{{ runLabels[latest.status] }}</span>
       </header>
       <ChatWorkflow :run="taskRun" />
@@ -80,13 +77,8 @@ const todos = computed(() => taskRun.value?.workflow_tasks ?? taskRun.value?.tod
           {{ state.playing ? "Starting conversation…" : "Select a scenario or press Play to start." }}
         </p>
       </div>
-      <details class="border-t px-4 py-3 text-sm">
-        <summary class="cursor-pointer font-medium">Agent state</summary>
-        <pre aria-label="Agent state data" class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">{{ JSON.stringify(latest ? {
-          thread_id: latest.thread_id, run_id: latest.id, status: latest.status,
-          revision: latest.revision, tools: latest.tools, todos, workflow_plan: taskRun?.workflow_plan,
-        } : { status: "idle", todos: [] }, null, 2) }}</pre>
-      </details>
+      <ScenarioDetails :id="state.scenarios[state.index].id ?? `chat.legacy.${state.index + 1}`"
+        :state="galleryState(latest, taskRun)" :sources="chatSources" />
     </section>
   </div>
 </template>

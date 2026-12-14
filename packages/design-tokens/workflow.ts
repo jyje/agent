@@ -176,6 +176,30 @@ export function workflowScenarioId(value: string | null): WorkflowScenarioId {
   return workflowScenarios.find(({ id }) => id === value)?.id ?? workflowScenarios[0].id;
 }
 
+// Keep bare numbered links compatible with the original Workflow gallery.
+export function galleryRoute(url: URL) {
+  const tab = url.searchParams.get("tab");
+  const id = url.searchParams.get("scenario");
+  const index = /^#[1-9]\d*$/.test(url.hash) ? Number(url.hash.slice(1)) - 1 : undefined;
+  const workflow = tab !== "chat" && (tab === "workflow" || id || url.hash === "#workflow-dag"
+    || index !== undefined || url.searchParams.get("view") === "workflow-gallery");
+  return workflow
+    ? { tab: "pipeline", id: workflowScenarios[index ?? -1]?.id ?? (id ? workflowScenarioId(id) : undefined) }
+    : { tab: "chat", step: index };
+}
+
+export function pushGalleryRoute(tab: string, index?: number) {
+  const url = new URL(location.href);
+  if (url.searchParams.get("view") === "workflow-gallery") url.searchParams.set("view", "gallery");
+  url.searchParams.delete("scenario");
+  if (tab === "pipeline") url.searchParams.set("tab", "workflow");
+  else if (index !== undefined) url.searchParams.set("tab", "chat");
+  else url.searchParams.delete("tab");
+  url.hash = index === undefined ? "" : String(index + 1);
+  if (url.href !== location.href) history.pushState(null, "", url);
+  return galleryRoute(url);
+}
+
 const waitingForApproval = {
   prepare: "done", extract: "done", validate: "done", draft: "done", review: "waiting",
 } as const;

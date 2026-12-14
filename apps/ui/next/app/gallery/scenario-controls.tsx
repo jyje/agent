@@ -3,17 +3,18 @@
 import { ArrowLeft, ArrowRight, Pause, Play, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export function ScenarioControls({ index, count, playing, recording, recordings, select, toggle, newSession, openRecording }: {
+export function ScenarioControls({ index, scenarios, playing, recording, recordings, select, toggle, newSession, openRecording }: {
   index: number;
-  count: number;
+  scenarios: readonly { title: string; id?: string }[];
   playing: boolean;
   recording: "empty" | "saved" | "unavailable";
-  select: (index: number) => void;
+  select: (index: number, autoplay?: boolean) => void;
   toggle: () => void;
   recordings: readonly { id: string; label: string }[];
   newSession: () => void;
   openRecording: (id: string) => void;
 }) {
+  const count = scenarios.length;
   return (
     <div className="space-y-2">
       <h2 className="text-sm font-semibold">Scenarios <span className="tabular-nums" aria-live="polite">({index + 1}/{count})</span></h2>
@@ -37,6 +38,15 @@ export function ScenarioControls({ index, count, playing, recording, recordings,
       {recording !== "empty" && <p className="text-xs text-muted-foreground" role="status">
         {recording === "saved" ? "Recording saved on this device." : "This browser could not save the recording."}
       </p>}
+      <div className="scenario-list">
+        {scenarios.map((item, i) => (
+          <Button type="button" key={item.id ?? item.title} data-scenario-id={item.id ?? `chat.legacy.${i + 1}`}
+            variant={i === index ? "secondary" : "ghost"} aria-pressed={i === index}
+            className="h-auto justify-start whitespace-normal text-start" onClick={() => select(i, true)}>
+            {item.title}
+          </Button>
+        ))}
+      </div>
     </div>
   );
 }

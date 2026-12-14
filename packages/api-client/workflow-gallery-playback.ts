@@ -57,7 +57,7 @@ export type WorkflowGalleryState = {
 };
 
 export function createWorkflowGalleryPlayback(
-  initial: number,
+  initial: number | undefined,
   count: number,
   plannedIndex: number,
   client: () => Promise<ReturnType<typeof createClient>>,
@@ -71,7 +71,7 @@ export function createWorkflowGalleryPlayback(
   );
   let branches = restoreBranches(saved);
   let generation = 0;
-  let index = initial;
+  let index = initial ?? (saved && saved.step >= 0 && saved.step < count ? saved.step : 0);
   let cursor = saved?.step === index ? saved.cursor : -1;
   let playing = false;
   let recording: WorkflowGalleryState["recording"] = branches.some(branch => branch.frames.length > 0) ? "saved" : "empty";
@@ -234,6 +234,7 @@ export function createWorkflowGalleryPlayback(
   }
 
   function select(next: number, autoplay = false, push = true) {
+    if (next < 0 || next >= count || closed) return;
     pause();
     position(next, push);
     if (autoplay) play(next);
