@@ -45,6 +45,13 @@ async function openRun(event: Event) {
             <option value="en">English</option><option value="ko">한국어</option>
           </select>
         </label>
+        <div v-if="api?.privateOrigin && !ui.server?.managed" class="orbit-provider">
+          <label>{{ t.trustAddress }}
+            <input type="checkbox" :checked="!!ui.trustPrivateHttp" :disabled="disabled && !ui.reconnect"
+              @change="api.setPrivateAccess(($event.target as HTMLInputElement).checked)" />
+          </label>
+          <code>{{ api.privateOrigin }}</code><p>{{ t.vpnHint }}</p>
+        </div>
         <h3>{{ t.providers }}</h3>
         <p v-if="ui.server?.managed">{{ t.managed }}</p>
         <div v-for="p in ui.server?.managed ? [] : external" :key="p" class="orbit-provider">
@@ -54,7 +61,7 @@ async function openRun(event: Event) {
               @change="api?.toggle(p, ($event.target as HTMLInputElement).checked)" />
           </label>
           <template v-if="ui.connections[p]?.enabled">
-            <p v-if="!canEnterKey()">{{ t.secure }}</p>
+            <p v-if="!canEnterKey(ui.trustPrivateHttp)">{{ api?.privateOrigin ? t.trustFirst : t.secure }}</p>
             <template v-else-if="!count(p)">
               <p v-if="ui.connections[p]?.code">
                 <a :href="ui.connections[p]?.url" target="_blank" rel="noreferrer">{{ ui.connections[p]?.url }}</a>

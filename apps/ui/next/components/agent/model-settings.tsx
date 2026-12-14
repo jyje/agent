@@ -107,6 +107,13 @@ export function ModelSettings({ ui, api, t, disabled, show, panel, run, timeline
             <option value="en">English</option><option value="ko">한국어</option>
           </select>
         </label>
+        {api?.privateOrigin && !ui.server?.managed && <div className="orbit-provider">
+          <label>{t.trustAddress}
+            <input type="checkbox" checked={!!ui.trustPrivateHttp} disabled={disabled && !ui.reconnect}
+              onChange={e => api.setPrivateAccess(e.target.checked)} />
+          </label>
+          <code>{api.privateOrigin}</code><p>{t.vpnHint}</p>
+        </div>}
         <h3>{t.providers}</h3>
         {ui.server?.managed ? <p>{t.managed}</p> : external.map(p => {
           const status = ui.connections[p];
@@ -115,7 +122,7 @@ export function ModelSettings({ ui, api, t, disabled, show, panel, run, timeline
             <label><Mark id={p} />{names[p]}{count > 0 && <small>{count} {t.models}</small>}
               <input type="checkbox" checked={!!status?.enabled} disabled={disabled && !ui.reconnect && ui.model.provider === p}
                 onChange={e => api?.toggle(p, e.target.checked)} /></label>
-            {status?.enabled && (!canEnterKey() ? <p>{t.secure}</p> : !count && <>
+            {status?.enabled && (!canEnterKey(ui.trustPrivateHttp) ? <p>{api?.privateOrigin ? t.trustFirst : t.secure}</p> : !count && <>
               {status.code ? <p><a href={status.url} target="_blank" rel="noreferrer">{status.url}</a> <DeviceCode code={status.code} t={t} /></p>
                 : <form onSubmit={e => { e.preventDefault(); const form = e.currentTarget;
                   void api?.connect(p, String(new FormData(form).get("secret") || "")); form.reset(); }}>

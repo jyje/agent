@@ -1,4 +1,4 @@
-import { canEnterKey, createWorkbench, isTerminal, type Kind, type ModelChoice, type Run, type WorkbenchState } from "./index";
+import { privateHttpOrigin, canEnterKey, createWorkbench, isTerminal, type Kind, type ModelChoice, type Run, type WorkbenchState } from "./index";
 
 export const external = ["openai", "codex", "nim", "copilot"] as const;
 export type External = typeof external[number];
@@ -33,7 +33,23 @@ export function spanTree(trace?: Observation) {
 
 export async function copyDeviceCode(code: string, feedback: (copied: boolean | undefined) => void) {
   try {
-    await navigator.clipboard.writeText(code);
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(code);
+    else {
+      // Some mobile browsers only expose the clipboard API on secure origins.
+      const input = document.createElement("textarea");
+      input.value = code;
+      input.readOnly = true;
+      input.style.cssText = "position:fixed;opacity:0;inset:0;pointer-events:none";
+      const button = document.activeElement as HTMLElement | null;
+      (button?.closest('[role="dialog"]') ?? document.body).append(input);
+      try {
+        input.select();
+        if (!document.execCommand("copy")) throw new Error("Manual copy required");
+      } finally {
+        input.remove();
+        button?.focus({ preventScroll: true });
+      }
+    }
     feedback(true);
   } catch {
     feedback(false);
@@ -42,6 +58,7 @@ export async function copyDeviceCode(code: string, feedback: (copied: boolean | 
 }
 
 export interface PersonalState {
+  trustPrivateHttp?: boolean;
   model: Model;
   models: Model[];
   connections: Partial<Record<External, Connection>>;
@@ -59,6 +76,7 @@ const fake: Model = { provider: "fake", id: "", label: names.fake };
 const fixed: Model[] = [fake, { provider: "none", id: "", label: names.none }, { provider: "server", id: "", label: names.server }];
 export const defaults: PersonalState = { model: fake, models: fixed, connections: {}, sessions: [], ratings: {}, observations: {}, locale: "en" };
 const storageKey = "orbit:personal:v1";
+const privateAccess = "orbit:trusted-http:v1";
 const codexSelection = "orbit:codex-model:v1";
 
 export function reconnecting(ui: PersonalState) {
@@ -101,6 +119,10 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     const { sessions = [], ratings = {}, locale } = JSON.parse(localStorage.getItem(storageKey) || "{}");
     ui = { ...ui, sessions, ratings, locale: locale === "ko" ? "ko" : "en" };
   } catch {}
+  const privateOrigin = privateHttpOrigin();
+  if (privateOrigin) {
+    try { ui.trustPrivateHttp = sessionStorage.getItem(privateAccess) === privateOrigin; } catch {}
+  }
   // Remember only the chosen model ID for this tab. Never persist a grant or API key.
   if (localDevices && canEnterKey()) {
     try {
@@ -192,7 +214,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }
 
   async function connect(provider: External, key = "", restore = false) {
-    if (!canEnterKey()) return;
+    if (!canEnterKey(ui.trustPrivateHttp)) return;
     drop(provider);
     const attempt = attempts.get(provider);
     const stale = () => closed || attempts.get(provider) !== attempt;
@@ -266,7 +288,16 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }
   window.addEventListener("pagehide", release);
   return {
-    ...client, choose, connect, inspect, followTrace, localDevices: !!localDevices,
+    ...client, choose, connect, inspect, followTrace, privateOrigin, localDevices: !!localDevices,
+    setPrivateAccess(enabled: boolean) {
+      if (!privateOrigin || (current && !isTerminal(current.status) && !ui.reconnect)) return;
+      try {
+        if (enabled) sessionStorage.setItem(privateAccess, privateOrigin);
+        else sessionStorage.removeItem(privateAccess);
+      } catch {}
+      if (!enabled) for (const provider of external) drop(provider);
+      update({ trustPrivateHttp: enabled });
+    },
     reset() {
       client.reset();
       if (ui.reconnect) choose(fake);

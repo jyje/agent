@@ -46,8 +46,15 @@ export function workflowApprovalText(run: Run) {
 export const isTerminal = (status: Status) => status !== "running" && status !== "waiting";
 
 export type ModelChoice = "fake" | "none" | "server" | "openai" | "nim" | "copilot" | "codex";
-export function canEnterKey() {
-  return window.isSecureContext || location.protocol === "tauri:";
+// This is a browser preference, never authority to read the server's saved logins.
+export function privateHttpOrigin() {
+  if (typeof location === "undefined" || location.protocol !== "http:") return "";
+  const ipv4 = /^(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+$/;
+  return ipv4.test(location.hostname) ? location.origin : "";
+}
+
+export function canEnterKey(trustPrivateHttp = false) {
+  return window.isSecureContext || location.protocol === "tauri:" || (trustPrivateHttp && !!privateHttpOrigin());
 }
 
 export function workflowProgress(run: Run, labels?: { waiting: string; reviewing: string; summarizing: string }) {
