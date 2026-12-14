@@ -1,0 +1,250 @@
+"""Direct-mode model discovery and isolated short-lived device grants."""
+
+import asyncio
+import os
+import re
+import secrets
+import logging
+from pathlib import Path
+from dataclasses import dataclass, field
+from typing import Literal
+from urllib.parse import urlparse
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request, Response
+from langchain_core.language_models.chat_models import BaseChatModel
+from langgraph.checkpoint.memory import InMemorySaver
+
+from agent_workbench_core import FakeLLM, build_chat_agent
+from .device_store import device_directory, write_private
+from .device_models import Codex, Copilot, DeviceModel
+
+chat_memory = InMemorySaver()
+router = APIRouter(prefix="/providers")
+BASE = {"openai": "https://api.openai.com/v1", "nim": "https://integrate.api.nvidia.com/v1"}
+OPENAI_MODEL = "gpt-5-mini"
+
+
+def check_key(provider, key):
+    if not key or not key.isascii() or not key.isprintable() or (provider == "openai" and not key.startswith("sk-")):
+        raise HTTPException(422, "Check your API key in Settings.")
+
+
+def selectable(provider, name):
+    if not re.fullmatch(r"[a-zA-Z0-9._:/+-]{1,200}", name):
+        return False
+    if provider == "openai" and not name.startswith(("gpt-", "o1", "o3", "o4", "ft:")):
+        return False
+    return not re.search("embedding|embedqa|rerank|whisper|tts|audio|image-|realtime|transcribe|moderation|dall-e|deep-research", name, re.I)
+
+
+@router.post("/{provider}/models")
+async def discover(provider: Literal["openai", "nim"], request: Request):
+    key = request.headers.get("x-orbit-key", "").strip()
+    check_key(provider, key)
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            result = await client.get(BASE[provider] + "/models", headers={"Authorization": f"Bearer {key}"})
+            result.raise_for_status()
+            return {m["id"]: m["id"] for m in result.json()["data"] if selectable(provider, m["id"])}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise HTTPException(502, "Model discovery failed. Check your key and access.") from None
+
+
+@dataclass
+class Grant:
+    provider: str
+    backend: Codex | Copilot | None = None
+    models: dict = field(default_factory=dict)
+    task: asyncio.Task | None = None
+    directory: Path | None = None
+    error: str | None = None
+
+
+grants: dict[str, Grant] = {}
+
+
+async def github_login():
+    client_id = os.getenv("GITHUB_COPILOT_CLIENT_ID")
+    if not client_id:
+        raise HTTPException(503, "Set GITHUB_COPILOT_CLIENT_ID and enable GitHub device flow.")
+    async with httpx.AsyncClient(headers={"Accept": "application/json"}) as client:
+        res = await client.post("https://github.com/login/device/code", data={"client_id": client_id})
+        res.raise_for_status()
+        return res.json()
+
+
+async def github_authorize(data, directory=None):
+    interval = max(5, int(data.get("interval", 5)))
+    async with httpx.AsyncClient(headers={"Accept": "application/json"}) as client:
+        while True:
+            await asyncio.sleep(interval)
+            res = await client.post("https://github.com/login/oauth/access_token", data={
+                "client_id": os.environ["GITHUB_COPILOT_CLIENT_ID"], "device_code": data["device_code"],
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            })
+            res.raise_for_status()
+            payload = res.json()
+            if token := payload.get("access_token"):
+                if directory:
+                    write_private(directory / "oauth", token.encode())
+                return Copilot(token)
+            if payload.get("error") == "slow_down":
+                interval += 5
+            elif payload.get("error") != "authorization_pending":
+                raise RuntimeError("GitHub login failed")
+
+
+async def finish_login(handle, grant, data):
+    stage = "device authorization"
+    try:
+        async with asyncio.timeout(min(900, int(data.get("expires_in", 900)))):
+            if not data.get("restored"):
+                if grant.backend is not None:
+                    await grant.backend.authorize()
+                    if grant.directory:
+                        grant.backend.save()
+                elif grant.directory:
+                    grant.backend = await github_authorize(data, grant.directory)
+                else:
+                    grant.backend = await github_authorize(data)
+            stage = "model discovery"
+            catalog = await grant.backend.models()
+            if not catalog:
+                raise LookupError("No accessible models")
+            grant.models = catalog
+        await asyncio.sleep(3600)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("%s %s failed (%s)", grant.provider, stage, type(exc).__name__)
+        if isinstance(exc, TimeoutError):
+            grant.error = f"Timed out during {stage}."
+        elif isinstance(exc, PermissionError):
+            grant.error = "The SDK could not load this device login. Sign in again."
+        elif isinstance(exc, LookupError):
+            grant.error = "The provider returned no available chat models."
+        elif stage == "model discovery":
+            grant.error = "Model discovery failed. Check your subscription and retry."
+        else:
+            grant.error = "Device authorization failed. Check the approval and retry."
+        # Retain a sanitized failure until the browser has observed it.
+        await asyncio.sleep(60)
+    finally:
+        grants.pop(handle, None)
+        if grant.backend:
+            await grant.backend.close()
+
+
+async def disconnect(handle):
+    if grant := grants.pop(handle, None):
+        grant.task.cancel()
+        await asyncio.gather(grant.task, return_exceptions=True)
+
+
+@router.post("/{provider}/device")
+async def device(provider: Literal["codex", "copilot"], response: Response, request: Request, restore: bool = False):
+    if len(grants) >= 8:
+        raise HTTPException(429, "Too many pending connections")
+    directory = device_directory(request, provider)
+    if restore and not directory:
+        raise HTTPException(403, "Local login required.")
+    grant = Grant(provider, directory=directory)
+    data = {}
+    try:
+        async with asyncio.timeout(35):
+            if provider == "codex":
+                grant.backend = Codex(directory) if directory else Codex()
+            elif not os.getenv("GITHUB_COPILOT_CLIENT_ID"):
+                grant.backend = Copilot(directory=directory) if directory else Copilot()
+            if restore:
+                if grant.backend:
+                    if not await grant.backend.restore():
+                        await grant.backend.close()
+                        return {"available": False}
+                else:
+                    path = directory / "oauth"
+                    if not path.is_file() or path.is_symlink():
+                        return {"available": False}
+                    grant.backend = Copilot(path.read_text())
+                data = {"restored": True, "expires_in": 60}
+            else:
+                if grant.backend:
+                    url, code = await grant.backend.login()
+                else:
+                    data = await github_login()
+                    url, code = data["verification_uri"], data["user_code"]
+                parsed = urlparse(url)
+                if parsed.scheme != "https" or parsed.hostname not in {"github.com", "auth.openai.com", "chatgpt.com"}:
+                    raise ValueError("Unexpected verification host")
+    except HTTPException:
+        raise
+    except Exception:
+        if grant.backend:
+            await grant.backend.close()
+        raise HTTPException(502, "Device sign-in unavailable. Check CLI installation and network.") from None
+    handle = secrets.token_urlsafe(32)
+    grants[handle] = grant
+    grant.task = asyncio.create_task(finish_login(handle, grant, data))
+    response.headers["Cache-Control"] = "no-store"
+    if restore:
+        return {"handle": handle, "available": True}
+    return {"handle": handle, "url": url, "code": code}
+
+
+@router.post("/device/status")
+async def device_status(request: Request):
+    grant = grants.get(request.headers.get("x-orbit-key"))
+    if not grant:
+        raise HTTPException(410, "Connection expired or denied. Sign in again.")
+    if grant.error:
+        detail = grant.error
+        await disconnect(request.headers.get("x-orbit-key"))
+        raise HTTPException(409, detail)
+    return grant.models
+
+
+@router.post("/device/disconnect")
+async def stop_device(request: Request):
+    await disconnect(request.headers.get("x-orbit-key"))
+    return {"ok": True}
+
+
+def selected_model(request: Request, remote: bool) -> BaseChatModel | None:
+    provider = request.headers.get("x-orbit-provider")
+    key = request.headers.get("x-orbit-key", "").strip()
+    name = request.headers.get("x-orbit-model", "")
+    if not provider and not key:
+        return None
+    if provider == "none" and not key:
+        return None
+    if remote:
+        raise HTTPException(409, "This deployment manages its model in Aegra. Select Server default.")
+    if provider == "fake" and not key:
+        return FakeLLM(latency=0.6)
+    if provider in {"codex", "copilot"}:
+        grant = grants.get(key)
+        if not grant or grant.provider != provider or name not in grant.models:
+            raise HTTPException(403, "Reconnect the selected account in Settings.")
+        return DeviceModel(backend=grant.backend, model_name=name)
+    if provider not in BASE:
+        raise HTTPException(422, "Unknown provider")
+    check_key(provider, key)
+    name = name or (OPENAI_MODEL if provider == "openai" else "")
+    if not selectable(provider, name):
+        raise HTTPException(422, "Select a chat model.")
+    from langchain_openai import ChatOpenAI
+
+    options = {"reasoning_effort": "minimal"} if name == OPENAI_MODEL else {}
+    return ChatOpenAI(
+        model=name, api_key=key, base_url=BASE[provider], **options,
+        max_retries=1, timeout=90, use_responses_api=provider == "openai" and "codex" in name,
+    )
+
+
+def model_label(model: BaseChatModel | None) -> str | None:
+    if model is None:
+        return None
+    return "FakeLLM" if isinstance(model, FakeLLM) else model.model_name
+
+
+def session_agent(model: BaseChatModel):
+    return build_chat_agent(model, checkpointer=chat_memory)

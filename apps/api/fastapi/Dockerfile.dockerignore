@@ -1,0 +1,13 @@
+**
+!pyproject.toml
+!uv.lock
+!core/
+!core/**
+!apps/
+!apps/cli/
+!apps/cli/pyproject.toml
+!apps/api/
+!apps/api/fastapi/
+!apps/api/fastapi/**
+**/__pycache__
+**/.env*

@@ -1,0 +1,271 @@
+"""Isolated CLI/SDK sessions. Native tools are disabled, Orbit owns tool execution."""
+
+import asyncio
+import json
+import os
+import re
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .device_store import write_private
+from uuid import uuid4
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+
+
+class Reply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    tool: str
+    arguments_json: str
+    _usage: dict | None = PrivateAttr(default=None)
+
+    @classmethod
+    def parse_reply(cls, text, usage):
+        reply = cls.model_validate_json(text)
+        if usage and "inputTokens" in usage and "outputTokens" in usage:
+            inputs, outputs = int(usage["inputTokens"]), int(usage["outputTokens"])
+            reply._usage = {"input_tokens": inputs, "output_tokens": outputs, "total_tokens": inputs + outputs}
+        return reply
+
+
+class DeviceModel(BaseChatModel):
+    backend: object = Field(exclude=True, repr=False)
+    model_name: str
+    functions: list[dict] = Field(default_factory=list)
+
+    @property
+    def _llm_type(self):
+        return "orbit-device"
+
+    def bind_tools(self, tools, **kwargs):
+        functions = [convert_to_openai_tool(t)["function"] for t in tools]
+        return self.model_copy(update={"functions": functions})
+
+    def _generate(self, *args, **kwargs):
+        raise NotImplementedError("Device inference requires async execution.")
+
+    async def _agenerate(self, messages, **kwargs):
+        transcript = [{"role": m.type, "content": m.text, "name": m.name,
+                       "calls": getattr(m, "tool_calls", [])} for m in messages]
+        prompt = (
+            "Answer the conversation in JSON. Return text with tool='' and arguments_json='{}' for a final "
+            "answer, or request exactly one listed function with arguments_json encoded as a JSON string. "
+            "Do not run tools yourself. The application executes them.\n"
+            + json.dumps({"functions": self.functions, "conversation": transcript}, ensure_ascii=False)
+        )
+        async with asyncio.timeout(120):
+            reply = await self.backend.complete(self.model_name, prompt)
+        calls = []
+        if reply.tool:
+            if reply.tool not in {fn["name"] for fn in self.functions}:
+                raise ValueError("Unregistered function")
+            calls.append({"name": reply.tool, "args": json.loads(reply.arguments_json), "id": str(uuid4())})
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=reply.text, tool_calls=calls, usage_metadata=reply._usage))])
+
+
+class Codex:
+    def __init__(self, directory=None):
+        self.directory = directory
+        self.home = TemporaryDirectory(prefix="orbit-codex-")
+        self.process = None
+        self.lock = asyncio.Lock()
+
+    async def send(self, msg):
+        self.process.stdin.write(json.dumps(msg).encode() + b"\n")
+        await self.process.stdin.drain()
+
+    async def receive(self):
+        while True:
+            msg = json.loads(await self.process.stdout.readline())
+            if "method" not in msg or "id" not in msg:
+                return msg
+            await self.send({"id": msg["id"], "error": {"code": -32601, "message": "Disabled"}})
+
+    async def rpc(self, method, params):
+        request = str(uuid4())
+        await self.send({"method": method, "id": request, "params": params})
+        while True:
+            msg = await self.receive()
+            if msg.get("id") == request:
+                if "error" in msg:
+                    raise RuntimeError("Codex request failed")
+                return msg["result"]
+
+    def save(self):
+        if self.directory:
+            source = Path(self.home.name) / "auth.json"
+            if source.is_file():
+                write_private(self.directory / "auth.json", source.read_bytes())
+
+    async def restore(self):
+        source = self.directory / "auth.json"
+        if not source.is_file() or source.is_symlink():
+            return False
+        write_private(Path(self.home.name) / "auth.json", source.read_bytes())
+        await self.start()
+        return bool((await self.rpc("account/read", {"refreshToken": False})).get("account"))
+
+    async def start(self):
+        env = {"HOME": self.home.name, "CODEX_HOME": self.home.name, "PATH": os.environ["PATH"]}
+        self.process = await asyncio.create_subprocess_exec(
+            shutil.which("codex") or "codex", "-c", 'cli_auth_credentials_store="file"',
+            "-c", 'web_search="disabled"', "-c", "features.shell_tool=false", "app-server",
+            cwd=self.home.name, env=env, limit=4_000_000, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+        await self.rpc("initialize", {"clientInfo": {"name": "agent_orbit", "version": "0.1.0"}})
+        await self.send({"method": "initialized"})
+
+    async def login(self):
+        await self.start()
+        info = await self.rpc("account/login/start", {"type": "chatgptDeviceCode"})
+        self.login_id = info["loginId"]
+        return info["verificationUrl"], info["userCode"]
+
+    async def authorize(self):
+        while True:
+            msg = await self.receive()
+            if msg.get("method") == "account/login/completed" and msg["params"]["loginId"] == self.login_id:
+                if not msg["params"]["success"]:
+                    raise RuntimeError("Device login failed")
+                return
+
+    async def models(self):
+        async with self.lock:
+            items = {}
+            cursor = None
+            while True:
+                page = await self.rpc("model/list", {"cursor": cursor, "includeHidden": False})
+                items.update({m["model"]: m["displayName"] for m in page["data"] if not m["hidden"]})
+                cursor = page.get("nextCursor")
+                if not cursor:
+                    return items
+
+    async def complete(self, model, prompt):
+        async with self.lock:
+            result = await self.rpc("thread/start", {
+                "model": model, "ephemeral": True, "sandbox": "read-only", "approvalPolicy": "never",
+                "baseInstructions": "You are an inference backend. Never use filesystem, shell or network tools.",
+            })
+            thread = result["thread"]["id"]
+            turn = await self.rpc("turn/start", {
+                "threadId": thread, "input": [{"type": "text", "text": prompt}],
+                "outputSchema": Reply.model_json_schema(),
+            })
+            answer = ""
+            usage = None
+            while True:
+                event = await self.receive()
+                data = event.get("params", {})
+                if data.get("threadId") != thread:
+                    continue
+                if event.get("method") == "thread/tokenUsage/updated":
+                    usage = data.get("tokenUsage", {}).get("total")
+                if event.get("method") == "item/completed" and data["item"]["type"] == "agentMessage":
+                    answer = data["item"]["text"]
+                if event.get("method") == "turn/completed" and data["turn"]["id"] == turn["turn"]["id"]:
+                    if data["turn"]["status"] != "completed":
+                        raise RuntimeError("Codex turn failed")
+                    self.save()
+                    return Reply.parse_reply(answer, usage)
+
+    async def close(self):
+        if self.process and self.process.returncode is None:
+            self.process.kill()
+            await self.process.wait()
+        self.home.cleanup()
+
+
+class Copilot:
+    def __init__(self, token=None, directory=None):
+        from copilot import CopilotClient
+
+        self.directory = directory
+        self.home = TemporaryDirectory(prefix="orbit-copilot-")
+        base = str(directory / "cli") if directory and not token else self.home.name
+        if directory and not token:
+            Path(base).mkdir(mode=0o700, exist_ok=True)
+            if Path(base).is_symlink():
+                raise ValueError("Invalid CLI home")
+        self.login_process = None
+        self.env = {
+            "HOME": self.home.name, "COPILOT_HOME": base, "PATH": os.environ["PATH"],
+            "COPILOT_DISABLE_KEYTAR": "1", "NO_COLOR": "1", "BROWSER": "false",
+            "COPILOT_CLI_PATH": os.getenv("COPILOT_CLI_PATH") or shutil.which("copilot") or "",
+        }
+        self.client = CopilotClient(
+            github_token=token, use_logged_in_user=token is None, working_directory=self.home.name,
+            base_directory=base, env=self.env,
+        )
+
+    async def login(self):
+        # The SDK uses the same private COPILOT_HOME as the login process.
+        self.login_process = await asyncio.create_subprocess_exec(
+            self.env["COPILOT_CLI_PATH"] or "copilot", "login",
+            cwd=self.home.name, env=self.env, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        )
+        while line := await self.login_process.stdout.readline():
+            match = re.search(rb"https://github\.com/login/device\b.*?\b([A-Z0-9]{4}-[A-Z0-9]{4})\b", line)
+            if match:
+                return "https://github.com/login/device", match[1].decode()
+        raise RuntimeError("Copilot CLI did not start device authorization")
+
+    async def authorize(self):
+        # Keep stdin open until the CLI has finished writing credentials.
+        await self.login_process.stdout.read()
+        if await self.login_process.wait():
+            raise RuntimeError("Copilot device authorization failed")
+
+    async def restore(self):
+        return (self.directory / "connected").is_file()
+
+    def save(self):
+        if self.directory:
+            write_private(self.directory / "connected", b"cli")
+
+    async def models(self):
+        await self.client.start()
+        if not (await self.client.get_auth_status()).isAuthenticated:
+            raise PermissionError("Copilot SDK has no active login")
+        return {m.id: m.name for m in await self.client.list_models()
+                if not m.policy or m.policy.state != "disabled"}
+
+    async def complete(self, model, prompt):
+        from copilot.session import PermissionDecisionUserNotAvailable
+
+        session = await self.client.create_session(
+            model=model, available_tools=[], skip_custom_instructions=True,
+            on_permission_request=lambda *_: PermissionDecisionUserNotAvailable(),
+        )
+        usage = {}
+
+        def on_usage(event):
+            if event.type.value == "assistant.usage":
+                for key, attr in (("inputTokens", "input_tokens"), ("outputTokens", "output_tokens")):
+                    count = getattr(event.data, attr, None)
+                    if count is not None:
+                        usage[key] = usage.get(key, 0) + count
+
+        unsubscribe = session.on(on_usage)
+        try:
+            response = await session.send_and_wait(prompt, response_schema=Reply, timeout=100)
+            return Reply.parse_reply(response.data.content, usage)
+        finally:
+            unsubscribe()
+            await session.disconnect()
+
+    async def close(self):
+        try:
+            if self.login_process and self.login_process.returncode is None:
+                self.login_process.kill()
+                await self.login_process.wait()
+            await self.client.stop()
+        finally:
+            self.home.cleanup()

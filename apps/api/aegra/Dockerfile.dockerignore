@@ -1,0 +1,7 @@
+**
+!core/
+!core/**
+!apps/
+!apps/api/
+!apps/api/**
+**/__pycache__/
