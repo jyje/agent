@@ -76,6 +76,7 @@ def verify_restarts(web, api, compose):
     approve_pipeline(api, path, waiting)
     print("Next.js restart preserved the waiting FastAPI run")
 
+    path, waiting = pause_pipeline(api)
     subprocess.run([*compose, "stop", "api"], check=True)
     try:
         web.get("/").raise_for_status()
@@ -83,8 +84,9 @@ def verify_restarts(web, api, compose):
     finally:
         subprocess.run([*compose, "start", "--wait", "api"], check=True)
     assert api.get("/health").raise_for_status().json() == {"status": "ok"}
-    approve_pipeline(api, *pause_pipeline(api))
-    print("FastAPI restart recovered routing and accepted a new run")
+    assert api.get(path).raise_for_status().json() == waiting
+    approve_pipeline(api, path, waiting)
+    print("FastAPI restart preserved and resumed the waiting direct-mode run")
 
 
 def verify_aegra_restart(web, api, compose):

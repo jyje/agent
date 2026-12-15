@@ -1,21 +1,36 @@
-"""Shared product run state for FastAPI replicas using Aegra."""
+"""Durable product run state, observations, feedback, and session indexes for FastAPI."""
 
+from __future__ import annotations
+
+import asyncio
 import json
+import os
+import sqlite3
+import tempfile
+import threading
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, JsonValue
 
+from agent_workbench_core.checkpoints import SqliteCheckpointSaver, open_private_sqlite
 from agent_workbench_core.workflow_execution import WorkflowExecution
 from agent_workbench_core.workflow_plan import (
-    TaskProgress, WorkflowPlan, WorkflowPlanUpdate, WorkflowTask, reconcile_task_progress,
+    TaskProgress,
+    WorkflowPlan,
+    WorkflowPlanUpdate,
+    WorkflowTask,
+    reconcile_task_progress,
 )
 
 Kind = Literal["chat", "pipeline"]
 Status = Literal["running", "waiting", "completed", "rejected", "cancelled", "failed"]
+RatingSync = Literal["local", "sent", "retry"]
 TERMINAL = {"completed", "rejected", "cancelled", "failed"}
 
 
@@ -75,16 +90,26 @@ class Snapshot(BaseModel):
     def node_changes(self, node: str, state: str, *, artifact: str | None = None) -> dict:
         changes = {"workflow_nodes": {**self.workflow_nodes, node: state}}
         if self.workflow_nodes.get(node) != state:
-            changes["workflow_logs"] = [*self.workflow_logs, WorkflowLog(
-                node_id=node, revision=self.revision + 1,
-                message={"running": "Task started.", "done": "Task completed.", "skipped": "Branch skipped."}[state],
-            )]
+            changes["workflow_logs"] = [
+                *self.workflow_logs,
+                WorkflowLog(
+                    node_id=node,
+                    revision=self.revision + 1,
+                    message={
+                        "running": "Task started.",
+                        "done": "Task completed.",
+                        "skipped": "Branch skipped.",
+                    }[state],
+                ),
+            ]
         if artifact is not None:
             changes["workflow_artifacts"] = {**self.workflow_artifacts, "draft.txt": artifact}
         return changes
 
     def initialize_plan(
-        self, previous: "Snapshot | None", update: WorkflowPlanUpdate | None,
+        self,
+        previous: Snapshot | None,
+        update: WorkflowPlanUpdate | None,
     ) -> None:
         prior_tasks = (previous.workflow_tasks or []) if previous else []
         plan = (previous.workflow_plan if previous else None) or WorkflowPlan()
@@ -94,9 +119,17 @@ class Snapshot(BaseModel):
         else:
             if self.todos is None and previous:
                 self.todos = previous.todos
-                tasks = prior_tasks if previous.workflow_tasks is not None else reconcile_task_progress([], self.todos or [])
+                tasks = (
+                    prior_tasks
+                    if previous.workflow_tasks is not None
+                    else reconcile_task_progress([], self.todos or [])
+                )
             else:
-                tasks = reconcile_task_progress(prior_tasks, self.todos) if self.todos is not None else prior_tasks
+                tasks = (
+                    reconcile_task_progress(prior_tasks, self.todos)
+                    if self.todos is not None
+                    else prior_tasks
+                )
         if self.todos is not None or update is not None or (previous and previous.workflow_plan):
             self.workflow_tasks = tasks
             self.workflow_plan = plan.revise(tasks, update)
@@ -104,13 +137,21 @@ class Snapshot(BaseModel):
     @property
     def can_continue_chat(self) -> bool:
         return self.kind == "chat" and (
-            self.status == "completed" or (self.status in TERMINAL and self.workflow_execution is not None)
+            self.status == "completed"
+            or (self.status in TERMINAL and self.workflow_execution is not None)
         )
 
-    def advance(self, **changes) -> "Snapshot":
-        if self.kind == "chat" and self.workflow_execution is None and changes.get("todos") is not None:
+    def advance(self, **changes) -> Snapshot:
+        if (
+            self.kind == "chat"
+            and self.workflow_execution is None
+            and changes.get("todos") is not None
+        ):
             tasks = reconcile_task_progress(self.workflow_tasks or [], changes["todos"])
-            changes.update(workflow_tasks=tasks, workflow_plan=(self.workflow_plan or WorkflowPlan()).revise(tasks))
+            changes.update(
+                workflow_tasks=tasks,
+                workflow_plan=(self.workflow_plan or WorkflowPlan()).revise(tasks),
+            )
         if changes.get("status") in TERMINAL:
             changes["model_activity"] = None
         next_snapshot = self.model_copy(update={**changes, "revision": self.revision + 1})
@@ -136,14 +177,85 @@ class Snapshot(BaseModel):
                     messages.append(("review", "Draft rejected."))
                 case "failed" | "cancelled":
                     node = "review" if next_snapshot.step == "review" else "draft"
-                    fallback = "Workflow failed." if next_snapshot.status == "failed" else "Workflow cancelled."
+                    fallback = (
+                        "Workflow failed."
+                        if next_snapshot.status == "failed"
+                        else "Workflow cancelled."
+                    )
                     messages.append((node, next_snapshot.error or fallback))
         next_snapshot.workflow_logs = [
             *next_snapshot.workflow_logs,
-            *(WorkflowLog(node_id=node, revision=next_snapshot.revision, message=message)
-              for node, message in messages),
+            *(
+                WorkflowLog(node_id=node, revision=next_snapshot.revision, message=message)
+                for node, message in messages
+            ),
         ]
         return next_snapshot
+
+
+class UsageSummary(BaseModel):
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    characters: int = 0
+
+
+class RatingState(BaseModel):
+    value: Literal[0, 1]
+    sync: RatingSync
+
+
+class SessionSummary(BaseModel):
+    id: UUID
+    title: str
+    kind: Kind
+    status: Status
+    runs: list[UUID]
+
+
+class WorkspaceStats(BaseModel):
+    runs: int = 0
+    waiting: int = 0
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    helpful: int = 0
+    unhelpful: int = 0
+
+
+class SessionList(BaseModel):
+    sessions: list[SessionSummary] = Field(default_factory=list)
+    ratings: dict[str, RatingState] = Field(default_factory=dict)
+    stats: WorkspaceStats = Field(default_factory=WorkspaceStats)
+    user: str | None = None
+
+
+class SpanInference(BaseModel):
+    provider: str | None = None
+    model: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    characters: int | None = None
+    tools: list[str] = Field(default_factory=list)
+
+
+class SpanRecord(BaseModel):
+    id: str
+    name: str
+    parent: str | None = None
+    duration_ms: float
+    failed: bool
+    inference: SpanInference | None = None
+
+
+class ObservabilityReport(BaseModel):
+    session: UUID
+    trace: str | None
+    spans: list[SpanRecord]
+    usage: UsageSummary = Field(default_factory=UsageSummary)
+    rating: RatingState | None = None
 
 
 @dataclass
@@ -153,6 +265,9 @@ class StoredRun:
     trace_headers: dict[str, str] = field(default_factory=dict)
     operation_id: UUID | None = None
     approved: bool | None = None
+    owner: str = "default"
+    rating: int | None = None
+    rating_sync: str | None = None
 
 
 class RunConflict(Exception):
@@ -163,18 +278,504 @@ class ThreadNotFound(Exception):
     pass
 
 
+class ModelMismatch(Exception):
+    pass
+
+
+def default_state_path() -> str | Path | None:
+    configured = os.environ.get("AGENT_STATE_PATH")
+    if configured is not None:
+        value = configured.strip()
+        if value.lower() in {"", "none", "off", "0"}:
+            return None
+        if value == ":memory:":
+            return ":memory:"
+        return Path(value).expanduser()
+
+    try:
+        root = Path.home() / ".jyje" / "agent-orbit"
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return root / "state.sqlite3"
+    except OSError:
+        uid = os.getuid() if hasattr(os, "getuid") else "local"
+        fallback = Path(tempfile.gettempdir()) / f"agent-orbit-{uid}"
+        fallback.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return fallback / "state.sqlite3"
+
+
+def _aggregate_sessions(
+    run_rows: list[tuple[str, str, Snapshot, int | None, str | None]],
+    span_payloads: list[dict],
+    user: str | None,
+) -> SessionList:
+    threads: dict[UUID, dict] = {}
+    ratings: dict[str, RatingState] = {}
+    waiting = 0
+    helpful = 0
+    unhelpful = 0
+
+    for position, (_, _, snapshot, rating, rating_sync) in enumerate(run_rows):
+        if snapshot.status == "waiting":
+            waiting += 1
+        if rating in (0, 1) and rating_sync in ("local", "sent", "retry"):
+            ratings[str(snapshot.id)] = RatingState(value=rating, sync=rating_sync)
+            if rating == 1:
+                helpful += 1
+            else:
+                unhelpful += 1
+        entry = threads.get(snapshot.thread_id)
+        if entry is None:
+            threads[snapshot.thread_id] = {
+                "id": snapshot.thread_id,
+                "title": snapshot.prompt[:64],
+                "kind": snapshot.kind,
+                "status": snapshot.status,
+                "runs": [snapshot.id],
+                "last_pos": position,
+            }
+        else:
+            if snapshot.id not in entry["runs"]:
+                entry["runs"].append(snapshot.id)
+            entry["status"] = snapshot.status
+            entry["last_pos"] = position
+
+    ordered = sorted(threads.values(), key=lambda item: item["last_pos"], reverse=True)[:100]
+    sessions = [
+        SessionSummary(
+            id=item["id"],
+            title=item["title"],
+            kind=item["kind"],
+            status=item["status"],
+            runs=item["runs"],
+        )
+        for item in ordered
+    ]
+
+    calls = 0
+    input_tokens = 0
+    output_tokens = 0
+    for span in span_payloads:
+        inf = span.get("inference")
+        if inf:
+            calls += 1
+            input_tokens += int(inf.get("input_tokens") or 0)
+            output_tokens += int(inf.get("output_tokens") or 0)
+
+    return SessionList(
+        sessions=sessions,
+        ratings=ratings,
+        stats=WorkspaceStats(
+            runs=len(run_rows),
+            waiting=waiting,
+            calls=calls,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=input_tokens + output_tokens,
+            helpful=helpful,
+            unhelpful=unhelpful,
+        ),
+        user=user,
+    )
+
+
+class SqliteRuns:
+    """Self-contained SQLite durable store for direct-mode runs, SSE revisions, spans, and auth."""
+
+    recovery = False
+
+    def __init__(self, path: str | Path = ":memory:"):
+        self.path = path
+        self.lock = threading.RLock()
+        self.conn = open_private_sqlite(path)
+        self.closed = False
+        self._init_schema()
+        self.checkpointer = SqliteCheckpointSaver(self.conn, lock=self.lock)
+
+    def _init_schema(self) -> None:
+        with self.lock, self.conn:
+            self.conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS runs (
+                    position INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id TEXT NOT NULL UNIQUE,
+                    thread_id TEXT NOT NULL,
+                    owner TEXT NOT NULL DEFAULT 'default',
+                    revision INTEGER NOT NULL,
+                    snapshot TEXT NOT NULL,
+                    remote_run_id TEXT,
+                    trace_headers TEXT NOT NULL DEFAULT '{}',
+                    operation_id TEXT,
+                    approved INTEGER,
+                    rating INTEGER,
+                    rating_sync TEXT,
+                    updated_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_runs_thread_pos
+                    ON runs (thread_id, position DESC);
+                CREATE INDEX IF NOT EXISTS idx_runs_owner_pos
+                    ON runs (owner, position DESC);
+
+                CREATE TABLE IF NOT EXISTS run_events (
+                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    revision INTEGER NOT NULL,
+                    snapshot TEXT NOT NULL,
+                    PRIMARY KEY (run_id, revision)
+                );
+
+                CREATE TABLE IF NOT EXISTS run_spans (
+                    trace_id TEXT NOT NULL,
+                    span_id TEXT NOT NULL,
+                    run_id TEXT,
+                    start_ns INTEGER NOT NULL,
+                    payload TEXT NOT NULL,
+                    PRIMARY KEY (trace_id, span_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_run_spans_run
+                    ON run_spans (run_id, start_ns);
+
+                CREATE TABLE IF NOT EXISTS user_sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    username TEXT NOT NULL,
+                    created_at REAL NOT NULL
+                );
+                """
+            )
+
+    async def setup(self, active_ids: set[UUID] | None = None) -> int:
+        return await asyncio.to_thread(self.recover_interrupted, active_ids or set())
+
+    def recover_interrupted(self, active_ids: set[UUID] | None = None) -> int:
+        """Mark runs left in 'running' state by a stopped direct-mode process as failed."""
+        keep = {str(run_id) for run_id in (active_ids or set())}
+        recovered = 0
+        now = time.time()
+        with self.lock, self.conn:
+            rows = self.conn.execute(
+                """
+                SELECT id, revision, snapshot FROM runs
+                WHERE json_extract(snapshot, '$.status') = 'running'
+                """
+            ).fetchall()
+            for run_id, revision, raw_snapshot in rows:
+                if run_id in keep:
+                    continue
+                failed = Snapshot.model_validate_json(raw_snapshot).advance(
+                    status="failed",
+                    error="API restarted while the run was in progress.",
+                )
+                payload = failed.model_dump_json()
+                updated = self.conn.execute(
+                    """
+                    UPDATE runs SET revision = ?, snapshot = ?, updated_at = ?
+                    WHERE id = ? AND revision = ?
+                    """,
+                    (failed.revision, payload, now, run_id, revision),
+                )
+                if updated.rowcount == 1:
+                    self.conn.execute(
+                        "INSERT OR REPLACE INTO run_events (run_id, revision, snapshot) VALUES (?, ?, ?)",
+                        (run_id, failed.revision, payload),
+                    )
+                    recovered += 1
+        return recovered
+
+    def close(self) -> None:
+        with self.lock:
+            if not self.closed:
+                self.closed = True
+                self.conn.close()
+
+    def _create_sync(
+        self,
+        snapshot: Snapshot,
+        *,
+        follow_up: bool,
+        plan_update: WorkflowPlanUpdate | None,
+        owner: str,
+        check_model: bool,
+        active_ids: set[UUID],
+    ) -> UUID | None:
+        now = time.time()
+        with self.lock, self.conn:
+            previous: Snapshot | None = None
+            if follow_up:
+                row = self.conn.execute(
+                    """
+                    SELECT snapshot, owner FROM runs WHERE thread_id = ?
+                    ORDER BY position DESC LIMIT 1
+                    """,
+                    (str(snapshot.thread_id),),
+                ).fetchone()
+                if row is None or row[1] != owner:
+                    raise ThreadNotFound
+                previous = Snapshot.model_validate_json(row[0])
+                if previous.kind != "chat" or snapshot.kind != "chat":
+                    raise ThreadNotFound
+                if not previous.can_continue_chat or previous.id in active_ids:
+                    raise RunConflict
+                if check_model and (
+                    previous.model_label != snapshot.model_label
+                    or previous.provider != snapshot.provider
+                ):
+                    raise ModelMismatch
+            if snapshot.kind == "chat":
+                snapshot.initialize_plan(previous, plan_update)
+            payload = snapshot.model_dump_json()
+            cur = self.conn.execute(
+                """
+                INSERT INTO runs (id, thread_id, owner, revision, snapshot, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO NOTHING
+                """,
+                (
+                    str(snapshot.id),
+                    str(snapshot.thread_id),
+                    owner,
+                    snapshot.revision,
+                    payload,
+                    now,
+                ),
+            )
+            if cur.rowcount != 1:
+                raise RunConflict
+            self.conn.execute(
+                "INSERT INTO run_events (run_id, revision, snapshot) VALUES (?, ?, ?)",
+                (str(snapshot.id), snapshot.revision, payload),
+            )
+        return None
+
+    async def create(
+        self,
+        snapshot: Snapshot,
+        *,
+        follow_up: bool,
+        plan_update: WorkflowPlanUpdate | None = None,
+        owner: str = "default",
+        check_model: bool = True,
+        active_ids: set[UUID] | None = None,
+    ) -> UUID | None:
+        return await asyncio.to_thread(
+            self._create_sync,
+            snapshot,
+            follow_up=follow_up,
+            plan_update=plan_update,
+            owner=owner,
+            check_model=check_model,
+            active_ids=active_ids or set(),
+        )
+
+    def _get_sync(self, run_id: UUID, owner: str | None) -> StoredRun | None:
+        with self.lock:
+            row = self.conn.execute(
+                """
+                SELECT snapshot, remote_run_id, trace_headers, operation_id, approved,
+                       owner, rating, rating_sync
+                FROM runs WHERE id = ?
+                """,
+                (str(run_id),),
+            ).fetchone()
+        if row is None:
+            return None
+        row_owner = row[5]
+        if owner is not None and row_owner != owner:
+            return None
+        return StoredRun(
+            snapshot=Snapshot.model_validate_json(row[0]),
+            remote_run_id=row[1],
+            trace_headers=json.loads(row[2] or "{}"),
+            operation_id=UUID(row[3]) if row[3] else None,
+            approved=None if row[4] is None else bool(row[4]),
+            owner=row_owner,
+            rating=row[6],
+            rating_sync=row[7],
+        )
+
+    async def get(self, run_id: UUID, *, owner: str | None = None) -> StoredRun | None:
+        return await asyncio.to_thread(self._get_sync, run_id, owner)
+
+    def _save_sync(self, run: StoredRun) -> None:
+        snapshot = run.snapshot
+        payload = snapshot.model_dump_json()
+        approved = None if run.approved is None else int(bool(run.approved))
+        with self.lock, self.conn:
+            cur = self.conn.execute(
+                """
+                UPDATE runs
+                SET revision = ?, snapshot = ?, remote_run_id = ?, trace_headers = ?,
+                    operation_id = ?, approved = ?, updated_at = ?
+                WHERE id = ? AND revision = ?
+                """,
+                (
+                    snapshot.revision,
+                    payload,
+                    run.remote_run_id,
+                    json.dumps(run.trace_headers),
+                    str(run.operation_id) if run.operation_id else None,
+                    approved,
+                    time.time(),
+                    str(snapshot.id),
+                    snapshot.revision - 1,
+                ),
+            )
+            if cur.rowcount != 1:
+                raise RunConflict
+            self.conn.execute(
+                "INSERT INTO run_events (run_id, revision, snapshot) VALUES (?, ?, ?)",
+                (str(snapshot.id), snapshot.revision, payload),
+            )
+
+    async def save(self, run: StoredRun) -> None:
+        await asyncio.to_thread(self._save_sync, run)
+
+    def _events_after_sync(self, run_id: UUID, cursor: int) -> list[Snapshot]:
+        with self.lock:
+            rows = self.conn.execute(
+                """
+                SELECT snapshot FROM run_events
+                WHERE run_id = ? AND revision > ?
+                ORDER BY revision ASC LIMIT 64
+                """,
+                (str(run_id), cursor),
+            ).fetchall()
+        return [Snapshot.model_validate_json(row[0]) for row in rows]
+
+    async def events_after(self, run_id: UUID, cursor: int) -> list[Snapshot]:
+        return await asyncio.to_thread(self._events_after_sync, run_id, cursor)
+
+    def record_span(
+        self, trace_id: str, run_id: str | None, start_ns: int, row: dict
+    ) -> None:
+        span_id = str(row.get("id") or "")
+        if not trace_id or not span_id:
+            return
+        with self.lock:
+            if self.closed:
+                return
+            try:
+                with self.conn:
+                    self.conn.execute(
+                        """
+                        INSERT OR REPLACE INTO run_spans (trace_id, span_id, run_id, start_ns, payload)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (trace_id, span_id, run_id, int(start_ns), json.dumps(row)),
+                    )
+            except sqlite3.Error:
+                pass
+
+    def _read_spans_sync(self, trace_id: str | None, run_id: str) -> list[dict]:
+        if not trace_id:
+            return []
+        with self.lock:
+            rows = self.conn.execute(
+                """
+                SELECT payload FROM run_spans
+                WHERE trace_id = ? AND run_id = ?
+                ORDER BY start_ns ASC
+                """,
+                (trace_id, run_id),
+            ).fetchall()
+        return [json.loads(row[0]) for row in rows]
+
+    async def read_spans(self, trace_id: str | None, run_id: str) -> list[dict]:
+        return await asyncio.to_thread(self._read_spans_sync, trace_id, run_id)
+
+    def _save_feedback_sync(
+        self, run_id: UUID, owner: str, value: int, sync: RatingSync
+    ) -> bool:
+        with self.lock, self.conn:
+            cur = self.conn.execute(
+                """
+                UPDATE runs SET rating = ?, rating_sync = ?, updated_at = ?
+                WHERE id = ? AND owner = ?
+                """,
+                (value, sync, time.time(), str(run_id), owner),
+            )
+            return cur.rowcount == 1
+
+    async def save_feedback(
+        self, run_id: UUID, *, owner: str, value: int, sync: RatingSync
+    ) -> bool:
+        return await asyncio.to_thread(self._save_feedback_sync, run_id, owner, value, sync)
+
+    def _list_sessions_sync(self, owner: str, user: str | None) -> SessionList:
+        with self.lock:
+            raw_runs = self.conn.execute(
+                """
+                SELECT id, thread_id, snapshot, rating, rating_sync
+                FROM runs WHERE owner = ? ORDER BY position ASC
+                """,
+                (owner,),
+            ).fetchall()
+            span_rows = self.conn.execute(
+                """
+                SELECT s.payload FROM run_spans s
+                INNER JOIN runs r ON r.id = s.run_id
+                WHERE r.owner = ?
+                """,
+                (owner,),
+            ).fetchall()
+        parsed_runs = [
+            (rid, tid, Snapshot.model_validate_json(snap), rating, sync)
+            for rid, tid, snap, rating, sync in raw_runs
+        ]
+        parsed_spans = [json.loads(row[0]) for row in span_rows]
+        return _aggregate_sessions(parsed_runs, parsed_spans, user)
+
+    async def list_sessions(self, owner: str, *, user: str | None = None) -> SessionList:
+        return await asyncio.to_thread(self._list_sessions_sync, owner, user)
+
+    def _create_user_session_sync(self, token_hash: str, owner: str, username: str) -> None:
+        with self.lock, self.conn:
+            self.conn.execute(
+                """
+                INSERT OR REPLACE INTO user_sessions (token_hash, owner, username, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (token_hash, owner, username, time.time()),
+            )
+
+    async def create_user_session(self, token_hash: str, owner: str, username: str) -> None:
+        await asyncio.to_thread(self._create_user_session_sync, token_hash, owner, username)
+
+    def _get_user_session_sync(self, token_hash: str) -> tuple[str, str] | None:
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT owner, username FROM user_sessions WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    async def get_user_session(self, token_hash: str) -> tuple[str, str] | None:
+        return await asyncio.to_thread(self._get_user_session_sync, token_hash)
+
+    def _delete_user_session_sync(self, token_hash: str) -> None:
+        with self.lock, self.conn:
+            self.conn.execute("DELETE FROM user_sessions WHERE token_hash = ?", (token_hash,))
+
+    async def delete_user_session(self, token_hash: str) -> None:
+        await asyncio.to_thread(self._delete_user_session_sync, token_hash)
+
+
 class PostgresRuns:
+    """Shared PostgreSQL product run store for FastAPI replicas."""
+
+    checkpointer = None
+
     def __init__(self, url: str, *, recovery: bool):
         from psycopg_pool import AsyncConnectionPool
 
         self.pool = AsyncConnectionPool(url, open=False, min_size=1, max_size=8)
         self.recovery = recovery
+        self._ready = False
 
-    async def setup(self):
+    async def setup(self, active_ids: set[UUID] | None = None):
         async with self.pool.connection() as conn:
             await conn.execute("SELECT pg_advisory_xact_lock(1904246037)")
             await conn.execute("CREATE SCHEMA IF NOT EXISTS workbench")
-            await conn.execute("""
+            await conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS workbench.runs (
                     id uuid PRIMARY KEY,
                     thread_id uuid NOT NULL,
@@ -184,47 +785,106 @@ class PostgresRuns:
                     remote_run_id text,
                     trace_headers jsonb NOT NULL DEFAULT '{}'
                 )
-                """)
-            await conn.execute("""
+                """
+            )
+            await conn.execute(
+                """
                 CREATE INDEX IF NOT EXISTS runs_thread_position
                     ON workbench.runs (thread_id, position DESC)
-                """)
+                """
+            )
             cursor = await conn.execute(
                 "SELECT to_regclass('workbench.run_events') IS NULL"
             )
             if (await cursor.fetchone())[0]:
-                await conn.execute("""
+                await conn.execute(
+                    """
                     CREATE TABLE workbench.run_events (
                         run_id uuid NOT NULL REFERENCES workbench.runs(id) ON DELETE CASCADE,
                         revision bigint NOT NULL,
                         snapshot jsonb NOT NULL,
                         PRIMARY KEY (run_id, revision)
                     )
-                    """)
-                await conn.execute("""
+                    """
+                )
+                await conn.execute(
+                    """
                     INSERT INTO workbench.run_events (run_id, revision, snapshot)
                     SELECT id, revision, snapshot FROM workbench.runs
-                    """)
-            await conn.execute("""
+                    """
+                )
+            await conn.execute(
+                """
                 ALTER TABLE workbench.runs
                     ADD COLUMN IF NOT EXISTS operation_id uuid,
                     ADD COLUMN IF NOT EXISTS approved boolean,
-                    ADD COLUMN IF NOT EXISTS queued_at timestamptz
-                """)
+                    ADD COLUMN IF NOT EXISTS queued_at timestamptz,
+                    ADD COLUMN IF NOT EXISTS owner text NOT NULL DEFAULT 'default',
+                    ADD COLUMN IF NOT EXISTS rating smallint,
+                    ADD COLUMN IF NOT EXISTS rating_sync text
+                """
+            )
+            await conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS runs_owner_position
+                    ON workbench.runs (owner, position DESC)
+                """
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS workbench.run_spans (
+                    trace_id text NOT NULL,
+                    span_id text NOT NULL,
+                    run_id text,
+                    start_ns bigint NOT NULL,
+                    payload jsonb NOT NULL,
+                    PRIMARY KEY (trace_id, span_id)
+                )
+                """
+            )
+            await conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS run_spans_run_idx
+                    ON workbench.run_spans (run_id, start_ns)
+                """
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS workbench.user_sessions (
+                    token_hash text PRIMARY KEY,
+                    owner text NOT NULL,
+                    username text NOT NULL,
+                    created_at timestamptz NOT NULL DEFAULT now()
+                )
+                """
+            )
             if self.recovery:
                 # Aegra 0.13.3 creates server-side run IDs and persists its run config.
-                await conn.execute("""
+                await conn.execute(
+                    """
                     CREATE UNIQUE INDEX IF NOT EXISTS workbench_operation_id
                     ON public.runs ((config #>> '{configurable,workbench_operation_id}'))
                     WHERE config #>> '{configurable,workbench_operation_id}' IS NOT NULL
-                    """)
-                await conn.execute("""
+                    """
+                )
+                await conn.execute(
+                    """
                     CREATE INDEX IF NOT EXISTS workbench_pending_runs ON workbench.runs (queued_at)
                     WHERE operation_id IS NOT NULL AND snapshot->>'status' = 'running'
-                    """)
+                    """
+                )
+        self._ready = True
 
-    async def create(self, snapshot: Snapshot, *, follow_up: bool,
-                     plan_update: WorkflowPlanUpdate | None = None) -> UUID | None:
+    async def create(
+        self,
+        snapshot: Snapshot,
+        *,
+        follow_up: bool,
+        plan_update: WorkflowPlanUpdate | None = None,
+        owner: str = "default",
+        check_model: bool = False,
+        active_ids: set[UUID] | None = None,
+    ) -> UUID | None:
         from psycopg.types.json import Jsonb
 
         operation_id = uuid4() if self.recovery else None
@@ -237,28 +897,36 @@ class PostgresRuns:
                 )
                 cursor = await conn.execute(
                     """
-                    SELECT snapshot FROM workbench.runs WHERE thread_id = %s
+                    SELECT snapshot, owner FROM workbench.runs WHERE thread_id = %s
                     ORDER BY position DESC LIMIT 1
                     """,
                     (snapshot.thread_id,),
                 )
                 row = await cursor.fetchone()
-                previous = Snapshot.model_validate(row[0]) if row else None
-                if not previous or previous.kind != "chat" or snapshot.kind != "chat":
+                if not row or row[1] != owner:
+                    raise ThreadNotFound
+                previous = Snapshot.model_validate(row[0])
+                if previous.kind != "chat" or snapshot.kind != "chat":
                     raise ThreadNotFound
                 if not previous.can_continue_chat:
                     raise RunConflict
+                if check_model and (
+                    previous.model_label != snapshot.model_label
+                    or previous.provider != snapshot.provider
+                ):
+                    raise ModelMismatch
             if snapshot.kind == "chat":
                 snapshot.initialize_plan(previous, plan_update)
             inserted = await conn.execute(
                 """
-                INSERT INTO workbench.runs (id, thread_id, revision, snapshot, operation_id, queued_at)
-                VALUES (%s, %s, %s, %s, %s, now())
+                INSERT INTO workbench.runs (id, thread_id, owner, revision, snapshot, operation_id, queued_at)
+                VALUES (%s, %s, %s, %s, %s, %s, now())
                 ON CONFLICT (id) DO NOTHING
                 """,
                 (
                     snapshot.id,
                     snapshot.thread_id,
+                    owner,
                     snapshot.revision,
                     Jsonb(snapshot.model_dump(mode="json")),
                     operation_id,
@@ -269,19 +937,22 @@ class PostgresRuns:
             await self.record_event(conn, snapshot)
         return operation_id
 
-    async def get(self, run_id: UUID) -> StoredRun | None:
+    async def get(self, run_id: UUID, *, owner: str | None = None) -> StoredRun | None:
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
                 """
-                SELECT snapshot, remote_run_id, trace_headers, operation_id, approved
+                SELECT snapshot, remote_run_id, trace_headers, operation_id, approved,
+                       owner, rating, rating_sync
                 FROM workbench.runs WHERE id = %s
                 """,
                 (run_id,),
             )
             row = await cursor.fetchone()
-        if row:
-            return StoredRun(Snapshot.model_validate(row[0]), *row[1:])
-        return None
+        if not row:
+            return None
+        if owner is not None and row[5] != owner:
+            return None
+        return StoredRun(Snapshot.model_validate(row[0]), *row[1:])
 
     async def save(self, run: StoredRun):
         from psycopg.types.json import Jsonb
@@ -391,3 +1062,112 @@ class PostgresRuns:
                 (run_id, cursor),
             )
             return [Snapshot.model_validate(row[0]) for row in await result.fetchall()]
+
+    def record_span(
+        self, trace_id: str, run_id: str | None, start_ns: int, row: dict
+    ) -> None:
+        if not self._ready or not trace_id or not row.get("id"):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(self._insert_span(trace_id, str(row["id"]), run_id, start_ns, row))
+
+    async def _insert_span(
+        self, trace_id: str, span_id: str, run_id: str | None, start_ns: int, row: dict
+    ) -> None:
+        from psycopg.types.json import Jsonb
+
+        try:
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO workbench.run_spans (trace_id, span_id, run_id, start_ns, payload)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (trace_id, span_id) DO UPDATE SET payload = EXCLUDED.payload
+                    """,
+                    (trace_id, span_id, run_id, int(start_ns), Jsonb(row)),
+                )
+        except Exception:
+            pass
+
+    async def read_spans(self, trace_id: str | None, run_id: str) -> list[dict]:
+        if not trace_id:
+            return []
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT payload FROM workbench.run_spans
+                WHERE trace_id = %s AND run_id = %s
+                ORDER BY start_ns ASC
+                """,
+                (trace_id, run_id),
+            )
+            return [row[0] for row in await cursor.fetchall()]
+
+    async def save_feedback(
+        self, run_id: UUID, *, owner: str, value: int, sync: RatingSync
+    ) -> bool:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE workbench.runs SET rating = %s, rating_sync = %s
+                WHERE id = %s AND owner = %s
+                """,
+                (value, sync, run_id, owner),
+            )
+            return cur.rowcount == 1
+
+    async def list_sessions(self, owner: str, *, user: str | None = None) -> SessionList:
+        async with self.pool.connection() as conn:
+            run_cur = await conn.execute(
+                """
+                SELECT id::text, thread_id::text, snapshot, rating, rating_sync
+                FROM workbench.runs WHERE owner = %s ORDER BY position ASC
+                """,
+                (owner,),
+            )
+            raw_runs = await run_cur.fetchall()
+            span_cur = await conn.execute(
+                """
+                SELECT s.payload FROM workbench.run_spans s
+                INNER JOIN workbench.runs r ON r.id::text = s.run_id
+                WHERE r.owner = %s
+                """,
+                (owner,),
+            )
+            span_rows = await span_cur.fetchall()
+        parsed_runs = [
+            (rid, tid, Snapshot.model_validate(snap), rating, sync)
+            for rid, tid, snap, rating, sync in raw_runs
+        ]
+        parsed_spans = [row[0] for row in span_rows]
+        return _aggregate_sessions(parsed_runs, parsed_spans, user)
+
+    async def create_user_session(self, token_hash: str, owner: str, username: str) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                INSERT INTO workbench.user_sessions (token_hash, owner, username)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (token_hash) DO UPDATE SET owner = EXCLUDED.owner, username = EXCLUDED.username
+                """,
+                (token_hash, owner, username),
+            )
+
+    async def get_user_session(self, token_hash: str) -> tuple[str, str] | None:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT owner, username FROM workbench.user_sessions WHERE token_hash = %s",
+                (token_hash,),
+            )
+            row = await cur.fetchone()
+            return (row[0], row[1]) if row else None
+
+    async def delete_user_session(self, token_hash: str) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "DELETE FROM workbench.user_sessions WHERE token_hash = %s",
+                (token_hash,),
+            )

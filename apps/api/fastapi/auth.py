@@ -1,0 +1,161 @@
+"""Per-user principal resolution, bearer token verification, and isolated browser sessions."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+from dataclasses import dataclass
+
+from fastapi import HTTPException, Request, Response
+
+SESSION_COOKIE = "orbit_session"
+SESSION_MAX_AGE = 60 * 60 * 24 * 90
+_COOKIE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+_SAFE_USER = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+@dataclass(frozen=True)
+class Principal:
+    owner: str
+    user: str | None = None
+    authenticated: bool = True
+    auth_required: bool = False
+
+
+def token_digest(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def configured_tokens() -> dict[str, str]:
+    """Parse AGENT_USER_TOKENS (JSON object or 'alice=secret,bob=secret') and AGENT_API_TOKEN."""
+    mapping: dict[str, str] = {}
+    raw_users = os.getenv("AGENT_USER_TOKENS", "").strip()
+    if raw_users:
+        if raw_users.startswith("{"):
+            parsed = json.loads(raw_users)
+            if not isinstance(parsed, dict):
+                raise ValueError("AGENT_USER_TOKENS JSON must be an object.")
+            for user, secret in parsed.items():
+                name = str(user).strip()
+                tok = str(secret).strip()
+                if not _SAFE_USER.fullmatch(name) or not tok:
+                    raise ValueError(f"Invalid user entry in AGENT_USER_TOKENS: {name!r}")
+                mapping[name] = tok
+        else:
+            for item in raw_users.split(","):
+                entry = item.strip()
+                if not entry:
+                    continue
+                sep = "=" if "=" in entry else ":"
+                name, part_sep, tok = entry.partition(sep)
+                name, tok = name.strip(), tok.strip()
+                if not part_sep or not _SAFE_USER.fullmatch(name) or not tok:
+                    raise ValueError("AGENT_USER_TOKENS entries must look like 'user=token'.")
+                mapping[name] = tok
+    single = os.getenv("AGENT_API_TOKEN", "").strip()
+    if single and "owner" not in mapping:
+        mapping["owner"] = single
+    return mapping
+
+
+def match_configured_token(provided: str, tokens: dict[str, str]) -> str | None:
+    matched: str | None = None
+    provided_bytes = provided.encode("utf-8")
+    for username, expected in tokens.items():
+        if secrets.compare_digest(provided_bytes, expected.encode("utf-8")):
+            matched = username
+    return matched
+
+
+def bearer_token(request: Request) -> str | None:
+    header = request.headers.get("authorization", "").strip()
+    if not header:
+        return None
+    scheme, _, credentials = header.partition(" ")
+    if scheme.lower() != "bearer" or not credentials.strip():
+        return ""
+    return credentials.strip()
+
+
+def is_secure_request(request: Request) -> bool:
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return request.url.scheme == "https" or proto == "https"
+
+
+def set_session_cookie(response: Response, request: Request, raw_token: str) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=raw_token,
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        secure=is_secure_request(request),
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(
+        key=SESSION_COOKIE,
+        httponly=True,
+        samesite="lax",
+        secure=is_secure_request(request),
+        path="/",
+    )
+
+
+async def resolve_principal(request: Request, store) -> Principal:
+    if os.getenv("AGENT_SIDECAR_TOKEN"):
+        return Principal(owner="desktop", user="desktop", authenticated=True, auth_required=True)
+
+    tokens = configured_tokens()
+    bearer = bearer_token(request)
+    cookie = request.cookies.get(SESSION_COOKIE, "").strip()
+
+    if tokens:
+        if bearer is not None:
+            user = match_configured_token(bearer, tokens) if bearer else None
+            if user:
+                return Principal(owner=f"user:{user}", user=user, authenticated=True, auth_required=True)
+            return Principal(owner="", user=None, authenticated=False, auth_required=True)
+        if cookie and _COOKIE_PATTERN.fullmatch(cookie) and store is not None:
+            saved = await store.get_user_session(token_digest(cookie))
+            if saved is not None:
+                owner, username = saved
+                if username in tokens:
+                    return Principal(owner=owner, user=username, authenticated=True, auth_required=True)
+        return Principal(owner="", user=None, authenticated=False, auth_required=True)
+
+    if bearer:
+        digest = token_digest(bearer)[:32]
+        return Principal(owner=f"bearer:{digest}", user=None, authenticated=True, auth_required=False)
+    if cookie and _COOKIE_PATTERN.fullmatch(cookie):
+        digest = token_digest(cookie)[:32]
+        return Principal(owner=f"session:{digest}", user=None, authenticated=True, auth_required=False)
+    return Principal(owner="default", user=None, authenticated=True, auth_required=False)
+
+
+async def require_principal(request: Request, store) -> Principal:
+    principal = await resolve_principal(request, store)
+    if not principal.authenticated:
+        raise HTTPException(
+            401,
+            "Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return principal
+
+
+def ensure_browser_principal(
+    request: Request, response: Response, principal: Principal
+) -> Principal:
+    """Assign an isolated HttpOnly cookie principal to unauthenticated browser sessions."""
+    if principal.auth_required or principal.owner != "default":
+        return principal
+    raw = secrets.token_urlsafe(32)
+    set_session_cookie(response, request, raw)
+    digest = token_digest(raw)[:32]
+    return Principal(owner=f"session:{digest}", user=None, authenticated=True, auth_required=False)

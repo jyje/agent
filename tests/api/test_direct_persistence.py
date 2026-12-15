@@ -1,0 +1,380 @@
+"""Verify direct-mode API restart recovery, durable observations, and per-user access controls."""
+
+import asyncio
+import json
+from uuid import UUID, uuid4
+
+import httpx
+
+from apps.api.fastapi import main, observability, session_model
+from apps.api.fastapi.main import app
+from apps.api.fastapi.run_state import Snapshot
+
+
+def make_client(**kwargs):
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test", **kwargs
+    )
+
+
+async def wait_until(client: httpx.AsyncClient, path: str, target_status: str):
+    async with asyncio.timeout(10):
+        while True:
+            data = (await client.get(path)).raise_for_status().json()
+            if data["status"] == target_status:
+                return data
+            await asyncio.sleep(0.02)
+
+
+def simulate_direct_restart(db_path):
+    """Drop all in-memory run, span, and agent caches and reopen the SQLite file."""
+    main.runs.clear()
+    observability.recent.clear()
+    main.configure_direct_store(db_path)
+
+
+def test_direct_restart_restores_conversations_approvals_and_observations(
+    isolated_direct_store, monkeypatch
+):
+    monkeypatch.delenv("LANGFUSE_BASE_URL", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    headers = {"x-orbit-provider": "fake"}
+
+    async def verify():
+        crashed_id = uuid4()
+
+        async with app.router.lifespan_context(app), make_client() as api:
+            # Establish browser session principal via /sessions
+            initial_sessions = (await api.get("/sessions")).raise_for_status().json()
+            assert initial_sessions["sessions"] == []
+            assert "orbit_session" in api.cookies
+            cookies = dict(api.cookies)
+
+            # 1. Turn 1 of a multi-turn conversation + feedback rating
+            turn1 = (
+                await api.post(
+                    "/runs",
+                    headers=headers,
+                    json={
+                        "kind": "chat",
+                        "prompt": "Remember this document title: Orbit Playbook",
+                    },
+                )
+            ).raise_for_status().json()
+            await api.get(f"/runs/{turn1['id']}/events")
+            rating = (
+                await api.post(f"/runs/{turn1['id']}/feedback", json={"value": 1})
+            ).raise_for_status().json()
+            assert rating == {"value": 1, "sync": "local"}
+
+            # 2. Turn 2 on the same thread pauses for planned workflow approval
+            turn2 = (
+                await api.post(
+                    "/runs",
+                    headers=headers,
+                    json={
+                        "kind": "chat",
+                        "thread_id": turn1["thread_id"],
+                        "prompt": "Plan and run an AI review: Check durable checkpoints.",
+                    },
+                )
+            ).raise_for_status().json()
+            waiting_chat = await wait_until(api, f"/runs/{turn2['id']}", "waiting")
+
+            # 3. Separate pipeline run pauses at LangGraph interrupt approval
+            pipe = (
+                await api.post(
+                    "/runs",
+                    headers={"x-orbit-provider": "none"},
+                    json={"kind": "pipeline", "prompt": "restart   draft"},
+                )
+            ).raise_for_status().json()
+            waiting_pipe = await wait_until(api, f"/runs/{pipe['id']}", "waiting")
+            assert waiting_pipe["approval"] == "restart draft"
+
+            # 4. Simulate an in-flight 'running' run stranded when the process died
+            owner_row = await main.store.get(UUID(turn1["id"]))
+            await main.store.create(
+                Snapshot(
+                    id=crashed_id,
+                    thread_id=crashed_id,
+                    kind="chat",
+                    prompt="In-flight before crash",
+                ),
+                follow_up=False,
+                owner=owner_row.owner,
+                check_model=False,
+            )
+
+        # Simulate a full FastAPI process restart against the same SQLite database
+        simulate_direct_restart(isolated_direct_store)
+        assert main.runs == {}
+        assert observability.recent.read(turn2["trace_id"], turn2["id"]) == []
+
+        async with app.router.lifespan_context(app), make_client(cookies=cookies) as api:
+            # Stranded 'running' run was recovered to 'failed', while 'waiting' approvals survived
+            crashed = (await api.get(f"/runs/{crashed_id}")).raise_for_status().json()
+            assert crashed["status"] == "failed"
+            assert "restarted" in crashed["error"]
+
+            listed = (await api.get("/sessions")).raise_for_status().json()
+            assert listed["ratings"][turn1["id"]] == {"value": 1, "sync": "local"}
+            assert listed["stats"]["waiting"] == 2
+            assert listed["stats"]["helpful"] == 1
+            assert listed["stats"]["calls"] >= 2
+
+            # Resume paused LangGraph pipeline checkpoint after restart
+            pipe_path = f"/runs/{pipe['id']}"
+            assert (await api.get(pipe_path)).raise_for_status().json()["status"] == "waiting"
+            (
+                await api.post(
+                    f"{pipe_path}/resume",
+                    headers={"x-orbit-provider": "none"},
+                    json={"approved": True},
+                )
+            ).raise_for_status()
+            pipe_events = await api.get(
+                f"{pipe_path}/events",
+                headers={"Last-Event-ID": str(waiting_pipe["revision"])},
+            )
+            pipe_frames = [
+                json.loads(line[6:])
+                for line in pipe_events.text.splitlines()
+                if line.startswith("data: ")
+            ]
+            assert pipe_frames[-1]["status"] == "completed"
+            assert pipe_frames[-1]["output"] == "restart draft"
+            pipe_obs = (await api.get(f"{pipe_path}/observability")).raise_for_status().json()
+            pipe_spans = {s["name"]: s for s in pipe_obs["spans"]}
+            assert pipe_spans["agent.approval"]["parent"] == pipe_spans["agent.run"]["id"]
+
+            # Resume paused chat workflow proposal after restart
+            chat_path = f"/runs/{turn2['id']}"
+            assert (await api.get(chat_path)).raise_for_status().json() == waiting_chat
+            (
+                await api.post(
+                    f"{chat_path}/resume", headers=headers, json={"approved": True}
+                )
+            ).raise_for_status()
+            await api.get(
+                f"{chat_path}/events",
+                headers={"Last-Event-ID": str(waiting_chat["revision"])},
+            )
+            completed_chat = (await api.get(chat_path)).raise_for_status().json()
+            assert completed_chat["status"] == "completed"
+            assert "Check durable checkpoints." in completed_chat["workflow_brief"]
+
+            # Pre-restart and post-restart spans + usage are intact
+            chat_obs = (await api.get(f"{chat_path}/observability")).raise_for_status().json()
+            span_names = {s["name"] for s in chat_obs["spans"]}
+            assert {
+                "POST /runs",
+                "agent.run",
+                "tool.write_todos",
+                "tool.propose_workflow",
+                "agent.approval",
+                "task.llm_review",
+                "model.generate",
+            } <= span_names
+            assert chat_obs["usage"]["calls"] >= 2
+
+            # Turn 3 on the same thread remembers Turn 1's document title from SQLite checkpoint
+            turn3 = (
+                await api.post(
+                    "/runs",
+                    headers=headers,
+                    json={
+                        "kind": "chat",
+                        "thread_id": turn1["thread_id"],
+                        "prompt": "Create a to-do list for the document we discussed.",
+                    },
+                )
+            ).raise_for_status().json()
+            await api.get(f"/runs/{turn3['id']}/events")
+            final_turn3 = (await api.get(f"/runs/{turn3['id']}")).raise_for_status().json()
+            assert final_turn3["todos"][0]["content"] == "Review Orbit Playbook"
+
+    asyncio.run(verify())
+
+
+def test_browser_sessions_isolate_runs_threads_approvals_and_observations():
+    headers = {"x-orbit-provider": "fake"}
+
+    async def verify():
+        async with (
+            app.router.lifespan_context(app),
+            make_client() as user_a,
+            make_client() as user_b,
+            make_client() as anonymous,
+        ):
+            await user_a.get("/sessions")
+            await user_b.get("/sessions")
+            assert user_a.cookies["orbit_session"] != user_b.cookies["orbit_session"]
+
+            created = (
+                await user_a.post(
+                    "/runs",
+                    headers=headers,
+                    json={"kind": "pipeline", "prompt": "private   draft", "request_id": str(uuid4())},
+                )
+            ).raise_for_status().json()
+            run_id = created["id"]
+            await wait_until(user_a, f"/runs/{run_id}", "waiting")
+
+            chat_run = (
+                await user_a.post(
+                    "/runs",
+                    headers=headers,
+                    json={"kind": "chat", "prompt": "Count words in one two three"},
+                )
+            ).raise_for_status().json()
+            await user_a.get(f"/runs/{chat_run['id']}/events")
+            (
+                await user_a.post(f"/runs/{chat_run['id']}/feedback", json={"value": 1})
+            ).raise_for_status()
+
+            # User B and anonymous caller cannot see or mutate User A's runs, threads, or observations
+            for intruder in (user_b, anonymous):
+                assert (await intruder.get(f"/runs/{run_id}")).status_code == 404
+                assert (await intruder.get(f"/runs/{run_id}/events")).status_code == 404
+                assert (
+                    await intruder.post(f"/runs/{run_id}/resume", json={"approved": True})
+                ).status_code == 404
+                assert (await intruder.post(f"/runs/{run_id}/cancel")).status_code == 404
+                assert (await intruder.get(f"/runs/{chat_run['id']}/observability")).status_code == 404
+                assert (
+                    await intruder.post(f"/runs/{chat_run['id']}/feedback", json={"value": 0})
+                ).status_code == 404
+                assert (
+                    await intruder.post(
+                        "/runs",
+                        headers=headers,
+                        json={
+                            "kind": "chat",
+                            "thread_id": chat_run["thread_id"],
+                            "prompt": "Hijack thread",
+                        },
+                    )
+                ).status_code == 404
+                assert (
+                    await intruder.post(
+                        "/runs",
+                        headers=headers,
+                        json={
+                            "kind": "pipeline",
+                            "prompt": "private   draft",
+                            "request_id": run_id,
+                        },
+                    )
+                ).status_code == 409
+
+            b_sessions = (await user_b.get("/sessions")).raise_for_status().json()
+            assert b_sessions["sessions"] == []
+            assert b_sessions["ratings"] == {}
+            assert b_sessions["stats"]["runs"] == 0
+            assert b_sessions["stats"]["calls"] == 0
+
+            a_sessions = (await user_a.get("/sessions")).raise_for_status().json()
+            assert len(a_sessions["sessions"]) == 2
+            assert a_sessions["stats"]["waiting"] == 1
+            assert a_sessions["stats"]["helpful"] == 1
+
+    asyncio.run(verify())
+
+
+def test_configured_user_tokens_enforce_authentication_and_grant_isolation(
+    isolated_direct_store, monkeypatch
+):
+    monkeypatch.setenv("AGENT_USER_TOKENS", "alice=token-alice-123,bob=token-bob-456")
+
+    class StubCodex:
+        async def login(self):
+            return "https://auth.openai.com/codex/device", "ALICE-CODE"
+
+        async def authorize(self):
+            return None
+
+        async def models(self):
+            return {"codex-m1": "Codex M1"}
+
+        async def close(self):
+            return None
+
+    monkeypatch.setattr(session_model, "Codex", lambda *a, **kw: StubCodex())
+
+    async def verify():
+        async with (
+            app.router.lifespan_context(app),
+            make_client() as alice,
+            make_client(headers={"Authorization": "Bearer token-bob-456"}) as bob,
+            make_client() as unauth,
+        ):
+            # Health stays open for probes; default reports auth requirement
+            assert (await unauth.get("/health")).status_code == 200
+            info = (await unauth.get("/providers/default")).raise_for_status().json()
+            assert info["auth_required"] is True and info["authenticated"] is False
+
+            # Unauthenticated access is rejected across protected endpoints
+            assert (await unauth.get("/sessions")).status_code == 401
+            assert (
+                await unauth.post("/runs", json={"kind": "pipeline", "prompt": "blocked"})
+            ).status_code == 401
+            assert (await unauth.post("/auth/session", json={"token": "wrong"})).status_code == 401
+
+            # Alice logs in via /auth/session cookie
+            login = (
+                await alice.post("/auth/session", json={"token": "token-alice-123"})
+            ).raise_for_status().json()
+            assert login == {"authenticated": True, "user": "alice"}
+
+            alice_run = (
+                await alice.post(
+                    "/runs",
+                    headers={"x-orbit-provider": "fake"},
+                    json={"kind": "chat", "prompt": "Count words in alpha beta"},
+                )
+            ).raise_for_status().json()
+            await alice.get(f"/runs/{alice_run['id']}/events")
+
+            # Alice starts a device grant; Bob cannot inspect or use Alice's grant handle
+            grant = (await alice.post("/providers/codex/device")).raise_for_status().json()
+            await asyncio.sleep(0)
+            assert (
+                await alice.post(
+                    "/providers/device/status", headers={"x-orbit-key": grant["handle"]}
+                )
+            ).status_code == 200
+            assert (
+                await bob.post(
+                    "/providers/device/status", headers={"x-orbit-key": grant["handle"]}
+                )
+            ).status_code == 410
+            assert (
+                await bob.post(
+                    "/runs",
+                    headers={
+                        "x-orbit-provider": "codex",
+                        "x-orbit-key": grant["handle"],
+                        "x-orbit-model": "codex-m1",
+                    },
+                    json={"kind": "chat", "prompt": "steal grant"},
+                )
+            ).status_code == 403
+
+            # Bob cannot read Alice's run
+            assert (await bob.get(f"/runs/{alice_run['id']}")).status_code == 404
+            alice_cookies = dict(alice.cookies)
+
+        # Alice's cookie session and run survive a direct-mode restart
+        simulate_direct_restart(isolated_direct_store)
+        async with app.router.lifespan_context(app), make_client(cookies=alice_cookies) as alice:
+            sessions = (await alice.get("/sessions")).raise_for_status().json()
+            assert sessions["user"] == "alice"
+            assert len(sessions["sessions"]) == 1
+            assert sessions["sessions"][0]["runs"] == [alice_run["id"]]
+
+            # Logout revokes the server-side session immediately
+            await alice.post("/auth/logout")
+            assert (await alice.get("/sessions")).status_code == 401
+
+    asyncio.run(verify())
