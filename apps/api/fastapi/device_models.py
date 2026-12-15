@@ -194,9 +194,11 @@ class Copilot:
             if Path(base).is_symlink():
                 raise ValueError("Invalid CLI home")
         self.login_process = None
+        self.login_terminal = None
+        self.login_output = b""
         self.env = {
             "HOME": self.home.name, "COPILOT_HOME": base, "PATH": os.environ["PATH"],
-            "COPILOT_DISABLE_KEYTAR": "1", "NO_COLOR": "1", "BROWSER": "false",
+            "COPILOT_DISABLE_KEYTAR": "1", "NO_COLOR": "1", "BROWSER": "false", "TERM": "dumb",
             "COPILOT_CLI_PATH": os.getenv("COPILOT_CLI_PATH") or shutil.which("copilot") or "",
         }
         self.client = CopilotClient(
@@ -206,22 +208,65 @@ class Copilot:
 
     async def login(self):
         # The SDK uses the same private COPILOT_HOME as the login process.
-        self.login_process = await asyncio.create_subprocess_exec(
-            self.env["COPILOT_CLI_PATH"] or "copilot", "login",
-            cwd=self.home.name, env=self.env, stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        )
-        while line := await self.login_process.stdout.readline():
-            match = re.search(rb"https://github\.com/login/device\b.*?\b([A-Z0-9]{4}-[A-Z0-9]{4})\b", line)
+        # The keychain stays disabled so logins never mix through a shared store. The CLI then
+        # offers plaintext storage in that private home, but only on a terminal, so run it on one.
+        command = (self.env["COPILOT_CLI_PATH"] or "copilot", "login")
+        try:
+            import pty
+        except ImportError:
+            pty = None
+        if pty is None:
+            self.login_process = await asyncio.create_subprocess_exec(
+                *command, cwd=self.home.name, env=self.env, stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            )
+        else:
+            self.login_terminal, child = pty.openpty()
+            try:
+                self.login_process = await asyncio.create_subprocess_exec(
+                    *command, cwd=self.home.name, env=self.env,
+                    stdin=child, stdout=child, stderr=child, start_new_session=True,
+                )
+            finally:
+                os.close(child)
+        while chunk := await self._read_login():
+            self.login_output += chunk
+            match = re.search(
+                rb"https://github\.com/login/device\b.*?\b([A-Z0-9]{4}-[A-Z0-9]{4})\b",
+                self.login_output, re.S,
+            )
             if match:
+                self.login_output = self.login_output[match.end():]
                 return "https://github.com/login/device", match[1].decode()
         raise RuntimeError("Copilot CLI did not start device authorization")
 
+    async def _read_login(self) -> bytes:
+        if self.login_terminal is None:
+            return await self.login_process.stdout.read(4096)
+        try:
+            return await asyncio.to_thread(os.read, self.login_terminal, 4096)
+        except OSError:  # Linux reports EIO once the CLI closes its terminal.
+            return b""
+
     async def authorize(self):
-        # Keep stdin open until the CLI has finished writing credentials.
-        await self.login_process.stdout.read()
-        if await self.login_process.wait():
+        # Keep the terminal open until the CLI has finished writing credentials.
+        answered = False
+        while chunk := await self._read_login():
+            self.login_output = (self.login_output + chunk)[-4096:]
+            if not answered and self.login_terminal is not None and re.search(
+                rb"Store token in plaintext config file\?", self.login_output
+            ):
+                os.write(self.login_terminal, b"y\n")
+                answered = True
+        code = await self.login_process.wait()
+        self._close_terminal()
+        if code:
             raise RuntimeError("Copilot device authorization failed")
+
+    def _close_terminal(self):
+        if self.login_terminal is not None:
+            os.close(self.login_terminal)
+            self.login_terminal = None
 
     async def restore(self):
         return (self.directory / "connected").is_file()
@@ -266,6 +311,7 @@ class Copilot:
             if self.login_process and self.login_process.returncode is None:
                 self.login_process.kill()
                 await self.login_process.wait()
+            self._close_terminal()
             await self.client.stop()
         finally:
             self.home.cleanup()

@@ -216,3 +216,36 @@ def test_inference_is_child_of_review(monkeypatch):
             assert "Ask the owner" not in str(data)
 
     asyncio.run(verify())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The CLI offers plaintext storage only on a POSIX terminal")
+def test_copilot_login_accepts_private_plaintext_storage(tmp_path, monkeypatch):
+    # The CLI skips its plaintext prompt without a terminal and then discards the token.
+    cli = tmp_path / "copilot"
+    cli.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, sys\n"
+        "print('To authenticate, visit https://github.com/login/device and enter code ABCD-1234.', flush=True)\n"
+        "print('Waiting for authorization...', flush=True)\n"
+        "if not (sys.stdin.isatty() and sys.stdout.isatty()):\n"
+        "    print('Login succeeded, but the token was not saved.', file=sys.stderr); sys.exit(1)\n"
+        "answer = input('System keychain unavailable. Store token in plaintext config file? (y/N) ')\n"
+        "if answer.strip().lower() != 'y': sys.exit(1)\n"
+        "open(os.path.join(os.environ['COPILOT_HOME'], 'config.json'), 'w').write('{}')\n"
+        "print('Signed in successfully.', flush=True)\n"
+    )
+    cli.chmod(0o700)
+    monkeypatch.setenv("COPILOT_CLI_PATH", str(cli))
+    from apps.api.fastapi.device_models import Copilot
+
+    async def run():
+        account = Copilot()
+        try:
+            assert await account.login() == ("https://github.com/login/device", "ABCD-1234")
+            await asyncio.wait_for(account.authorize(), 10)
+            assert os.path.isfile(os.path.join(account.env["COPILOT_HOME"], "config.json"))
+            assert account.login_terminal is None
+        finally:
+            await account.close()
+
+    asyncio.run(run())
