@@ -67,7 +67,13 @@ workflow.add_conditional_edges("review", lambda state: "publish" if state["appro
                                {"publish": "publish", "stop": "stop"})
 workflow.add_edge("publish", END)
 workflow.add_edge("stop", END)
-pipeline = workflow.compile(checkpointer=InMemorySaver())
+def build_pipeline(*, checkpointer=True):
+    return workflow.compile(
+        checkpointer=InMemorySaver() if checkpointer is True else checkpointer
+    )
+
+
+pipeline = build_pipeline()
 
 
 @tool
