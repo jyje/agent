@@ -32,13 +32,18 @@ flowchart LR
 | `GET /runs/{id}/events` | 스냅샷을 revision 순서로 전송하고 `Last-Event-ID`를 받습니다. |
 | `POST /runs/{id}/resume` | 대기 중인 실행에 승인 또는 거절을 전달합니다. |
 | `POST /runs/{id}/cancel` | 실행 중이거나 대기 중인 작업을 취소합니다. |
+| `GET /runs/{id}/observability` | 실행의 스팬 트리, 토큰 합계, 평가 상태를 반환합니다. |
+| `POST /runs/{id}/feedback` | 실행별 평가를 저장하고 설정 시 Langfuse로 동기화합니다. |
+| `GET /sessions` | 현재 사용자의 영속 세션 목록, 평가, 누적 토큰·평가 통계를 반환합니다. |
+| `POST /auth/session` | 설정된 접근 토큰을 검증해 `HttpOnly` 세션 쿠키를 발급합니다. |
+| `POST /auth/logout` | 현재 세션 쿠키를 폐기합니다. |
 | `GET /health` | API 준비 상태를 반환합니다. |
 
-파이프라인은 초안을 만든 뒤 LangGraph 인터럽트에서 대기하고, 사용자의 결정으로 재개됩니다. 완료된 대화의 `thread_id`를 보내면 후속 질문이 같은 스레드에서 이어집니다. 각 턴은 고유한 실행 ID를 받습니다. PostgreSQL을 사용하는 SSE는 저장한 revision을 순서대로 재생합니다. 메모리 모드에서는 여러 revision을 합칠 수 있습니다. Next.js는 작은 SSE 이벤트를 즉시 전달하도록 프록시 응답 압축을 비활성화했습니다.
+파이프라인은 초안을 만든 뒤 LangGraph 인터럽트에서 대기하고, 사용자의 결정으로 재개됩니다. 완료된 대화의 `thread_id`를 보내면 후속 질문이 같은 스레드에서 이어집니다. 각 턴은 고유한 실행 ID를 받습니다. 영속 저장소(직접 모드의 SQLite, Aegra 모드의 PostgreSQL)를 사용하는 SSE는 저장한 revision을 순서대로 재생합니다. 메모리 전용 모드(`AGENT_STATE_PATH=none`)에서는 여러 revision을 합칠 수 있습니다. Next.js는 작은 SSE 이벤트를 즉시 전달하도록 프록시 응답 압축을 비활성화했습니다.
 
 ## 로컬 상태
 
-Next.js와 Vue 웹의 API가 실행 상태를 공유하면 실행 ID로 같은 실행을 열 수 있습니다. Tauri는 별도의 FastAPI 프로세스를 시작하고 상태도 독립적으로 관리합니다. 직접 실행 모드는 실행 스냅샷과 그래프 체크포인트를 메모리에 보관합니다. Aegra 모드에서는 `AGENT_RUN_DATABASE_URL`을 설정하면 제품 실행 상태를 PostgreSQL에 저장합니다. 실행 ID로 열면 해당 턴을 표시합니다. 현재 대화 화면은 그 세션에서 보낸 이전 턴을 유지합니다. 기본 대화 모델을 사용하려면 모델 자격 증명과 네트워크 연결이 필요합니다.
+Next.js와 Vue 웹은 같은 브라우저의 `HttpOnly` `orbit_session` 쿠키를 통해 동일 사용자의 실행을 공유하며, 다른 브라우저·기기나 설정된 사용자 토큰(`AGENT_USER_TOKENS` 또는 `AGENT_API_TOKEN`) 간에는 세션·실행·승인·관측 접근을 분리합니다. Tauri는 실행별 사이드카 토큰으로 인증되는 별도 FastAPI 프로세스를 시작합니다. 직접 실행 모드는 실행 스냅샷, SSE revision, LangGraph 체크포인트, 민감 정보를 제외한 스팬, 평가를 SQLite(기본 `~/.jyje/agent-orbit/state.sqlite3`, `AGENT_STATE_PATH`로 변경 가능)에 저장합니다. API 재시작 시 진행 중이던 실행은 실패로 정리하고, 승인 대기 상태와 대화 체크포인트는 그대로 복구합니다. Aegra 모드에서는 `AGENT_RUN_DATABASE_URL`을 설정하면 제품 실행 상태를 PostgreSQL에 저장합니다. 기본 대화 모델을 사용하려면 모델 자격 증명과 네트워크 연결이 필요합니다.
 
 ## Aegra 실행
 

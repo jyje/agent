@@ -25,7 +25,7 @@ Cover each behavior where it originates. SDK tests exercise the behavior itself.
 - [x] Verify live Codex subscription calls and all three LiteLLM routes using a deterministic upstream. [Measurements](provider-measurements.md)
 - [x] Persist local Codex device login and check access to the selected model again on tab reload in Next.js and Vue. Reconnecting starts no inference.
 - [x] Display session traces, nested spans, model calls and feedback in Observability. Refresh the selected running trace automatically.
-- [ ] Restore conversations, pending approvals and observations after a direct-mode API restart with per-user access controls.
+- [x] Restore conversations, pending approvals and observations after a direct-mode API restart with per-user access controls.
 - [ ] Verify GitHub Copilot device login and live inference. Current testing uses Codex alone.
 - [ ] Verify live NVIDIA NIM, OpenRouter and OpenAI API calls with credentials.
 - [x] Research the Langfuse Rust Gateway API and document the OTLP integration scenario. [Gateway scenario](gateway-langfuse.md)

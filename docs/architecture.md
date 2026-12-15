@@ -32,13 +32,18 @@ flowchart LR
 | `GET /runs/{id}/events` | Streams snapshots with increasing revisions and accepts `Last-Event-ID` |
 | `POST /runs/{id}/resume` | Submits an approval or rejection for a paused run |
 | `POST /runs/{id}/cancel` | Cancels an active or waiting run |
+| `GET /runs/{id}/observability` | Returns the run's redacted span tree, token totals, and rating |
+| `POST /runs/{id}/feedback` | Stores a per-run helpfulness rating and optionally syncs Langfuse |
+| `GET /sessions` | Lists the caller's persisted threads, ratings, and workspace token/feedback stats |
+| `POST /auth/session` | Exchanges a configured access token for an `HttpOnly` session cookie |
+| `POST /auth/logout` | Revokes the active session cookie |
 | `GET /health` | Reports API readiness |
 
-The pipeline prepares a draft, pauses at a LangGraph interrupt, and resumes with the user's decision. A completed chat turn can supply its `thread_id` when starting a follow-up. Each turn receives its own run ID. PostgreSQL-backed SSE replays stored revisions in order. In-memory SSE can coalesce revisions. Next.js compression is disabled so small proxied SSE events reach the browser immediately.
+The pipeline prepares a draft, pauses at a LangGraph interrupt, and resumes with the user's decision. A completed chat turn can supply its `thread_id` when starting a follow-up. Each turn receives its own run ID. Durable stores (SQLite in direct mode, PostgreSQL with Aegra) replay stored SSE revisions in order. In-memory SSE (`AGENT_STATE_PATH=none`) can coalesce revisions. Next.js compression is disabled so small proxied SSE events reach the browser immediately.
 
 ## Local state
 
-Next.js and Vue web can open the same run by ID when their APIs share run state. Tauri starts a separate API process with independent state. Direct mode uses in-memory run snapshots and graph checkpoints. Aegra mode uses in-memory run snapshots unless `AGENT_RUN_DATABASE_URL` is set. A run opened by ID shows that run's turn. The active chat UI retains the previous turns it has sent during the current session. Chat requires a configured model provider and network access with the default model.
+Next.js and Vue web share a user's runs on the same browser origin via an `HttpOnly` `orbit_session` cookie, while isolating separate browsers, devices, and configured users (`AGENT_USER_TOKENS` or `AGENT_API_TOKEN`). Tauri starts a separate API process authenticated with its per-launch sidecar token. Direct mode persists run snapshots, SSE revisions, LangGraph checkpoints, redacted spans, and ratings in SQLite (`~/.jyje/agent-orbit/state.sqlite3` by default, or `AGENT_STATE_PATH`). On startup, interrupted in-flight runs are marked failed while pending approvals and conversation checkpoints remain resumable. Aegra mode uses in-memory run snapshots unless `AGENT_RUN_DATABASE_URL` is set. Chat requires a configured model provider and network access with the default model.
 
 ## Aegra execution
 
