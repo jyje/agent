@@ -106,7 +106,6 @@ const fake: Model = { provider: "fake", id: "", label: names.fake };
 const fixed: Model[] = [fake, { provider: "none", id: "", label: names.none }, { provider: "server", id: "", label: names.server }];
 export const defaults: PersonalState = { model: fake, models: fixed, connections: {}, sessions: [], ratings: {}, observations: {}, locale: "en" };
 const storageKey = "orbit:personal:v1";
-const privateAccess = "orbit:trusted-http:v1";
 const codexSelection = "orbit:codex-model:v1";
 const activeSession = "orbit:active-session:v1";
 
@@ -180,10 +179,9 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     const { sessions = [], ratings = {}, locale } = JSON.parse(localStorage.getItem(storageKey) || "{}");
     ui = { ...ui, sessions, ratings, locale: locale === "ko" ? "ko" : "en" };
   } catch {}
+  // Private network addresses are always trusted. Device grants still stay in this tab's memory.
   const privateOrigin = privateHttpOrigin();
-  if (privateOrigin) {
-    try { ui.trustPrivateHttp = sessionStorage.getItem(privateAccess) === privateOrigin; } catch {}
-  }
+  if (privateOrigin) ui.trustPrivateHttp = true;
   // Remember only the chosen model ID for this tab. Never persist a grant or API key.
   if (localDevices && canEnterKey()) {
     try {
@@ -466,15 +464,6 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   return {
     ...client, choose, connect, inspect, followTrace, open, signIn, signOut, syncSessions,
     privateOrigin, localDevices: !!localDevices,
-    setPrivateAccess(enabled: boolean) {
-      if (!privateOrigin || (current && !isTerminal(current.status) && !ui.reconnect)) return;
-      try {
-        if (enabled) sessionStorage.setItem(privateAccess, privateOrigin);
-        else sessionStorage.removeItem(privateAccess);
-      } catch {}
-      if (!enabled) for (const provider of external) drop(provider);
-      update({ trustPrivateHttp: enabled });
-    },
     reset() {
       client.reset();
       if (ui.server?.persistent) {

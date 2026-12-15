@@ -82,3 +82,30 @@ export const chatSuggestions = [
   { label: "Make a to-do list", prompt: "Plan a documentation update" },
   { label: workspaceModes.chat.sampleLabel, prompt: workspaceModes.chat.sample },
 ];
+
+// Sidebar views. Each view renders inside the workbench so the sidebar stays in place.
+export const workbenchViews = ["chat", "pipeline", "observe", "gallery"] as const;
+export type WorkbenchView = typeof workbenchViews[number];
+
+export function workbenchView(url: URL): WorkbenchView | undefined {
+  const view = url.searchParams.get("view");
+  if (/^\/gallery\/?$/.test(url.pathname) || view === "gallery" || view === "workflow-gallery") return "gallery";
+  return undefined;
+}
+
+// Only the Gallery has its own address so its scenario links keep working.
+// Desktop builds serve one document, so they use ?view=gallery instead of /gallery.
+export function pushWorkbenchView(view: WorkbenchView, useQuery = false) {
+  const url = new URL(location.href);
+  const gallery = workbenchView(url) === "gallery";
+  if (view === "gallery" ? gallery : !gallery) return;
+  if (view === "gallery") {
+    if (useQuery) url.searchParams.set("view", "gallery");
+    else url.pathname = "/gallery";
+  } else {
+    for (const key of ["view", "tab", "scenario"]) url.searchParams.delete(key);
+    url.hash = "";
+    if (url.pathname.startsWith("/gallery")) url.pathname = "/";
+  }
+  history.pushState(null, "", url);
+}

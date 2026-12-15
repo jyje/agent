@@ -103,28 +103,24 @@ test("a finished inference nests under its parent when that span arrives", () =>
     [["parent", 0], ["child", 1]]);
 });
 
-test("private HTTP requires explicit tab consent and uses only temporary device grants", async () => {
+test("private HTTP addresses are always trusted and use only temporary device grants", async () => {
   const f = fixture();
   Object.assign(window, { isSecureContext: false });
   Object.assign(location, { protocol: "http:", hostname: "10.0.10.13", origin: "http://10.0.10.13:1420" });
   const api = f.open();
   assert.equal(api.localDevices, false);
-  await api.connect("codex");
-  assert.deepEqual(f.paths, ["/api/providers/default"]);
-  api.setPrivateAccess(true);
+  assert.equal(f.state().trustPrivateHttp, true);
   await api.connect("codex");
   assert.equal(f.paths.at(-1), "/api/providers/codex/device");
-  api.close();
-  const reloaded = f.open();
-  assert.equal(f.state().trustPrivateHttp, true);
-  reloaded.setPrivateAccess(false);
   assert.equal(f.tab.size, 0);
-  reloaded.close();
+  api.close();
   Object.assign(location, { hostname: "172.32.0.1", origin: "http://172.32.0.1" });
   const publicApp = f.open();
-  publicApp.setPrivateAccess(true);
   assert.equal(publicApp.privateOrigin, "");
-  assert.equal(f.tab.size, 0);
+  assert.notEqual(f.state().trustPrivateHttp, true);
+  const before = f.paths.length;
+  await publicApp.connect("codex");
+  assert.equal(f.paths.slice(before).includes("/api/providers/codex/device"), false);
   publicApp.close();
 });
 

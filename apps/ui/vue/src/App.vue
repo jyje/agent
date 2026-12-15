@@ -4,12 +4,14 @@ import { computed, provide, onMounted, onUnmounted, ref, shallowRef, watch, type
 import { type Run, isTerminal, latestTaskRun, workflowProgress, workflowApprovalText, type Kind, type WorkbenchState } from "@workbench/api-client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, ArrowUpIcon, GitBranchIcon, LayoutGridIcon, PlusIcon, SparklesIcon } from "@lucide/vue";
-import { chatSuggestions, workspaceModes } from "@workbench/design-tokens/workspace";
+import { chatSuggestions, pushWorkbenchView, workbenchView, workspaceModes, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { liveWorkflow } from "@workbench/design-tokens/workflow";
 import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
 import ModelPicker from "@/components/agent/ModelPicker.vue";
 import ModelSettings from "@/components/agent/ModelSettings.vue";
+import Observability from "@/components/agent/Observability.vue";
+import Gallery from "@/components/agent/Gallery.vue";
 import ChatWorkflow from "@/components/agent/ChatWorkflow.vue";
 import ToolTrace from "@/components/agent/ToolTrace.vue";
 import WorkflowDag from "@/components/agent/WorkflowDag.vue";
@@ -26,29 +28,34 @@ import {
 const rail = ref(!matchMedia("(max-width: 760px)").matches);
 const suggestionIcons = [SparklesIcon, GitBranchIcon, ListChecks, WholeWord];
 
-const modes = [
-  { kind: "chat", icon: SparklesIcon },
-  { kind: "pipeline", icon: GitBranchIcon },
-] as const;
+const viewIcons = { chat: SparklesIcon, pipeline: GitBranchIcon, observe: Activity, gallery: LayoutGridIcon } as const;
 
 const state = ref<WorkbenchState>({ history: [], busy: false, connected: true, error: "" });
 let workbench: Personal | undefined;
 const ui = shallowRef(defaults);
-const panel = ref("");
+const settings = ref(false);
+const view = ref<WorkbenchView>(workbenchView(new URL(location.href)) ?? "chat");
 const inspectId = ref("");
 const t = computed(() => copy(ui.value.locale, isTauri() ? "tauri" : "vue"));
 provide(workbenchCopy, t);
 watch(() => ui.value.locale, locale => { document.documentElement.lang = locale; }, { immediate: true });
-function observe(run = currentRun.value) {
-  panel.value = "observe";
-  if (run) {
-    inspectId.value = run.id;
+// Every sidebar view renders in the main column, so the sidebar stays in place.
+function show(target: WorkbenchView) {
+  if (target === "chat" || target === "pipeline") {
+    if (target === "chat" && ui.value.model.provider === "none") workbench?.choose(defaults.model);
+    kind.value = target;
   }
+  view.value = target;
+  pushWorkbenchView(target, isTauri());
 }
-function switchMode(target: Kind) {
-  if (target === "chat" && ui.value.model.provider === "none") workbench?.choose(defaults.model);
-  kind.value = target;
+function observe(run = state.value.run ?? allRuns.value.at(-1)) {
+  if (run) inspectId.value = run.id;
+  show("observe");
 }
+// A run owns its runtime, so leave Deep Agents or Workflow only after it finishes.
+const locked = (target: WorkbenchView) => (target === "chat" || target === "pipeline") &&
+  (state.value.busy || active.value) && state.value.run?.kind !== target;
+function syncView() { view.value = workbenchView(new URL(location.href)) ?? (view.value === "gallery" ? kind.value : view.value); }
 const ready = ref(false);
 const startupError = ref("");
 const starting = ref(false);
@@ -87,29 +94,48 @@ const prompt = ref("");
 
 const composer = ref<HTMLFormElement>();
 const mode = computed(() => workspaceModes[kind.value]);
-const modeIcon = computed(() => kind.value === "chat" ? SparklesIcon : GitBranchIcon);
 const active = computed(() => !!state.value.run && !isTerminal(state.value.run.status));
 const taskRun = computed(() => latestTaskRun(timeline.value));
 const currentRun = computed(() => state.value.run?.kind === kind.value ? state.value.run : undefined);
-const timeline = computed(() => {
+const allRuns = computed(() => {
   const { history, run } = state.value;
-  return (run ? [...history, run] : history).filter(item => item.kind === kind.value);
+  return run ? [...history, run] : history;
+});
+const timeline = computed(() => allRuns.value.filter(item => item.kind === kind.value));
+const chatSessions = computed(() => ui.value.sessions.filter(session => session.kind !== "pipeline"));
+
+onMounted(() => {
+  void connect();
+  window.addEventListener("popstate", syncView);
+});
+onUnmounted(() => {
+  window.removeEventListener("popstate", syncView);
+  workbench?.close();
 });
 
-onMounted(connect);
-onUnmounted(() => workbench?.close());
-
 const canSend = computed(() => ready.value && !authLocked(ui.value) && !ui.value.reconnect && !state.value.busy && !active.value && !!prompt.value.trim());
-watch(() => state.value.run?.id, () => { if (state.value.run) kind.value = state.value.run.kind; });
+watch(() => state.value.run?.id, () => {
+  const run = state.value.run;
+  if (!run) return;
+  kind.value = run.kind;
+  if (view.value === "chat" || view.value === "pipeline") view.value = run.kind;
+});
+watch(view, value => { document.title = value === "gallery" ? "Gallery | Agent Orbit" : "Agent Orbit"; }, { immediate: true });
 
 async function send() {
   if (canSend.value && await workbench?.start(kind.value, prompt.value)) prompt.value = "";
 }
 
-function reset() {
+function newSession() {
   workbench?.reset();
   prompt.value = "";
+  show("chat");
+}
 
+function openSession(id: string) {
+  prompt.value = "";
+  show("chat");
+  void workbench?.open(id);
 }
 
 function useExample(text: string) {
@@ -128,46 +154,46 @@ function onComposerKey(event: KeyboardEvent) {
 <template>
   <main class="workbench" :data-rail="rail">
     <aside id="navigation" :inert="!rail" class="workbench-rail flex flex-col gap-3 px-4 py-3 min-[761px]:gap-5 min-[761px]:px-5 min-[761px]:py-6">
-      <div class="flex items-center justify-between gap-3 min-[761px]:contents">
-        <h1 class="workbench-brand">
-          <span class="workbench-logo" aria-hidden="true" /> Agent Orbit
-        </h1>
-        <Button variant="outline" size="sm" class="workbench-new" :disabled="!ready || state.busy || active" @click="reset">
-          <PlusIcon /> {{ t.newSession }}
+      <h1 class="workbench-brand">
+        <span class="workbench-logo" aria-hidden="true" /> Agent Orbit
+      </h1>
+      <nav class="workbench-nav" :aria-label="t.views">
+        <Button variant="ghost" class="workbench-mode" :aria-current="view === 'chat' ? 'page' : undefined"
+          :disabled="locked('chat')" @click="show('chat')">
+          <SparklesIcon /> {{ t.chat }}
         </Button>
-      </div>
-      <div class="workbench-nav" role="group" aria-label="Runtime">
-        <Button v-for="target in modes" :key="target.kind" variant="ghost"
-          :aria-pressed="kind === target.kind" class="workbench-mode" :disabled="active || state.busy" @click="switchMode(target.kind)">
-          <component :is="target.icon" /> {{ t[target.kind] }}
-        </Button>
-      </div>
-      <Button as-child variant="ghost" size="sm" class="workbench-mode">
-        <a :href="isTauri() ? '?view=gallery' : '/gallery'"><LayoutGridIcon /> {{ t.gallery }}</a>
-      </Button>
-      <nav class="orbit-history">
-        <h3 v-if="ui.sessions.length">{{ t.recent }}</h3>
-        <Button v-for="session in ui.sessions" :key="session.id" variant="ghost" :title="session.title"
-          :data-status="session.status"
-          :aria-current="session.id === currentRun?.thread_id" :disabled="state.busy || active"
-          @click="prompt = ''; workbench?.open(session.id)">
-          <span>{{ session.title }}</span><small>{{ session.runs.length }}</small>
+        <div class="orbit-tree" role="group" :aria-label="t.recent">
+          <Button variant="ghost" class="orbit-tree-new" :disabled="!ready || state.busy || active" @click="newSession">
+            <PlusIcon /> {{ t.newSession }}
+          </Button>
+          <div class="orbit-history">
+            <Button v-for="session in chatSessions" :key="session.id" variant="ghost" :title="session.title"
+              :data-status="session.status"
+              :aria-current="view === 'chat' && session.id === currentRun?.thread_id" :disabled="state.busy || active"
+              @click="openSession(session.id)">
+              <span>{{ session.title }}</span><small>{{ session.runs.length }}</small>
+            </Button>
+          </div>
+        </div>
+        <Button v-for="target in (['pipeline', 'observe', 'gallery'] as const)" :key="target" variant="ghost" class="workbench-mode"
+          :aria-current="view === target ? 'page' : undefined" :disabled="locked(target)"
+          @click="target === 'observe' ? observe() : show(target)">
+          <component :is="viewIcons[target]" /> {{ t[target] }}
         </Button>
       </nav>
       <div class="orbit-bottom">
-        <Button variant="ghost" class="workbench-mode" @click="observe()"><Activity />{{ t.observe }}</Button>
-        <Button variant="ghost" class="workbench-mode" @click="panel = 'settings'"><Settings />{{ t.settings }}</Button>
+        <Button variant="ghost" class="workbench-mode" @click="settings = true"><Settings />{{ t.settings }}</Button>
       </div>
     </aside>
-    <ModelSettings :timeline="timeline" @inspect="observe" :ui="ui" :api="workbench" :t="t" :panel="panel" :run="timeline.find(r => r.id === inspectId)"
-      :disabled="!ready || state.busy || active" @close="panel = ''" />
+    <ModelSettings :ui="ui" :api="workbench" :t="t" :open="settings"
+      :disabled="!ready || state.busy || active" @close="settings = false" />
 
     <section class="workbench-column">
       <header class="workbench-top">
         <Button variant="ghost" size="icon" :aria-label="t.toggle" :aria-expanded="rail"
           aria-controls="navigation" @click="rail = !rail"><PanelLeft /></Button>
-        <div class="workbench-current"><component :is="modeIcon" aria-hidden="true" /> {{ t[kind] }}</div>
-        <span v-if="currentRun" class="workbench-status" :data-status="currentRun.status" role="status">{{ t[currentRun.status] }}</span>
+        <div class="workbench-current"><component :is="viewIcons[view]" aria-hidden="true" /> {{ t[view] }}</div>
+        <span v-if="currentRun && (view === 'chat' || view === 'pipeline')" class="workbench-status" :data-status="currentRun.status" role="status">{{ t[currentRun.status] }}</span>
         <Button variant="ghost" size="icon" :aria-label="t.shortcuts" popovertarget="shortcuts"><Keyboard /></Button>
         <div id="shortcuts" popover="auto" class="workbench-keys">
           <strong>{{ t.shortcuts }}</strong>
@@ -175,7 +201,14 @@ function onComposerKey(event: KeyboardEvent) {
           <p>{{ t.newline }} <kbd>Shift + Enter</kbd></p>
         </div>
       </header>
-      <div class="workbench-body" :data-mode="kind">
+      <div v-if="view === 'observe'" class="workbench-page">
+        <Observability :ui="ui" :api="workbench" :t="t" :timeline="allRuns" :run="allRuns.find(r => r.id === inspectId)"
+          :disabled="!ready || state.busy || active" @inspect="observe" @opened="show(state.run?.kind ?? kind)" />
+      </div>
+      <div v-else-if="view === 'gallery'" class="workbench-page">
+        <Gallery />
+      </div>
+      <div v-else class="workbench-body" :data-mode="kind">
         <div class="workbench-flow" :data-empty="ready && !timeline.length">
           <ChatWorkflow v-if="kind === 'chat'" :run="taskRun" />
           <MessageScrollerProvider auto-scroll>
@@ -262,7 +295,7 @@ function onComposerKey(event: KeyboardEvent) {
                     :placeholder="kind === 'chat' ? t.chatPrompt : t.pipelinePrompt" @keydown="onComposerKey" />
                   <InputGroupAddon align="block-end" class="justify-between">
                     <ModelPicker :ui="ui" :api="workbench" :t="t" :kind="kind" :disabled="!ready || active || state.busy"
-                      @settings="panel = 'settings'" />
+                      @settings="settings = true" />
                     <InputGroupButton v-if="active" type="button" variant="outline" :disabled="state.busy" @click="workbench?.cancel()">
                       {{ t.cancel }}
                     </InputGroupButton>

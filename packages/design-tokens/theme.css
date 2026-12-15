@@ -386,6 +386,17 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
 }
 .orbit-history span, .model-picker button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-bottom { display: grid; gap: .15rem; padding-top: .8rem; border-top: 1px solid #ffffff20; }
+/* Deep Agents owns the session tree. The other views keep their place below it. */
+.workbench-rail > .workbench-nav { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.workbench-rail .workbench-mode[aria-current="page"] { color: #fff; background: #ffffff16; }
+.orbit-tree { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; margin: .1rem 0 .35rem 1.35rem; padding-left: .55rem; border-left: 1px solid #ffffff24; }
+.orbit-tree .orbit-history { flex: 0 1 auto; min-height: 0; }
+.orbit-tree button { height: auto; min-height: 2.15rem; padding: .5rem .65rem; border-radius: .6rem; }
+.orbit-tree .orbit-tree-new { justify-content: flex-start; gap: .55rem; font-size: .825rem; font-weight: 450; color: #e6d4e1; }
+.orbit-tree .orbit-tree-new:hover { color: #fff; background: #3d2a37; }
+.orbit-tree .orbit-history button { padding: .5rem .65rem; }
+.workbench-page { flex: 1; min-height: 0; overflow-y: auto; }
+.orbit-observe { max-width: 48rem; margin-inline: auto; padding: 1.6rem 1.35rem 3rem; display: grid; gap: .85rem; font-size: .875rem; }
 @media (max-width: 960px) { .workbench { --rail: 12.4rem; } }
 @media (max-width: 760px) {
   .workbench, .workbench[data-rail="false"] { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
@@ -394,6 +405,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
   .workbench-nav + .workbench-mode { margin-top: 0; }
   .orbit-bottom { grid-template-columns: repeat(2,1fr); padding-top: .35rem; }
   .orbit-history:empty { display: none; }
+  .workbench-rail > .workbench-nav { max-height: 40dvh; overflow-y: auto; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .workbench { --slide: 320ms cubic-bezier(.22,1,.36,1); transition: grid-template-columns var(--slide); }
@@ -421,12 +433,12 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
 .orbit-sheet[data-slot="sheet-content"] { width: min(100%,27rem); max-width: none; padding: 1.8rem 1.45rem; overflow: auto; gap: .85rem; }
 .orbit-sheet [data-slot="sheet-header"] { padding: 0 1.5rem .75rem 0; }
 .orbit-sheet h2 { font: 1.9rem/1.2 Charter,Georgia,serif; letter-spacing: -.035em; }
-.orbit-sheet h3 { font-weight: 600; margin-top: .55rem; }
-.orbit-sheet p { color: var(--color-muted-foreground); font-size: .84rem; line-height: 1.55; }
-.orbit-sheet code, .orbit-sheet a { overflow-wrap: anywhere; font-size: .78rem; }
+.orbit-sheet h3, .orbit-observe h3 { font-weight: 600; margin-top: .55rem; }
+:is(.orbit-sheet, .orbit-observe) p { color: var(--color-muted-foreground); font-size: .84rem; line-height: 1.55; }
+:is(.orbit-sheet, .orbit-observe) :is(code, a) { overflow-wrap: anywhere; font-size: .78rem; }
 .orbit-sheet a { text-decoration: underline; }
-.orbit-sheet p[role="alert"], .orbit-span[data-failed="true"] { color: var(--color-destructive); }
-.orbit-sheet form, .orbit-provider label, .orbit-language, .score-overview, .orbit-actions { display: flex; align-items: center; gap: .65rem; }
+:is(.orbit-sheet, .orbit-observe) p[role="alert"], .orbit-span[data-failed="true"] { color: var(--color-destructive); }
+:is(.orbit-sheet, .orbit-observe) form, .orbit-provider label, .orbit-language, .score-overview, .orbit-actions { display: flex; align-items: center; gap: .65rem; }
 .orbit-language { justify-content: space-between; }
 .orbit-language select { padding: .4rem; border: 1px solid var(--color-border); border-radius: .6rem; }
 .orbit-provider { border: 1px solid var(--color-border); border-radius: .8rem; padding: .95rem; }

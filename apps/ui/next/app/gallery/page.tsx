@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { Gallery } from "./gallery";
+import { Workbench } from "@/components/agent/workbench";
 
 export const metadata: Metadata = { title: "Gallery | Agent Orbit" };
 
 export default function GalleryPage() {
-  return <Gallery />;
+  return <Workbench initialView="gallery" />;
 }
