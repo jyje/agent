@@ -2,6 +2,7 @@
 
 import type { Ref } from "react";
 import { ArrowUp } from "lucide-react";
+import { authLocked } from "@workbench/api-client/personal";
 import { ModelPicker, type Controls } from "./model-settings";
 import type { Kind } from "@workbench/api-client";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
@@ -22,7 +23,7 @@ export function PromptInput({
   controls, kind, value, onChange, onSubmit, busy, active, onCancel, textareaRef,
 }: PromptInputProps) {
   const { t } = controls;
-  const canSend = !controls.ui.reconnect && !busy && !active && !!value.trim();
+  const canSend = !authLocked(controls.ui) && !controls.ui.reconnect && !busy && !active && !!value.trim();
 
   return (
     <form onSubmit={event => {

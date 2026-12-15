@@ -89,6 +89,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login Session */
+        post: operations["login_session_auth_session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logout Session */
+        post: operations["logout_session_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sessions */
+        get: operations["list_sessions_sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -229,6 +280,18 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AuthLogin */
+        AuthLogin: {
+            /** Token */
+            token: string;
+        };
+        /** AuthState */
+        AuthState: {
+            /** Authenticated */
+            authenticated: boolean;
+            /** User */
+            user?: string | null;
+        };
         /** CreateRun */
         CreateRun: {
             /** Request Id */
@@ -268,6 +331,67 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         JsonValue: unknown;
+        /** ObservabilityReport */
+        ObservabilityReport: {
+            /**
+             * Session
+             * Format: uuid
+             */
+            session: string;
+            /** Trace */
+            trace: string | null;
+            /** Spans */
+            spans: components["schemas"]["SpanRecord"][];
+            usage?: components["schemas"]["UsageSummary"];
+            rating?: components["schemas"]["RatingState"] | null;
+        };
+        /** RatingState */
+        RatingState: {
+            /**
+             * Value
+             * @enum {integer}
+             */
+            value: 0 | 1;
+            /**
+             * Sync
+             * @enum {string}
+             */
+            sync: "local" | "sent" | "retry";
+        };
+        /** SessionList */
+        SessionList: {
+            /** Sessions */
+            sessions?: components["schemas"]["SessionSummary"][];
+            /** Ratings */
+            ratings?: {
+                [key: string]: components["schemas"]["RatingState"];
+            };
+            stats?: components["schemas"]["WorkspaceStats"];
+            /** User */
+            user?: string | null;
+        };
+        /** SessionSummary */
+        SessionSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chat" | "pipeline";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "waiting" | "completed" | "rejected" | "cancelled" | "failed";
+            /** Runs */
+            runs: string[];
+        };
         /** Snapshot */
         Snapshot: {
             /**
@@ -349,6 +473,35 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** SpanInference */
+        SpanInference: {
+            /** Provider */
+            provider?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Input Tokens */
+            input_tokens?: number | null;
+            /** Output Tokens */
+            output_tokens?: number | null;
+            /** Characters */
+            characters?: number | null;
+            /** Tools */
+            tools?: string[];
+        };
+        /** SpanRecord */
+        SpanRecord: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Parent */
+            parent?: string | null;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Failed */
+            failed: boolean;
+            inference?: components["schemas"]["SpanInference"] | null;
+        };
         /** TaskStep */
         TaskStep: {
             /** Handler */
@@ -357,6 +510,34 @@ export interface components {
             inputs?: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
+        };
+        /** UsageSummary */
+        UsageSummary: {
+            /**
+             * Calls
+             * @default 0
+             */
+            calls: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            output_tokens: number;
+            /**
+             * Total Tokens
+             * @default 0
+             */
+            total_tokens: number;
+            /**
+             * Characters
+             * @default 0
+             */
+            characters: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -460,6 +641,49 @@ export interface components {
              * Format: uuid
              */
             task_id: string;
+        };
+        /** WorkspaceStats */
+        WorkspaceStats: {
+            /**
+             * Runs
+             * @default 0
+             */
+            runs: number;
+            /**
+             * Waiting
+             * @default 0
+             */
+            waiting: number;
+            /**
+             * Calls
+             * @default 0
+             */
+            calls: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            output_tokens: number;
+            /**
+             * Total Tokens
+             * @default 0
+             */
+            total_tokens: number;
+            /**
+             * Helpful
+             * @default 0
+             */
+            helpful: number;
+            /**
+             * Unhelpful
+             * @default 0
+             */
+            unhelpful: number;
         };
     };
     responses: never;
@@ -590,6 +814,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    login_session_auth_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthLogin"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_session_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthState"];
+                };
+            };
+        };
+    };
+    list_sessions_sessions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionList"];
                 };
             };
         };
@@ -794,7 +1091,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ObservabilityReport"];
                 };
             };
             /** @description Validation Error */
@@ -829,7 +1126,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RatingState"];
                 };
             };
             /** @description Validation Error */

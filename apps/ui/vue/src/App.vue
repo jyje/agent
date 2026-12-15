@@ -6,7 +6,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, ArrowUpIcon, GitBranchIcon, LayoutGridIcon, PlusIcon, SparklesIcon } from "@lucide/vue";
 import { chatSuggestions, workspaceModes } from "@workbench/design-tokens/workspace";
 import { liveWorkflow } from "@workbench/design-tokens/workflow";
-import { reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
+import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
 import ModelPicker from "@/components/agent/ModelPicker.vue";
 import ModelSettings from "@/components/agent/ModelSettings.vue";
@@ -99,7 +99,7 @@ const timeline = computed(() => {
 onMounted(connect);
 onUnmounted(() => workbench?.close());
 
-const canSend = computed(() => ready.value && !ui.value.reconnect && !state.value.busy && !active.value && !!prompt.value.trim());
+const canSend = computed(() => ready.value && !authLocked(ui.value) && !ui.value.reconnect && !state.value.busy && !active.value && !!prompt.value.trim());
 watch(() => state.value.run?.id, () => { if (state.value.run) kind.value = state.value.run.kind; });
 
 async function send() {
@@ -148,6 +148,7 @@ function onComposerKey(event: KeyboardEvent) {
       <nav class="orbit-history">
         <h3 v-if="ui.sessions.length">{{ t.recent }}</h3>
         <Button v-for="session in ui.sessions" :key="session.id" variant="ghost" :title="session.title"
+          :data-status="session.status"
           :aria-current="session.id === currentRun?.thread_id" :disabled="state.busy || active"
           @click="prompt = ''; workbench?.open(session.id)">
           <span>{{ session.title }}</span><small>{{ session.runs.length }}</small>
@@ -253,7 +254,7 @@ function onComposerKey(event: KeyboardEvent) {
             </div>
             <footer class="mx-auto w-full max-w-3xl px-5 pb-4 sm:px-8 sm:pb-6">
               <p v-if="reconnecting(ui)" role="status" class="mb-2 text-sm text-muted-foreground">{{ t.pending }}</p>
-              <p v-else-if="state.error || ui.error || ui.reconnect" role="alert" class="mb-2 text-sm text-destructive">{{ state.error || ui.error || reconnectNotice(ui, t) }}</p>
+              <p v-else-if="state.error || ui.error || ui.reconnect || authLocked(ui)" role="alert" class="mb-2 text-sm text-destructive">{{ state.error || ui.error || reconnectNotice(ui, t) }}</p>
               <p v-if="!state.connected && active" role="status" class="mb-2 text-sm text-muted-foreground">{{ t.reconnect }}</p>
               <form ref="composer" @submit.prevent="send">
                 <InputGroup class="workbench-composer rounded-2xl bg-card">

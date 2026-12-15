@@ -1,6 +1,9 @@
 // English is the fallback. Override individual strings per surface without forking a component.
 const en = {
   copyCode: "Copy code", copied: "Copied", copyFailed: "Select the code and copy it manually.",
+  totalTokens: "Tokens", workspaceUsage: "Workspace summary", approvalRate: "Positive",
+  access: "Access control", accessToken: "Access token", signIn: "Sign in", signOut: "Sign out",
+  signedInAs: "Signed in", authRequired: "Sign in with an access token in Settings to continue.",
   deviceStore: "Device logins are saved in ~/.jyje/agent-orbit/auth on this computer. Enable the provider to reconnect.",
   unavailable: "This model is no longer available. Check your account or start a new session with another model.",
   autoRefresh: "Updating automatically",
@@ -39,6 +42,9 @@ const en = {
 };
 const ko: typeof en = {
   copyCode: "코드 복사", copied: "복사 완료", copyFailed: "코드를 선택해 직접 복사해 주세요.",
+  totalTokens: "토큰", workspaceUsage: "누적 관측 요약", approvalRate: "긍정 비율",
+  access: "접근 권한", accessToken: "접근 토큰", signIn: "로그인", signOut: "로그아웃",
+  signedInAs: "로그인됨", authRequired: "계속하려면 설정에서 접근 토큰으로 로그인하세요.",
   deviceStore: "기기 인증은 이 컴퓨터의 ~/.jyje/agent-orbit/auth에 저장됩니다. 공급자를 다시 체크하면 연결됩니다.",
   unavailable: "이 모델은 현재 사용할 수 없습니다. 계정을 확인하거나 다른 모델로 새 세션을 시작하세요.",
   autoRefresh: "자동 갱신 중",

@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
 const forwardedHeaders = [
-  "accept", "authorization", "x-orbit-key", "x-orbit-model", "x-orbit-provider", "content-type", "last-event-id", "traceparent", "tracestate", "baggage",
+  "accept", "authorization", "cookie", "x-orbit-key", "x-orbit-model", "x-orbit-provider", "content-type", "last-event-id", "traceparent", "tracestate", "baggage",
 ];
 
 async function proxy(request: NextRequest) {

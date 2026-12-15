@@ -9,7 +9,7 @@ import codex from "@lobehub/icons-static-svg/icons/codex-color.svg";
 import nim from "@lobehub/icons-static-svg/icons/nvidia-color.svg";
 import copilot from "@lobehub/icons-static-svg/icons/copilot-color.svg";
 import { canEnterKey, isTerminal, type Kind, type ModelChoice, type Run } from "@workbench/api-client";
-import { copyDeviceCode, spanTree, inference, choices, external, names, type Personal, type PersonalState } from "@workbench/api-client/personal";
+import { authLocked, copyDeviceCode, spanTree, traceUsage, workspaceSummary, inference, choices, external, names, type Personal, type PersonalState } from "@workbench/api-client/personal";
 import { modeText, type Copy } from "@workbench/design-tokens/locale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -94,7 +94,8 @@ export function ModelSettings({ ui, api, t, disabled, show, panel, run, timeline
   }, [api, panel, run?.id, run?.status]);
   const observation = run && ui.observations[run.id];
   const tree = spanTree(observation);
-  const scores = Object.values(ui.ratings);
+  const usage = traceUsage(observation);
+  const summary = workspaceSummary(ui);
   return <Sheet open={!!panel} onOpenChange={open => { if (!open) show(null); }}>
     <SheetContent className="orbit-sheet">
       <SheetHeader>
@@ -107,6 +108,21 @@ export function ModelSettings({ ui, api, t, disabled, show, panel, run, timeline
             <option value="en">English</option><option value="ko">한국어</option>
           </select>
         </label>
+        {ui.auth?.required && <div className="orbit-provider">
+          <div className="orbit-language">
+            <strong>{t.access}</strong>
+            {ui.auth.authenticated && <Button type="button" variant="outline" size="sm" disabled={disabled}
+              onClick={() => void api?.signOut()}>{t.signOut}</Button>}
+          </div>
+          {ui.auth.authenticated
+            ? <p>{t.signedInAs}{ui.auth.user ? " · " + ui.auth.user : ""}</p>
+            : <form onSubmit={e => { e.preventDefault(); const form = e.currentTarget;
+                void api?.signIn(String(new FormData(form).get("token") || "")); form.reset(); }}>
+                <Input name="token" type="password" autoComplete="off" placeholder={t.accessToken} required />
+                <Button disabled={ui.auth.busy} size="sm">{ui.auth.busy ? t.pending : t.signIn}</Button>
+              </form>}
+          {ui.auth.error && <p role="alert">{ui.auth.error}</p>}
+        </div>}
         {api?.privateOrigin && !ui.server?.managed && <div className="orbit-provider">
           <label>{t.trustAddress}
             <input type="checkbox" checked={!!ui.trustPrivateHttp} disabled={disabled && !ui.reconnect}
@@ -120,7 +136,7 @@ export function ModelSettings({ ui, api, t, disabled, show, panel, run, timeline
           const count = ui.models.filter(m => m.provider === p).length;
           return <div key={p} className="orbit-provider">
             <label><Mark id={p} />{names[p]}{count > 0 && <small>{count} {t.models}</small>}
-              <input type="checkbox" checked={!!status?.enabled} disabled={disabled && !ui.reconnect && ui.model.provider === p}
+              <input type="checkbox" checked={!!status?.enabled} disabled={authLocked(ui) || (disabled && !ui.reconnect && ui.model.provider === p)}
                 onChange={e => api?.toggle(p, e.target.checked)} /></label>
             {status?.enabled && (!canEnterKey(ui.trustPrivateHttp) ? <p>{api?.privateOrigin ? t.trustFirst : t.secure}</p> : !count && <>
               {status.code ? <p><a href={status.url} target="_blank" rel="noreferrer">{status.url}</a> <DeviceCode code={status.code} t={t} /></p>
@@ -135,11 +151,19 @@ export function ModelSettings({ ui, api, t, disabled, show, panel, run, timeline
         })}
         <p>{t.safety}</p>{api?.localDevices && <p>{t.deviceStore}</p>}
       </> : <>
-        <div className="score-overview"><ThumbsUp />{scores.filter(r => r.value).length}<ThumbsDown />{scores.filter(r => !r.value).length}</div>
+        <div className="orbit-stats">
+          <div className="score-overview">
+            <ThumbsUp />{summary.helpful}<ThumbsDown />{summary.unhelpful}
+            {summary.approvalRate !== undefined && <small>{t.approvalRate} {summary.approvalRate}%</small>}
+          </div>
+          {(summary.calls > 0 || summary.runs > 0) && <p className="orbit-usage">
+            {t.calls} · {summary.calls}{summary.total_tokens > 0 && ` · ${t.totalTokens} ${summary.total_tokens.toLocaleString()} (${t.input} ${summary.input_tokens.toLocaleString()} / ${t.output} ${summary.output_tokens.toLocaleString()})`}
+          </p>}
+        </div>
         <form onSubmit={async event => { event.preventDefault();
           const id = String(new FormData(event.currentTarget).get("run")).trim();
           if (await api?.open(id)) show(null); }}>
-          <Input name="run" placeholder={t.runId} pattern="[a-fA-F0-9-]{36}" required /><Button disabled={disabled}>{t.open}</Button>
+          <Input name="run" placeholder={t.runId} pattern="[a-fA-F0-9-]{36}" required /><Button disabled={disabled || authLocked(ui)}>{t.open}</Button>
         </form>
         {run ? <div className="trace-panel">
           <h3>{t.session}</h3><code>{run.thread_id}</code>
@@ -154,7 +178,11 @@ export function ModelSettings({ ui, api, t, disabled, show, panel, run, timeline
           </details>
           <div className="orbit-language"><h3>{t.spans} · {tree.length}</h3>
             <Button size="sm" variant="ghost" onClick={() => api?.inspect(run)}>{t.refresh}</Button></div>
-          <p role="status">{t.calls} · {tree.filter(s => s.inference).length}{run.status === "running" && " · " + t.autoRefresh}</p>
+          <p role="status">
+            {t.calls} · {usage.calls}
+            {usage.total_tokens > 0 && ` · ${t.totalTokens} ${usage.total_tokens.toLocaleString()} (${t.input} ${usage.input_tokens.toLocaleString()} / ${t.output} ${usage.output_tokens.toLocaleString()})`}
+            {run.status === "running" && " · " + t.autoRefresh}
+          </p>
           {ui.traceError && <p role="alert">{ui.traceError}</p>}
           {tree.map(s => <details key={s.id} className="orbit-span" style={{ marginInlineStart: s.depth * 12 }}
               data-failed={s.failed} data-inference={!!s.inference}>

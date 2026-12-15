@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
-import { createPersonal, defaults, reconnectNotice, spanTree } from "./personal";
+import { createPersonal, defaults, reconnectNotice, spanTree, traceUsage, workspaceSummary } from "./personal";
 
 function fixture(options: { managed?: boolean; missing?: boolean; denied?: boolean; remote?: boolean } = {}) {
   const tab = new Map<string, string>();
@@ -126,4 +126,114 @@ test("private HTTP requires explicit tab consent and uses only temporary device 
   assert.equal(publicApp.privateOrigin, "");
   assert.equal(f.tab.size, 0);
   publicApp.close();
+});
+
+test("persistent direct server hydrates sessions, stats, and active pending approval without starting inference", async () => {
+  const tab = new Map<string, string>([["orbit:active-session:v1", "thread-1"]]);
+  const store = new Map<string, string>();
+  const paths: string[] = [];
+  const waitingRun = {
+    id: "run-2", thread_id: "thread-1", kind: "chat", prompt: "Plan review", status: "waiting",
+    output: "", approval: "Run 4 planned tasks?", provider: "fake", model_label: "FakeLLM",
+    tools: ["write_todos", "propose_workflow"], revision: 3,
+  };
+  const priorRun = {
+    id: "run-1", thread_id: "thread-1", kind: "chat", prompt: "Hello", status: "completed",
+    output: "Hi", provider: "fake", model_label: "FakeLLM", tools: [], revision: 2,
+  };
+  Object.assign(globalThis, {
+    window: Object.assign(new EventTarget(), { isSecureContext: true }),
+    location: { origin: "http://localhost:3000", protocol: "http:", hostname: "localhost" },
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+    },
+    sessionStorage: {
+      getItem: (k: string) => tab.get(k) ?? null,
+      setItem: (k: string, v: string) => tab.set(k, v),
+      removeItem: (k: string) => tab.delete(k),
+    },
+    fetch: async (path: string) => {
+      paths.push(path);
+      if (path.endsWith("/providers/default")) {
+        return Response.json({ chat: "fake", pipeline: "none", managed: false, persistent: true, auth_required: false, authenticated: true });
+      }
+      if (path.endsWith("/sessions")) {
+        return Response.json({
+          sessions: [{ id: "thread-1", title: "Hello", kind: "chat", status: "waiting", runs: ["run-1", "run-2"] }],
+          ratings: { "run-1": { value: 1, sync: "local" } },
+          stats: { runs: 2, waiting: 1, calls: 3, input_tokens: 120, output_tokens: 45, total_tokens: 165, helpful: 1, unhelpful: 0 },
+        });
+      }
+      if (path.endsWith("/runs/run-2")) return Response.json(waitingRun);
+      if (path.endsWith("/runs/run-1")) return Response.json(priorRun);
+      if (path.endsWith("/runs/run-2/events")) return new Response("", { status: 200 });
+      throw Error("Unexpected request: " + path);
+    },
+  });
+  let ui = defaults;
+  let runState: any;
+  const api = createPersonal("/api", next => { runState = next; }, next => { ui = next; });
+  await wait(40);
+  assert.equal(ui.sessions.length, 1);
+  assert.equal(ui.sessions[0].status, "waiting");
+  assert.equal(runState?.run?.id, "run-2");
+  assert.equal(runState?.history?.length, 1);
+  const summary = workspaceSummary(ui);
+  assert.equal(summary.total_tokens, 165);
+  assert.equal(summary.approvalRate, 100);
+  assert.equal(paths.some(p => p === "/api/runs"), false);
+  assert.equal(traceUsage({ session: "s", trace: "t", spans: [
+    { id: "1", name: "model.generate", duration_ms: 4, failed: false, inference: { model: "m", provider: "fake", input_tokens: 10, output_tokens: 5, tools: [] } },
+  ] }).total_tokens, 15);
+  api.reset();
+  assert.equal(tab.has("orbit:active-session:v1"), false);
+  api.close();
+});
+
+test("required access token blocks execution until sign-in and clears state on sign-out", async () => {
+  let authed = false;
+  Object.assign(globalThis, {
+    window: Object.assign(new EventTarget(), { isSecureContext: true }),
+    location: { origin: "http://localhost:3000", protocol: "http:", hostname: "localhost" },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    fetch: async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/providers/default")) {
+        return Response.json({ chat: "fake", pipeline: "none", managed: false, persistent: true, auth_required: true, authenticated: authed });
+      }
+      if (path.endsWith("/auth/session")) {
+        const body = JSON.parse(String(init?.body || "{}"));
+        if (body.token !== "secret-alice") return Response.json({ detail: "Invalid access token." }, { status: 401 });
+        authed = true;
+        return Response.json({ authenticated: true, user: "alice" });
+      }
+      if (path.endsWith("/sessions")) {
+        return Response.json({
+          sessions: [{ id: "t-alice", title: "Alice chat", kind: "chat", status: "completed", runs: ["r-alice"] }],
+          ratings: {},
+          stats: { runs: 1, waiting: 0, calls: 1, input_tokens: 20, output_tokens: 10, total_tokens: 30, helpful: 0, unhelpful: 0 },
+          user: "alice",
+        });
+      }
+      if (path.endsWith("/auth/logout")) {
+        authed = false;
+        return Response.json({ authenticated: false, user: null });
+      }
+      throw Error("Unexpected request: " + path);
+    },
+  });
+  let ui = defaults;
+  const api = createPersonal("/api", () => {}, next => { ui = next; });
+  await wait(20);
+  assert.equal(await api.start("chat", "blocked"), false);
+  assert.equal(reconnectNotice(ui, { unavailable: "u", reconnectModel: "r", authRequired: "need-token" }), "need-token");
+  assert.equal(await api.signIn("wrong"), false);
+  assert.equal(ui.auth?.error, "Invalid access token.");
+  assert.equal(await api.signIn("secret-alice"), true);
+  assert.equal(ui.auth?.user, "alice");
+  assert.equal(ui.sessions[0].id, "t-alice");
+  await api.signOut();
+  assert.equal(ui.auth?.authenticated, false);
+  assert.equal(ui.sessions.length, 0);
+  api.close();
 });

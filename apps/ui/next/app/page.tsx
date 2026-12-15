@@ -94,6 +94,7 @@ export default function Page() {
         <nav className="orbit-history">
           {!!ui.sessions.length && <h3>{t.recent}</h3>}
           {ui.sessions.map(session => <Button key={session.id} variant="ghost" title={session.title}
+            data-status={session.status}
             aria-current={session.id === currentRun?.thread_id} disabled={busy || active}
             onClick={() => { setPrompt(""); void controller.current?.open(session.id); }}>
             <span>{session.title}</span><small>{session.runs.length}</small>

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { Check, Copy as CopyIcon, ThumbsDown, ThumbsUp } from "@lucide/vue";
 import { canEnterKey, type Run } from "@workbench/api-client";
-import { spanTree, copyDeviceCode, external, names, type Personal, type PersonalState, type External } from "@workbench/api-client/personal";
+import { authLocked, spanTree, traceUsage, workspaceSummary, copyDeviceCode, external, names, type Personal, type PersonalState, type External } from "@workbench/api-client/personal";
 import type { Copy } from "@workbench/design-tokens/locale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,14 +13,21 @@ const emit = defineEmits<{ close: []; inspect: [run: Run] }>();
 watch([() => props.panel, () => props.run?.id, () => props.run?.status], ([panel, id, status], _, onCleanup) => {
   if (panel === "observe" && id && status && props.api) onCleanup(props.api.followTrace(id, status));
 }, { immediate: true });
-const tree = computed(() => spanTree(props.run && props.ui.observations[props.run.id]));
+const observation = computed(() => props.run && props.ui.observations[props.run.id]);
+const tree = computed(() => spanTree(observation.value));
+const usage = computed(() => traceUsage(observation.value));
+const summary = computed(() => workspaceSummary(props.ui));
 const copied = ref<Partial<Record<External, boolean>>>({});
 function copy(p: External) {
   const code = props.ui.connections[p]?.code;
   if (code) void copyDeviceCode(code, result => { copied.value[p] = result; });
 }
-const scores = computed(() => Object.values(props.ui.ratings));
 const count = (p: External) => props.ui.models.filter(m => m.provider === p).length;
+function signIn(event: Event) {
+  const form = event.currentTarget as HTMLFormElement;
+  void props.api?.signIn(String(new FormData(form).get("token") || ""));
+  form.reset();
+}
 function connect(event: Event, provider: External) {
   const form = event.currentTarget as HTMLFormElement;
   void props.api?.connect(provider, String(new FormData(form).get("secret") || ""));
@@ -45,6 +52,18 @@ async function openRun(event: Event) {
             <option value="en">English</option><option value="ko">한국어</option>
           </select>
         </label>
+        <div v-if="ui.auth?.required" class="orbit-provider">
+          <div class="orbit-language">
+            <strong>{{ t.access }}</strong>
+            <Button v-if="ui.auth.authenticated" type="button" variant="outline" size="sm" :disabled="disabled" @click="api?.signOut()">{{ t.signOut }}</Button>
+          </div>
+          <p v-if="ui.auth.authenticated">{{ t.signedInAs }}{{ ui.auth.user ? " · " + ui.auth.user : "" }}</p>
+          <form v-else @submit.prevent="signIn">
+            <Input type="password" name="token" autocomplete="off" :placeholder="t.accessToken" required />
+            <Button size="sm" :disabled="ui.auth.busy">{{ ui.auth.busy ? t.pending : t.signIn }}</Button>
+          </form>
+          <p v-if="ui.auth.error" role="alert">{{ ui.auth.error }}</p>
+        </div>
         <div v-if="api?.privateOrigin && !ui.server?.managed" class="orbit-provider">
           <label>{{ t.trustAddress }}
             <input type="checkbox" :checked="!!ui.trustPrivateHttp" :disabled="disabled && !ui.reconnect"
@@ -57,7 +76,7 @@ async function openRun(event: Event) {
         <div v-for="p in ui.server?.managed ? [] : external" :key="p" class="orbit-provider">
           <label><i class="provider-mark" :data-provider="p" aria-hidden="true" />{{ names[p] }}
             <small v-if="count(p)">{{ count(p) }} {{ t.models }}</small>
-            <input type="checkbox" :checked="!!ui.connections[p]?.enabled" :disabled="disabled && !ui.reconnect && ui.model.provider === p"
+            <input type="checkbox" :checked="!!ui.connections[p]?.enabled" :disabled="authLocked(ui) || (disabled && !ui.reconnect && ui.model.provider === p)"
               @change="api?.toggle(p, ($event.target as HTMLInputElement).checked)" />
           </label>
           <template v-if="ui.connections[p]?.enabled">
@@ -83,9 +102,17 @@ async function openRun(event: Event) {
         <p>{{ t.safety }}</p><p v-if="api?.localDevices">{{ t.deviceStore }}</p>
       </template>
       <template v-else>
-        <div class="score-overview"><ThumbsUp />{{ scores.filter(r => r.value).length }}<ThumbsDown />{{ scores.filter(r => !r.value).length }}</div>
+        <div class="orbit-stats">
+          <div class="score-overview">
+            <ThumbsUp />{{ summary.helpful }}<ThumbsDown />{{ summary.unhelpful }}
+            <small v-if="summary.approvalRate !== undefined">{{ t.approvalRate }} {{ summary.approvalRate }}%</small>
+          </div>
+          <p v-if="summary.calls > 0 || summary.runs > 0" class="orbit-usage">
+            {{ t.calls }} · {{ summary.calls }}{{ summary.total_tokens > 0 ? ` · ${t.totalTokens} ${summary.total_tokens.toLocaleString()} (${t.input} ${summary.input_tokens.toLocaleString()} / ${t.output} ${summary.output_tokens.toLocaleString()})` : "" }}
+          </p>
+        </div>
         <form @submit.prevent="openRun">
-          <Input name="run" :placeholder="t.runId" pattern="[a-fA-F0-9-]{36}" required /><Button :disabled="disabled">{{ t.open }}</Button>
+          <Input name="run" :placeholder="t.runId" pattern="[a-fA-F0-9-]{36}" required /><Button :disabled="disabled || authLocked(ui)">{{ t.open }}</Button>
         </form>
         <div v-if="run" class="trace-panel">
           <h3>{{ t.session }}</h3><code>{{ run.thread_id }}</code>
@@ -102,7 +129,9 @@ async function openRun(event: Event) {
           </details>
           <div class="orbit-language"><h3>{{ t.spans }} · {{ tree.length }}</h3>
             <Button size="sm" variant="ghost" @click="api?.inspect(run)">{{ t.refresh }}</Button></div>
-          <p role="status">{{ t.calls }} · {{ tree.filter(s => s.inference).length }}{{ run.status === "running" ? " · " + t.autoRefresh : "" }}</p>
+          <p role="status">
+            {{ t.calls }} · {{ usage.calls }}{{ usage.total_tokens > 0 ? ` · ${t.totalTokens} ${usage.total_tokens.toLocaleString()} (${t.input} ${usage.input_tokens.toLocaleString()} / ${t.output} ${usage.output_tokens.toLocaleString()})` : "" }}{{ run.status === "running" ? " · " + t.autoRefresh : "" }}
+          </p>
           <p v-if="ui.traceError" role="alert">{{ ui.traceError }}</p>
           <details v-for="s in tree" :key="s.id" class="orbit-span" :style="{marginInlineStart: s.depth * 12 + 'px'}"
             :data-failed="s.failed" :data-inference="!!s.inference">
