@@ -19,7 +19,7 @@ def client():
 def test_discovery_and_selection(monkeypatch, provider, name):
     key = "sk-local-discovery"
 
-    async def catalog(self, url, headers):
+    async def catalog(self, url, headers, params=None):
         assert url == models.BASE[provider] + "/models"
         assert headers == {"Authorization": "Bearer " + key}
         names = [name, "text-embedding-3", "whisper", "gpt-image-1", "x\n"]
@@ -36,6 +36,32 @@ def test_discovery_and_selection(monkeypatch, provider, name):
             assert model.model_name == name
             assert model.openai_api_base == models.BASE[provider]
             assert key not in str(model)
+
+    asyncio.run(verify())
+
+
+def test_anthropic_discovery_and_selection(monkeypatch):
+    key = "sk-ant-local-discovery"
+    name = "claude-test-chat"
+
+    async def catalog(self, url, headers, params=None):
+        assert url == models.BASE["anthropic"] + "/models"
+        assert headers == {"x-api-key": key, "anthropic-version": models.ANTHROPIC_VERSION}
+        data = [{"id": name, "display_name": "Claude Test"}, {"id": "other-model"}]
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"data": data})
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", catalog)
+
+    async def verify():
+        async with client() as api:
+            headers = {"x-orbit-provider": "anthropic", "x-orbit-key": key, "x-orbit-model": name}
+            response = await api.post("/providers/anthropic/models", headers=headers)
+            assert response.json() == {name: "Claude Test"}
+            model = models.selected_model(response.request, False)
+            assert models.model_label(model) == name
+            assert key not in str(model)
+            bad = await api.post("/providers/anthropic/models", headers={"x-orbit-key": "sk-wrong"})
+            assert bad.status_code == 422
 
     asyncio.run(verify())
 

@@ -5,6 +5,7 @@
 @import "@workbench/design-tokens/theme.css";
 
 .provider-mark[data-provider="openai"] { background-image: url("@lobehub/icons-static-svg/icons/openai.svg"); }
+.provider-mark[data-provider="anthropic"] { background-image: url("@lobehub/icons-static-svg/icons/anthropic.svg"); }
 .provider-mark[data-provider="codex"] { background-image: url("@lobehub/icons-static-svg/icons/codex-color.svg"); }
 .provider-mark[data-provider="copilot"] { background-image: url("@lobehub/icons-static-svg/icons/copilot-color.svg"); }
 .provider-mark[data-provider="nim"] { background-image: url("@lobehub/icons-static-svg/icons/nvidia-color.svg"); }

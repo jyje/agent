@@ -72,7 +72,7 @@ function connect(event: Event, provider: External) {
                 <small role="status">{{ copied[p] ? t.copied : copied[p] === false ? t.copyFailed : "" }}</small>
               </p>
               <form v-else @submit.prevent="connect($event,p)">
-                <Input v-if="p === 'openai' || p === 'nim'" type="password" name="secret" autocomplete="off" :placeholder="t.temporary" required />
+                <Input v-if="p === 'openai' || p === 'anthropic' || p === 'nim'" type="password" name="secret" autocomplete="off" :placeholder="t.temporary" required />
                 <Button size="sm" :disabled="ui.connections[p]?.busy">
                   {{ ui.connections[p]?.busy ? t.pending : p === "codex" || p === "copilot" ? t.login : t.connect }}
                 </Button>

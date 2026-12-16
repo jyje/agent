@@ -1,8 +1,8 @@
 import { privateHttpOrigin, canEnterKey, createWorkbench, isTerminal, type Kind, type ModelChoice, type Run, type WorkbenchState } from "./index";
 
-export const external = ["openai", "codex", "nim", "copilot"] as const;
+export const external = ["openai", "anthropic", "codex", "nim", "copilot"] as const;
 export type External = typeof external[number];
-export const names = { openai: "OpenAI", codex: "Codex", nim: "NVIDIA NIM", copilot: "GitHub Copilot",
+export const names = { openai: "OpenAI", anthropic: "Anthropic", codex: "Codex", nim: "NVIDIA NIM", copilot: "GitHub Copilot",
   fake: "FakeLLM", none: "No LLM", server: "Server default" };
 export type Model = { provider: ModelChoice; id: string; label: string };
 type Connection = { enabled: boolean; busy?: boolean; error?: string; code?: string; url?: string };

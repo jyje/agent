@@ -7,6 +7,7 @@ import Image from "next/image";
 import openai from "@lobehub/icons-static-svg/icons/openai.svg";
 import codex from "@lobehub/icons-static-svg/icons/codex-color.svg";
 import nim from "@lobehub/icons-static-svg/icons/nvidia-color.svg";
+import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg";
 import copilot from "@lobehub/icons-static-svg/icons/copilot-color.svg";
 import { canEnterKey, isTerminal, type Kind, type ModelChoice, type Run } from "@workbench/api-client";
 import { authLocked, copyDeviceCode, inference, choices, external, names, type Personal, type PersonalState } from "@workbench/api-client/personal";
@@ -18,7 +19,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 export type Panel = "settings" | "observe" | null;
 export type Controls = { ui: PersonalState; api?: Personal; t: Copy; disabled: boolean; show: (panel: Panel, run?: Run) => void };
 
-const marks = { openai, codex, nim, copilot };
+const marks = { openai, anthropic, codex, nim, copilot };
 
 function Mark({ id }: { id: ModelChoice }) {
   if (id === "fake") return <FlaskConical />;
@@ -128,7 +129,7 @@ export function ModelSettings({ ui, api, t, disabled, show, open }: Controls & {
               {status.code ? <p><a href={status.url} target="_blank" rel="noreferrer">{status.url}</a> <DeviceCode code={status.code} t={t} /></p>
                 : <form onSubmit={e => { e.preventDefault(); const form = e.currentTarget;
                   void api?.connect(p, String(new FormData(form).get("secret") || "")); form.reset(); }}>
-                  {(p === "openai" || p === "nim") && <Input name="secret" type="password" autoComplete="off" placeholder={t.temporary} required />}
+                  {(p === "openai" || p === "anthropic" || p === "nim") && <Input name="secret" type="password" autoComplete="off" placeholder={t.temporary} required />}
                   <Button disabled={status.busy} size="sm">{status.busy ? t.pending : p === "codex" || p === "copilot" ? t.login : t.connect}</Button>
                 </form>}
               {status.error && <p role="alert">{status.error}</p>}

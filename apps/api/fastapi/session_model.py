@@ -23,7 +23,12 @@ from .device_store import device_directory, write_private
 
 chat_memory: BaseCheckpointSaver = InMemorySaver()
 router = APIRouter(prefix="/providers")
-BASE = {"openai": "https://api.openai.com/v1", "nim": "https://integrate.api.nvidia.com/v1"}
+BASE = {
+    "openai": "https://api.openai.com/v1",
+    "nim": "https://integrate.api.nvidia.com/v1",
+    "anthropic": "https://api.anthropic.com/v1",
+}
+ANTHROPIC_VERSION = "2023-06-01"
 OPENAI_MODEL = "gpt-5-mini"
 
 
@@ -38,6 +43,7 @@ def check_key(provider, key):
         or not key.isascii()
         or not key.isprintable()
         or (provider == "openai" and not key.startswith("sk-"))
+        or (provider == "anthropic" and not key.startswith("sk-ant-"))
     ):
         raise HTTPException(422, "Check your API key in Settings.")
 
@@ -47,6 +53,8 @@ def selectable(provider, name):
         return False
     if provider == "openai" and not name.startswith(("gpt-", "o1", "o3", "o4", "ft:")):
         return False
+    if provider == "anthropic" and not name.startswith("claude-"):
+        return False
     return not re.search(
         "embedding|embedqa|rerank|whisper|tts|audio|image-|realtime|transcribe|moderation|dall-e|deep-research",
         name,
@@ -55,18 +63,22 @@ def selectable(provider, name):
 
 
 @router.post("/{provider}/models")
-async def discover(provider: Literal["openai", "nim"], request: Request):
+async def discover(provider: Literal["openai", "nim", "anthropic"], request: Request):
     await require_principal(request, getattr(request.app.state, "store", None))
     key = request.headers.get("x-orbit-key", "").strip()
     check_key(provider, key)
+    headers = (
+        {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION}
+        if provider == "anthropic"
+        else {"Authorization": f"Bearer {key}"}
+    )
+    params = {"limit": 1000} if provider == "anthropic" else None
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            result = await client.get(
-                BASE[provider] + "/models", headers={"Authorization": f"Bearer {key}"}
-            )
+            result = await client.get(BASE[provider] + "/models", headers=headers, params=params)
             result.raise_for_status()
             return {
-                m["id"]: m["id"]
+                m["id"]: m.get("display_name") or m["id"]
                 for m in result.json()["data"]
                 if selectable(provider, m["id"])
             }
@@ -298,6 +310,10 @@ def selected_model(
     name = name or (OPENAI_MODEL if provider == "openai" else "")
     if not selectable(provider, name):
         raise HTTPException(422, "Select a chat model.")
+    if provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        return ChatAnthropic(model=name, api_key=key, max_retries=1, timeout=90, max_tokens=8192)
     from langchain_openai import ChatOpenAI
 
     options = {"reasoning_effort": "minimal"} if name == OPENAI_MODEL else {}
@@ -315,7 +331,10 @@ def selected_model(
 def model_label(model: BaseChatModel | None) -> str | None:
     if model is None:
         return None
-    return "FakeLLM" if isinstance(model, FakeLLM) else model.model_name
+    if isinstance(model, FakeLLM):
+        return "FakeLLM"
+    # ChatAnthropic names its model field `model`; OpenAI and device models use `model_name`.
+    return getattr(model, "model_name", None) or getattr(model, "model", None)
 
 
 def session_agent(model: BaseChatModel):

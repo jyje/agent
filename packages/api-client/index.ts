@@ -45,7 +45,7 @@ export function workflowApprovalText(run: Run) {
 
 export const isTerminal = (status: Status) => status !== "running" && status !== "waiting";
 
-export type ModelChoice = "fake" | "none" | "server" | "openai" | "nim" | "copilot" | "codex";
+export type ModelChoice = "fake" | "none" | "server" | "openai" | "anthropic" | "nim" | "copilot" | "codex";
 // This is a browser preference, never authority to read the server's saved logins.
 export function privateHttpOrigin() {
   if (typeof location === "undefined" || location.protocol !== "http:") return "";

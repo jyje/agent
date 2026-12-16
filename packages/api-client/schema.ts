@@ -699,7 +699,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                provider: "openai" | "nim";
+                provider: "openai" | "nim" | "anthropic";
             };
             cookie?: never;
         };
