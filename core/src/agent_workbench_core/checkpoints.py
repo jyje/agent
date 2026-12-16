@@ -384,12 +384,124 @@ class SqliteCheckpointSaver(BaseCheckpointSaver[str]):
                     ),
                 )
 
+    def latest_checkpoint_id(self, thread_id: str, checkpoint_ns: str = "") -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT checkpoint_id FROM lg_checkpoints
+                WHERE thread_id = ? AND checkpoint_ns = ?
+                ORDER BY checkpoint_id DESC LIMIT 1
+                """,
+                (str(thread_id), checkpoint_ns),
+            ).fetchone()
+            return str(row[0]) if row else None
+
+    def fork_thread(
+        self,
+        source_thread_id: str,
+        target_thread_id: str,
+        *,
+        up_to_checkpoint_id: str | None = None,
+    ) -> str | None:
+        """Clone checkpoints, channel blobs, and writes into a new independent thread."""
+        src = str(source_thread_id)
+        dst = str(target_thread_id)
+        with self._lock, self._conn:
+            rows = self._conn.execute(
+                """
+                SELECT checkpoint_ns, checkpoint_id, parent_checkpoint_id,
+                       checkpoint_type, checkpoint_blob, metadata_type, metadata_blob
+                FROM lg_checkpoints
+                WHERE thread_id = ?
+                ORDER BY checkpoint_id ASC
+                """,
+                (src,),
+            ).fetchall()
+            if not rows:
+                return None
+
+            allowed: set[tuple[str, str]] | None = None
+            if up_to_checkpoint_id:
+                by_key = {(ns, cid): parent for ns, cid, parent, *_ in rows}
+                allowed = set()
+                cursor: str | None = up_to_checkpoint_id
+                while cursor and ("", cursor) in by_key and ("", cursor) not in allowed:
+                    allowed.add(("", cursor))
+                    cursor = by_key[("", cursor)]
+                if not allowed:
+                    allowed = {(ns, cid) for ns, cid, *_ in rows if cid <= up_to_checkpoint_id}
+
+            selected_rows = [
+                row for row in rows if allowed is None or (row[0], row[1]) in allowed
+            ]
+            if not selected_rows:
+                return None
+
+            for ns, cid, parent, c_type, c_blob, m_type, m_blob in selected_rows:
+                self._conn.execute(
+                    """
+                    INSERT OR REPLACE INTO lg_checkpoints (
+                        thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,
+                        checkpoint_type, checkpoint_blob, metadata_type, metadata_blob
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (dst, ns, cid, parent, c_type, c_blob, m_type, m_blob),
+                )
+
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO lg_blobs (
+                    thread_id, checkpoint_ns, channel, version, value_type, value_blob
+                )
+                SELECT ?, checkpoint_ns, channel, version, value_type, value_blob
+                FROM lg_blobs WHERE thread_id = ?
+                """,
+                (dst, src),
+            )
+
+            for ns, cid, *_ in selected_rows:
+                self._conn.execute(
+                    """
+                    INSERT OR REPLACE INTO lg_writes (
+                        thread_id, checkpoint_ns, checkpoint_id, task_id, idx,
+                        channel, value_type, value_blob, task_path
+                    )
+                    SELECT ?, checkpoint_ns, checkpoint_id, task_id, idx,
+                           channel, value_type, value_blob, task_path
+                    FROM lg_writes
+                    WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?
+                    """,
+                    (dst, src, ns, cid),
+                )
+
+            root_ids = [cid for ns, cid, *_ in selected_rows if ns == ""]
+            return root_ids[-1] if root_ids else selected_rows[-1][1]
+
     def delete_thread(self, thread_id: str) -> None:
         tid = str(thread_id)
         with self._lock, self._conn:
             self._conn.execute("DELETE FROM lg_writes WHERE thread_id = ?", (tid,))
             self._conn.execute("DELETE FROM lg_blobs WHERE thread_id = ?", (tid,))
             self._conn.execute("DELETE FROM lg_checkpoints WHERE thread_id = ?", (tid,))
+
+    async def alatest_checkpoint_id(
+        self, thread_id: str, checkpoint_ns: str = ""
+    ) -> str | None:
+        return await asyncio.to_thread(self.latest_checkpoint_id, thread_id, checkpoint_ns)
+
+    async def afork_thread(
+        self,
+        source_thread_id: str,
+        target_thread_id: str,
+        *,
+        up_to_checkpoint_id: str | None = None,
+    ) -> str | None:
+        return await asyncio.to_thread(
+            self.fork_thread,
+            source_thread_id,
+            target_thread_id,
+            up_to_checkpoint_id=up_to_checkpoint_id,
+        )
 
     async def aget_tuple(self, config: RunnableConfig) -> CheckpointTuple | None:
         return await asyncio.to_thread(self.get_tuple, config)

@@ -119,6 +119,18 @@ def todo_dag_changes(data, current: "Snapshot") -> dict | None:
     return None
 
 
+class RunMetrics(BaseModel):
+    latency_ms: float | None = None
+    ttft_ms: float | None = None
+    tps: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    calls: int = 0
+    tool_calls: int = 0
+    effort: str | None = None
+
+
 class Snapshot(BaseModel):
     id: UUID
     thread_id: UUID
@@ -146,6 +158,9 @@ class Snapshot(BaseModel):
     workflow_draft: str | None = None
     workflow_nodes: dict[str, str] = Field(default_factory=dict)
     workflow_artifacts: dict[str, str] = Field(default_factory=dict)
+    effort: str | None = None
+    metrics: RunMetrics | None = None
+    checkpoint_id: str | None = None
 
     def node_changes(self, node: str, state: str, *, artifact: str | None = None) -> dict:
         changes = {"workflow_nodes": {**self.workflow_nodes, node: state}}
@@ -274,6 +289,7 @@ class SessionSummary(BaseModel):
     kind: Kind
     status: Status
     runs: list[UUID]
+    pinned: bool = False
 
 
 class WorkspaceStats(BaseModel):
@@ -324,6 +340,8 @@ class TraceRow(BaseModel):
     provider: str | None = None
     started_at: float | None = None
     latency_ms: float | None = None
+    ttft_ms: float | None = None
+    tps: float | None = None
     spans: int = 0
     errors: int = 0
     usage: UsageSummary = Field(default_factory=UsageSummary)
@@ -412,7 +430,13 @@ def build_overview(
                 model=snapshot.model_label,
                 provider=provider,
                 started_at=start / 1e9 if start is not None else None,
-                latency_ms=round((end - start) / 1e6, 2) if start is not None and end else None,
+                latency_ms=(
+                    snapshot.metrics.latency_ms
+                    if snapshot.metrics and snapshot.metrics.latency_ms is not None
+                    else (round((end - start) / 1e6, 2) if start is not None and end else None)
+                ),
+                ttft_ms=snapshot.metrics.ttft_ms if snapshot.metrics else None,
+                tps=snapshot.metrics.tps if snapshot.metrics else None,
                 spans=len(rows),
                 errors=sum(1 for _, p in rows if p.get("failed")) + (snapshot.status == "failed"),
                 usage=usage,
@@ -524,9 +548,11 @@ def _aggregate_sessions(
     run_rows: list[tuple[str, str, Snapshot, int | None, str | None]],
     span_payloads: list[dict],
     user: str | None,
+    meta: dict[str, tuple[str | None, bool]] | None = None,
 ) -> SessionList:
     threads: dict[UUID, dict] = {}
     ratings: dict[str, RatingState] = {}
+    meta_map = meta or {}
     waiting = 0
     helpful = 0
     unhelpful = 0
@@ -542,12 +568,14 @@ def _aggregate_sessions(
                 unhelpful += 1
         entry = threads.get(snapshot.thread_id)
         if entry is None:
+            custom_title, is_pinned = meta_map.get(str(snapshot.thread_id), (None, False))
             threads[snapshot.thread_id] = {
                 "id": snapshot.thread_id,
-                "title": snapshot.prompt[:64],
+                "title": custom_title or snapshot.prompt[:64],
                 "kind": snapshot.kind,
                 "status": snapshot.status,
                 "runs": [snapshot.id],
+                "pinned": bool(is_pinned),
                 "last_pos": position,
             }
         else:
@@ -556,7 +584,9 @@ def _aggregate_sessions(
             entry["status"] = snapshot.status
             entry["last_pos"] = position
 
-    ordered = sorted(threads.values(), key=lambda item: item["last_pos"], reverse=True)[:100]
+    ordered = sorted(
+        threads.values(), key=lambda item: (item["pinned"], item["last_pos"]), reverse=True
+    )[:100]
     sessions = [
         SessionSummary(
             id=item["id"],
@@ -564,6 +594,7 @@ def _aggregate_sessions(
             kind=item["kind"],
             status=item["status"],
             runs=item["runs"],
+            pinned=item["pinned"],
         )
         for item in ordered
     ]
@@ -637,6 +668,15 @@ class SqliteRuns:
                     revision INTEGER NOT NULL,
                     snapshot TEXT NOT NULL,
                     PRIMARY KEY (run_id, revision)
+                );
+
+                CREATE TABLE IF NOT EXISTS session_meta (
+                    thread_id TEXT NOT NULL,
+                    owner TEXT NOT NULL DEFAULT 'default',
+                    title TEXT,
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (thread_id, owner)
                 );
 
                 CREATE TABLE IF NOT EXISTS run_spans (
@@ -933,15 +973,185 @@ class SqliteRuns:
                 """,
                 (owner,),
             ).fetchall()
+            meta_rows = self.conn.execute(
+                "SELECT thread_id, title, pinned FROM session_meta WHERE owner = ?",
+                (owner,),
+            ).fetchall()
         parsed_runs = [
             (rid, tid, Snapshot.model_validate_json(snap), rating, sync)
             for rid, tid, snap, rating, sync in raw_runs
         ]
         parsed_spans = [json.loads(row[0]) for row in span_rows]
-        return _aggregate_sessions(parsed_runs, parsed_spans, user)
+        meta = {tid: (title, bool(pinned)) for tid, title, pinned in meta_rows}
+        return _aggregate_sessions(parsed_runs, parsed_spans, user, meta)
 
     async def list_sessions(self, owner: str, *, user: str | None = None) -> SessionList:
         return await asyncio.to_thread(self._list_sessions_sync, owner, user)
+
+    def _update_session_sync(
+        self, thread_id: UUID, *, owner: str, title: str | None = None, pinned: bool | None = None
+    ) -> bool:
+        with self.lock, self.conn:
+            exists = self.conn.execute(
+                "SELECT 1 FROM runs WHERE thread_id = ? AND owner = ? LIMIT 1",
+                (str(thread_id), owner),
+            ).fetchone()
+            if not exists:
+                return False
+            current = self.conn.execute(
+                "SELECT title, pinned FROM session_meta WHERE thread_id = ? AND owner = ?",
+                (str(thread_id), owner),
+            ).fetchone()
+            next_title = title if title is not None else (current[0] if current else None)
+            next_pinned = (
+                int(pinned) if pinned is not None else (int(current[1]) if current else 0)
+            )
+            self.conn.execute(
+                """
+                INSERT INTO session_meta (thread_id, owner, title, pinned, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(thread_id, owner) DO UPDATE SET
+                    title = excluded.title,
+                    pinned = excluded.pinned,
+                    updated_at = excluded.updated_at
+                """,
+                (str(thread_id), owner, next_title, next_pinned, time.time()),
+            )
+            return True
+
+    async def update_session(
+        self, thread_id: UUID, *, owner: str, title: str | None = None, pinned: bool | None = None
+    ) -> bool:
+        return await asyncio.to_thread(
+            self._update_session_sync, thread_id, owner=owner, title=title, pinned=pinned
+        )
+
+    def _delete_session_sync(self, thread_id: UUID, *, owner: str) -> bool:
+        with self.lock, self.conn:
+            run_ids = [
+                row[0]
+                for row in self.conn.execute(
+                    "SELECT id FROM runs WHERE thread_id = ? AND owner = ?",
+                    (str(thread_id), owner),
+                ).fetchall()
+            ]
+            if not run_ids:
+                return False
+            placeholders = ",".join("?" for _ in run_ids)
+            self.conn.execute(f"DELETE FROM run_spans WHERE run_id IN ({placeholders})", run_ids)
+            self.conn.execute(
+                "DELETE FROM runs WHERE thread_id = ? AND owner = ?",
+                (str(thread_id), owner),
+            )
+            self.conn.execute(
+                "DELETE FROM session_meta WHERE thread_id = ? AND owner = ?",
+                (str(thread_id), owner),
+            )
+            self.checkpointer.delete_thread(str(thread_id))
+            return True
+
+    async def delete_session(self, thread_id: UUID, *, owner: str) -> bool:
+        return await asyncio.to_thread(self._delete_session_sync, thread_id, owner=owner)
+
+    def _fork_session_sync(
+        self,
+        source_thread_id: UUID,
+        *,
+        owner: str,
+        up_to_run_id: UUID | None = None,
+        title: str | None = None,
+    ) -> dict[str, object] | None:
+        with self.lock, self.conn:
+            raw_runs = self.conn.execute(
+                """
+                SELECT id, snapshot, rating, rating_sync
+                FROM runs WHERE thread_id = ? AND owner = ?
+                ORDER BY position ASC
+                """,
+                (str(source_thread_id), owner),
+            ).fetchall()
+            if not raw_runs:
+                return None
+
+            selected: list[tuple[str, Snapshot, int | None, str | None]] = []
+            for rid, snap_json, rating, rating_sync in raw_runs:
+                selected.append((rid, Snapshot.model_validate_json(snap_json), rating, rating_sync))
+                if up_to_run_id is not None and rid == str(up_to_run_id):
+                    break
+            if up_to_run_id is not None and selected[-1][0] != str(up_to_run_id):
+                return None
+
+            new_thread_id = uuid4()
+            target_checkpoint = next(
+                (snap.checkpoint_id for _, snap, _, _ in reversed(selected) if snap.checkpoint_id),
+                None,
+            )
+            forked_checkpoint = self.checkpointer.fork_thread(
+                str(source_thread_id),
+                str(new_thread_id),
+                up_to_checkpoint_id=target_checkpoint,
+            )
+
+            now = time.time()
+            new_run_ids: list[str] = []
+            for _, snap, _, _ in selected:
+                new_id = uuid4()
+                cloned = snap.model_copy(
+                    update={"id": new_id, "thread_id": new_thread_id}
+                )
+                self.conn.execute(
+                    """
+                    INSERT INTO runs (
+                        id, thread_id, owner, revision, snapshot, remote_run_id,
+                        trace_headers, operation_id, approved, rating, rating_sync, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, NULL, '{}', NULL, NULL, NULL, NULL, ?)
+                    """,
+                    (
+                        str(new_id),
+                        str(new_thread_id),
+                        owner,
+                        cloned.revision,
+                        cloned.model_dump_json(),
+                        now,
+                    ),
+                )
+                new_run_ids.append(str(new_id))
+
+            meta_row = self.conn.execute(
+                "SELECT title FROM session_meta WHERE thread_id = ? AND owner = ?",
+                (str(source_thread_id), owner),
+            ).fetchone()
+            base_title = (meta_row[0] if meta_row and meta_row[0] else selected[0][1].prompt[:56]).strip()
+            fork_title = (title.strip() if title and title.strip() else f"{base_title} (fork)")[:64]
+            self.conn.execute(
+                """
+                INSERT INTO session_meta (thread_id, owner, title, pinned, updated_at)
+                VALUES (?, ?, ?, 0, ?)
+                """,
+                (str(new_thread_id), owner, fork_title, now),
+            )
+            return {
+                "session_id": str(new_thread_id),
+                "title": fork_title,
+                "runs": new_run_ids,
+                "checkpoint_id": forked_checkpoint,
+            }
+
+    async def fork_session(
+        self,
+        source_thread_id: UUID,
+        *,
+        owner: str,
+        up_to_run_id: UUID | None = None,
+        title: str | None = None,
+    ) -> dict[str, object] | None:
+        return await asyncio.to_thread(
+            self._fork_session_sync,
+            source_thread_id,
+            owner=owner,
+            up_to_run_id=up_to_run_id,
+            title=title,
+        )
 
     def _overview_sync(self, owner: str) -> OverviewRows:
         with self.lock:
@@ -1382,6 +1592,19 @@ class PostgresRuns:
         ]
         parsed_spans = [row[0] for row in span_rows]
         return _aggregate_sessions(parsed_runs, parsed_spans, user)
+
+    async def update_session(
+        self, thread_id: UUID, *, owner: str, title: str | None = None, pinned: bool | None = None
+    ) -> bool:
+        return False
+
+    async def delete_session(self, thread_id: UUID, *, owner: str) -> bool:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM workbench.runs WHERE thread_id = %s AND owner = %s",
+                (thread_id, owner),
+            )
+            return cur.rowcount > 0
 
     async def overview_rows(self, owner: str) -> OverviewRows:
         async with self.pool.connection() as conn:

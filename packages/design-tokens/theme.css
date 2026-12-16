@@ -343,6 +343,8 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
 .todo-artifact progress::-webkit-progress-bar { background: #eadde3; }
 .todo-artifact progress::-webkit-progress-value { background: var(--color-primary); transition: width .3s; }
 .todo-artifact progress::-moz-progress-bar { background: var(--color-primary); }
+.workbench-gallery .todo-artifact { animation: none; }
+.workbench-gallery .todo-artifact progress::-webkit-progress-value { transition: none; }
 .todo-artifact[data-open="false"] progress { margin-bottom: 0; }
 .todo-list { max-block-size: min(15rem, 30dvh); overflow: auto; padding-inline-end: .25rem; }
 .todo-list [data-state="done"] [data-slot="trace-icon"] { color: #2f7d5b; }
@@ -461,18 +463,108 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
 .workbench-rail .workbench-mode { height: 2.5rem; border-radius: .75rem; gap: .72rem; }
 .workbench-nav { gap: .2rem; }
 .workbench-nav + .workbench-mode { margin-top: -.65rem; }
-.orbit-history { flex: 1; min-height: 3rem; overflow-y: auto; scrollbar-width: thin; }
+.orbit-history { flex: 1; min-height: 3rem; overflow-y: auto; scrollbar-width: thin; display: grid; align-content: start; gap: .12rem; }
 .orbit-history h3 { font-size: .75rem; font-weight: 550; color: #ceb7c6; padding: 1rem .8rem .5rem; }
-.orbit-history button { width: 100%; justify-content: space-between; padding: .8rem; font-size: .825rem; color: #e6d4e1; font-weight: 400; }
-.orbit-history button:hover, .orbit-history button[aria-current="true"] { color: white; background: #ffffff12; }
-.orbit-history small { opacity: .8; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: .35rem; }
-.orbit-history button[data-status="waiting"] small::before {
+.orbit-session-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: .6rem;
+  min-width: 0;
+}
+.orbit-session-item:hover, .orbit-session-item:focus-within, .orbit-session-item[data-active="true"] {
+  background: #ffffff12;
+}
+.orbit-session-item .orbit-session-open {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  justify-content: flex-start;
+  gap: .4rem;
+  padding: .48rem .4rem .48rem .75rem;
+  height: 2.15rem;
+  font-size: .825rem;
+  color: #e6d4e1;
+  font-weight: 400;
+  background: transparent;
+}
+.orbit-session-item:hover .orbit-session-open,
+.orbit-session-item[data-active="true"] .orbit-session-open {
+  color: #fff;
+  background: transparent;
+}
+.orbit-session-open[data-status="waiting"]::before {
   content: "";
   width: .42rem;
   height: .42rem;
+  flex: none;
   border-radius: 50%;
   background: #e5a64e;
 }
+.orbit-session-pin { width: .78rem; height: .78rem; flex: none; opacity: .75; }
+.orbit-session-more {
+  flex: none;
+  width: 1.7rem;
+  height: 1.7rem;
+  margin-inline-end: .25rem;
+  border-radius: .45rem;
+  color: #d7c3d1;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 140ms ease, color 140ms ease;
+}
+.orbit-session-item:is(:hover, :focus-within) .orbit-session-more,
+.orbit-session-more[aria-expanded="true"] {
+  opacity: 1;
+}
+.orbit-session-more:hover, .orbit-session-more[aria-expanded="true"] {
+  background: #ffffff1a;
+  color: #fff;
+}
+@media (hover: none) {
+  .orbit-session-more { opacity: .85; }
+}
+.orbit-session-rename {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: .2rem .35rem;
+}
+.orbit-session-rename input {
+  width: 100%;
+  height: 1.85rem;
+  padding: .2rem .45rem;
+  border: 1px solid #ffffff45;
+  border-radius: .45rem;
+  background: #23161f;
+  color: #fff;
+  font-size: .825rem;
+  outline: none;
+}
+.orbit-session-menu {
+  z-index: 90;
+  min-width: 11.5rem;
+  padding: .3rem;
+  border-radius: .75rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-card);
+  color: var(--color-foreground);
+  box-shadow: 0 10px 34px #210d1729;
+  display: grid;
+  gap: .1rem;
+}
+.orbit-session-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: .5rem;
+  height: 2rem;
+  padding: .35rem .55rem;
+  border-radius: .5rem;
+  font-size: .82rem;
+  font-weight: 450;
+}
+.orbit-session-menu button svg { width: .92rem; height: .92rem; flex: none; }
+.orbit-session-menu button[data-destructive="true"] { color: var(--color-destructive); }
+.orbit-session-menu button[data-destructive="true"]:hover { background: color-mix(in srgb, var(--color-destructive) 10%, transparent); }
 .orbit-history span, .model-picker button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-bottom { display: grid; gap: .15rem; padding-top: .8rem; border-top: 1px solid #ffffff20; }
 /* Sessions owns the session tree. The other views keep their place below it. */
@@ -673,10 +765,51 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
 .orbit-span[data-inference="true"] strong { color: var(--color-primary); }
 .orbit-span p, .orbit-span code { margin-top: .35rem; }
 .orbit-actions { gap: .2rem; color: var(--color-muted-foreground); flex-wrap: wrap; }
-.orbit-model-meta {
-  font-size: .74rem; color: var(--color-muted-foreground); padding-inline: .3rem;
+.orbit-meta-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: .12rem .42rem;
+  border-radius: .45rem;
+  font-size: .74rem;
+  color: var(--color-muted-foreground);
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
 }
+.orbit-meta-trigger:hover, .orbit-meta-trigger:focus-visible {
+  background: var(--color-muted);
+  color: var(--color-foreground);
+}
+.orbit-meta-tip {
+  position: absolute;
+  inset-block-end: calc(100% + 7px);
+  inset-inline-start: 0;
+  z-index: 60;
+  min-width: 15rem;
+  padding: .55rem .7rem;
+  border-radius: .65rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-card);
+  color: var(--color-foreground);
+  box-shadow: 0 10px 30px #210d171f;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .22rem .85rem;
+  font-size: .74rem;
+  text-align: left;
+  pointer-events: none;
+  opacity: 0;
+  translate: 0 3px;
+  transition: opacity 130ms ease, translate 130ms ease;
+}
+.orbit-meta-trigger:is(:hover, :focus-visible) .orbit-meta-tip {
+  opacity: 1;
+  translate: 0 0;
+}
+.orbit-meta-tip dt { color: var(--color-muted-foreground); white-space: nowrap; }
+.orbit-meta-tip dd { margin: 0; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 .score-overview svg { height: 1rem; color: var(--color-primary); }
 .score-overview small { margin-left: auto; font-size: .76rem; color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
 .orbit-stats { border: 1px solid var(--color-border); border-radius: .75rem; padding: .7rem .85rem; display: grid; gap: .35rem; }
@@ -688,6 +821,11 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
 }
 
 /* Shared gallery controls and the inspection area below each preview. */
+.scenario-autoplay {
+  display: flex; align-items: center; gap: .5rem; font-size: .8rem;
+  color: var(--color-muted-foreground); cursor: pointer; user-select: none;
+}
+.scenario-autoplay input { accent-color: var(--color-primary); width: .95rem; height: .95rem; }
 .scenario-list { display: grid; gap: .25rem; margin-top: .8rem; }
 .scenario-list button { min-width: 0; line-height: 1.4; padding: .55rem .7rem; }
 .scenario-list button[aria-pressed="true"] { color: var(--color-primary); }

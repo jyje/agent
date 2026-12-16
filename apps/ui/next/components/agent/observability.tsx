@@ -198,6 +198,8 @@ export function Observability({ ui, api, t, focus, onOpen }:
           <dl>
             <div><dt>{t.status}</dt><dd>{status(picked.trace.status)}</dd></div>
             <div><dt>{t.latency}</dt><dd>{formatLatency(picked.trace.latency_ms)}</dd></div>
+            {picked.trace.ttft_ms != null && <div><dt>{t.ttft}</dt><dd>{formatLatency(picked.trace.ttft_ms)}</dd></div>}
+            {picked.trace.tps != null && <div><dt>{t.speed}</dt><dd>{picked.trace.tps.toFixed(1)} tok/s</dd></div>}
             <div><dt>{t.model}</dt><dd>{picked.trace.model || "–"}{picked.trace.provider && <small> · {picked.trace.provider}</small>}</dd></div>
             <div><dt>{t.calls}</dt><dd>{picked.trace.usage.calls}</dd></div>
             <div><dt>{t.input}</dt><dd>{picked.trace.usage.input_tokens.toLocaleString()} tok</dd></div>

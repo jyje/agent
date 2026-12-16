@@ -427,3 +427,109 @@ def test_observability_overview_lists_sessions_traces_and_spans(isolated_direct_
                 assert (await stranger.get("/observability")).json() == {"sessions": [], "traces": [], "spans": []}
 
     asyncio.run(verify())
+
+
+def test_session_rename_pin_and_delete_persist(isolated_direct_store):
+    async def verify():
+        async with make_client() as api:
+            await api.get("/sessions")
+            headers = {"x-orbit-provider": "fake"}
+            first = (
+                await api.post("/runs", headers=headers, json={"kind": "chat", "prompt": "First chat"})
+            ).raise_for_status().json()
+            await api.get(f"/runs/{first['id']}/events")
+            second = (
+                await api.post("/runs", headers=headers, json={"kind": "chat", "prompt": "Second chat"})
+            ).raise_for_status().json()
+            await api.get(f"/runs/{second['id']}/events")
+
+            # Rename and pin the older session so it moves to the top.
+            (
+                await api.patch(
+                    f"/sessions/{first['thread_id']}",
+                    json={"title": "Pinned planning", "pinned": True},
+                )
+            ).raise_for_status()
+
+            cookies = dict(api.cookies)
+
+        simulate_direct_restart(isolated_direct_store)
+
+        async with make_client(cookies=cookies) as after:
+            listed = (await after.get("/sessions")).raise_for_status().json()["sessions"]
+            assert [s["id"] for s in listed] == [first["thread_id"], second["thread_id"]]
+            assert listed[0]["title"] == "Pinned planning"
+            assert listed[0]["pinned"] is True
+
+            # Delete the pinned session and verify it stays deleted.
+            (await after.delete(f"/sessions/{first['thread_id']}")).raise_for_status()
+            remaining = (await after.get("/sessions")).raise_for_status().json()["sessions"]
+            assert [s["id"] for s in remaining] == [second["thread_id"]]
+
+    asyncio.run(verify())
+
+
+def test_run_metrics_and_checkpoint_session_fork(isolated_direct_store):
+    async def verify():
+        async with make_client() as api:
+            await api.get("/sessions")
+            headers = {"x-orbit-provider": "fake"}
+            turn1 = (
+                await api.post("/runs", headers=headers, json={"kind": "chat", "prompt": "Count words in alpha beta"})
+            ).raise_for_status().json()
+            await api.get(f"/runs/{turn1['id']}/events")
+            turn1_done = (await api.get(f"/runs/{turn1['id']}")).raise_for_status().json()
+
+            # Trace-end metadata and checkpoint ID are persisted directly on Snapshot.
+            assert turn1_done["metrics"]["latency_ms"] >= 0
+            assert turn1_done["metrics"]["total_tokens"] > 0
+            assert turn1_done["metrics"]["tps"] is not None
+            assert turn1_done["checkpoint_id"]
+
+            turn2 = (
+                await api.post(
+                    "/runs",
+                    headers=headers,
+                    json={
+                        "kind": "chat",
+                        "thread_id": turn1["thread_id"],
+                        "prompt": "Second turn on original",
+                    },
+                )
+            ).raise_for_status().json()
+            await api.get(f"/runs/{turn2['id']}/events")
+
+            # Fork from turn 1's checkpoint (excluding turn 2).
+            forked = (
+                await api.post(
+                    f"/sessions/{turn1['thread_id']}/fork",
+                    json={"run_id": turn1["id"], "title": "Branched from turn 1"},
+                )
+            ).raise_for_status().json()
+            fork_thread = forked["session_id"]
+            assert fork_thread != turn1["thread_id"]
+            assert len(forked["runs"]) == 1
+            assert forked["checkpoint_id"] == turn1_done["checkpoint_id"]
+
+            # Continue chatting on the forked thread without mutating the original thread.
+            branch_turn = (
+                await api.post(
+                    "/runs",
+                    headers=headers,
+                    json={
+                        "kind": "chat",
+                        "thread_id": fork_thread,
+                        "prompt": "Divergent follow-up",
+                    },
+                )
+            ).raise_for_status().json()
+            await api.get(f"/runs/{branch_turn['id']}/events")
+
+            sessions = {
+                s["id"]: s for s in (await api.get("/sessions")).raise_for_status().json()["sessions"]
+            }
+            assert len(sessions[turn1["thread_id"]]["runs"]) == 2
+            assert len(sessions[fork_thread]["runs"]) == 2
+            assert sessions[fork_thread]["title"] == "Branched from turn 1"
+
+    asyncio.run(verify())

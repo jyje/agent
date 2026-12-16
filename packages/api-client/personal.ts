@@ -40,18 +40,56 @@ export function providerLabel(model: Pick<Model, "provider" | "providerName">) {
   return model.providerName || names[model.provider] || model.provider;
 }
 export function runModelMeta(
-  run: Pick<Run, "provider" | "model_label">,
+  run: Pick<Run, "provider" | "model_label" | "metrics" | "effort">,
   savedProviders: readonly SavedProvider[] = [],
 ) {
   const providerId = run.provider || "";
   const saved = savedProviders.find(item => item.id === providerId);
   const providerName = saved?.name || (providerId ? names[providerId] : "");
   const model = run.model_label || "";
-  if (providerName && model && providerName !== model) return `${providerName} · ${model}`;
-  return model || providerName || "";
+  const head = providerName && model && providerName !== model
+    ? `${providerName} · ${model}`
+    : (model || providerName || "");
+  const parts = head ? [head] : [];
+  const metrics = run.metrics;
+  if (metrics?.latency_ms != null) {
+    parts.push(metrics.latency_ms < 1000 ? `${Math.round(metrics.latency_ms)}ms` : `${(metrics.latency_ms / 1000).toFixed(1)}s`);
+  }
+  if (metrics?.total_tokens) {
+    parts.push(`${metrics.total_tokens.toLocaleString()} tok`);
+  }
+  return parts.join(" · ");
+}
+
+export function runMetaDetails(
+  run: Pick<Run, "provider" | "model_label" | "metrics" | "effort" | "tools" | "checkpoint_id">,
+  savedProviders: readonly SavedProvider[] = [],
+) {
+  const providerId = run.provider || "";
+  const saved = savedProviders.find(item => item.id === providerId);
+  const provider = saved?.name || (providerId ? names[providerId] : "") || undefined;
+  const model = run.model_label || undefined;
+  const m = run.metrics;
+  const fmtMs = (ms?: number | null) =>
+    ms == null ? undefined : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
+  return {
+    provider,
+    model,
+    effort: m?.effort || run.effort || undefined,
+    latency: fmtMs(m?.latency_ms),
+    ttft: fmtMs(m?.ttft_ms),
+    tps: m?.tps != null ? `${m.tps.toFixed(1)} tok/s` : undefined,
+    tokens: m?.total_tokens
+      ? `${(m.input_tokens ?? 0).toLocaleString()} in / ${(m.output_tokens ?? 0).toLocaleString()} out (${m.total_tokens.toLocaleString()})`
+      : undefined,
+    calls: m && (m.calls || m.tool_calls)
+      ? `${m.calls ?? 0} model · ${m.tool_calls ?? run.tools.length} tools`
+      : undefined,
+    checkpoint: run.checkpoint_id ? run.checkpoint_id.slice(-8) : undefined,
+  };
 }
 type Connection = { enabled: boolean; busy?: boolean; error?: string; code?: string; url?: string };
-export type Session = { id: string; title: string; runs: string[]; kind?: Kind; status?: Run["status"] };
+export type Session = { id: string; title: string; runs: string[]; kind?: Kind; status?: Run["status"]; pinned?: boolean };
 export type Rating = { value: number; sync: "local" | "sent" | "retry" };
 export type UsageSummary = {
   calls: number; input_tokens: number; output_tokens: number; total_tokens: number; characters?: number;
@@ -303,10 +341,12 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       const old = ui.sessions.find(s => s.id === r.thread_id);
       const runs = [...new Set([...(old?.runs || []), r.id])];
       const entry: Session = {
-        id: r.thread_id, title: old?.title || r.prompt.slice(0, 64), runs, kind: r.kind, status: r.status,
+        id: r.thread_id, title: old?.title || r.prompt.slice(0, 64), runs, kind: r.kind, status: r.status, pinned: old?.pinned,
       };
       if (current?.id !== r.id || old?.status !== r.status) {
-        update({ sessions: [entry, ...ui.sessions.filter(s => s.id !== r.thread_id)].slice(0, 100) });
+        const rest = ui.sessions.filter(s => s.id !== r.thread_id);
+        const nextSessions = [entry, ...rest].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)).slice(0, 100);
+        update({ sessions: nextSessions });
       }
       if (ui.server?.persistent) {
         try { sessionStorage.setItem(activeSession, r.thread_id); } catch {}
@@ -667,6 +707,78 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     if (!required && ui.server?.persistent) await syncSessions(false);
   }
 
+  async function renameSession(id: string, title: string) {
+    const cleaned = title.trim().replace(/\s+/g, " ").slice(0, 64);
+    if (!cleaned || authLocked(ui)) return false;
+    const previous = ui.sessions;
+    update({ sessions: ui.sessions.map(s => s.id === id ? { ...s, title: cleaned } : s) });
+    if (ui.server?.persistent) {
+      try {
+        await request<{ ok: boolean }>(`/sessions/${id}`, { title: cleaned }, undefined, false, "PATCH");
+      } catch (err) {
+        update({ sessions: previous, error: err instanceof Error ? err.message : String(err) });
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function pinSession(id: string, pinned: boolean) {
+    if (authLocked(ui)) return false;
+    const previous = ui.sessions;
+    const next = ui.sessions.map(s => s.id === id ? { ...s, pinned } : s)
+      .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+    update({ sessions: next });
+    if (ui.server?.persistent) {
+      try {
+        await request<{ ok: boolean }>(`/sessions/${id}`, { pinned }, undefined, false, "PATCH");
+      } catch (err) {
+        update({ sessions: previous, error: err instanceof Error ? err.message : String(err) });
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function deleteSession(id: string) {
+    if (authLocked(ui)) return false;
+    const previous = ui.sessions;
+    const wasOpen = current?.thread_id === id;
+    if (ui.server?.persistent) {
+      try {
+        await request<{ ok: boolean }>(`/sessions/${id}`, undefined, undefined, false, "DELETE");
+      } catch (err) {
+        update({ error: err instanceof Error ? err.message : String(err) });
+        return false;
+      }
+    }
+    update({ sessions: previous.filter(s => s.id !== id) });
+    if (wasOpen) {
+      client.reset();
+      if (ui.server?.persistent) {
+        try { sessionStorage.removeItem(activeSession); } catch {}
+      }
+    }
+    if (ui.server?.persistent) void syncSessions(false);
+    return true;
+  }
+
+  async function forkSession(threadId: string, runId?: string, title?: string) {
+    if (authLocked(ui) || !ui.server?.persistent) return null;
+    try {
+      const forked = await request<{ session_id: string; title: string; runs: string[]; checkpoint_id?: string | null }>(
+        `/sessions/${threadId}/fork`,
+        { ...(runId ? { run_id: runId } : {}), ...(title ? { title } : {}) },
+      );
+      await syncSessions(false);
+      await open(forked.session_id);
+      return forked.session_id;
+    } catch (err) {
+      update({ error: err instanceof Error ? err.message : String(err) });
+      return null;
+    }
+  }
+
   function release(event: PageTransitionEvent) {
     // A running task may still need its CLI process after navigation.
     if (event.persisted) return;
@@ -677,6 +789,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   window.addEventListener("pagehide", release);
   return {
     ...client, choose, setEffort, connect, inspect, followTrace, open, signIn, signOut, syncSessions,
+    renameSession, pinSession, deleteSession, forkSession,
     addProvider, updateProvider, deleteProvider, toggleSaved, connectSaved, syncSavedProviders,
     overview: () => request<Overview>("/observability"),
     runDetail: (id: string) => request<Run>("/runs/" + id),

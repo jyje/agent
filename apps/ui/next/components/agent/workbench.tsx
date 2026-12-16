@@ -10,6 +10,7 @@ import { reconnectNotice, reconnecting, inference, createPersonal, defaults, typ
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
 import { ModelSettings, type Panel } from "@/components/agent/model-settings";
 import { Observability } from "@/components/agent/observability";
+import { SessionRow } from "@/components/agent/session-row";
 import { Gallery } from "@/app/gallery/gallery";
 import { WorkbenchCopy } from "@/components/agent/copy";
 import { TodoArtifact } from "@/components/agent/chat-workflow";
@@ -113,12 +114,17 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
           {ui.sessions.length > 0 && (
             <div className="orbit-tree" role="group" aria-label={t.recent}>
               <div className="orbit-history">
-                {ui.sessions.map(session => <Button key={session.id} variant="ghost" title={session.title}
-                  data-status={session.status} data-kind={session.kind}
-                  aria-current={view === "sessions" && session.id === currentRun?.thread_id} disabled={busy || active}
-                  onClick={() => { setPrompt(""); open("sessions"); void controller.current?.open(session.id); }}>
-                  <span>{session.title}</span><small>{session.runs.length}</small>
-                </Button>)}
+                {ui.sessions.map(session => (
+                  <SessionRow key={session.id} session={session}
+                    active={view === "sessions" && session.id === currentRun?.thread_id}
+                    disabled={busy || active} t={t}
+                    onOpen={id => { setPrompt(""); open("sessions"); void controller.current?.open(id); }}
+                    onRename={(id, title) => { void controller.current?.renameSession(id, title); }}
+                    onPin={(id, pinned) => { void controller.current?.pinSession(id, pinned); }}
+                    onFork={id => { setPrompt(""); open("sessions"); void controller.current?.forkSession(id); }}
+                    onInspect={s => show("observe", s.runs.length ? ({ id: s.runs[s.runs.length - 1] } as Run) : undefined)}
+                    onDelete={id => { void controller.current?.deleteSession(id); }} />
+                ))}
               </div>
             </div>
           )}

@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import secrets
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -76,6 +77,7 @@ from apps.api.fastapi.run_state import (
     PostgresRuns,
     RatingState,
     RunConflict,
+    RunMetrics,
     SessionList,
     Snapshot,
     SpanRecord,
@@ -205,7 +207,13 @@ class Run(StoredRun):
             text = "Model update unavailable. Check your connection and model settings."
         await self.update(model_activity=None, workflow_brief=text)
 
-    async def complete_chat(self, messages: list[BaseMessage | dict]):
+    async def complete_chat(
+        self,
+        messages: list[BaseMessage | dict],
+        *,
+        metrics: RunMetrics | None = None,
+        checkpoint_id: str | None = None,
+    ):
         output = []
         tools = []
         results = []
@@ -224,6 +232,8 @@ class Run(StoredRun):
             output="".join(reversed(output)),
             tools=tools[::-1],
             tool_results=results[::-1],
+            metrics=metrics,
+            checkpoint_id=checkpoint_id,
         )
         if proposal:
             try:
@@ -293,7 +303,7 @@ class Run(StoredRun):
             ],
         )
 
-    async def finish_plan(self, results):
+    async def finish_plan(self, results, *, metrics: RunMetrics | None = None):
         for node, result in results.items():
             await self.plan_event(
                 {"task_id": node, "state": result["status"], "output": result["output"]}
@@ -307,6 +317,7 @@ class Run(StoredRun):
             "status": "completed" if complete else "failed",
             "workflow_nodes": nodes,
             "error": None if complete else "One or more tasks could not complete.",
+            "metrics": metrics,
         }
         if not self.snapshot.workflow_brief:
             await self.describe(
@@ -582,6 +593,75 @@ async def list_sessions(request: Request, response: Response) -> SessionList:
     return _aggregate_sessions(owned, spans, principal.user)
 
 
+class SessionUpdate(BaseModel):
+    title: str | None = None
+    pinned: bool | None = None
+
+
+@app.patch("/sessions/{thread_id}")
+async def patch_session(
+    thread_id: UUID, body: SessionUpdate, request: Request
+) -> dict[str, bool]:
+    principal = await require_principal(request, store)
+    cleaned_title = None
+    if body.title is not None:
+        cleaned_title = " ".join(body.title.strip().split())[:64]
+        if not cleaned_title:
+            raise HTTPException(422, "Session title cannot be empty.")
+    if store is not None:
+        updated = await store.update_session(
+            thread_id, owner=principal.owner, title=cleaned_title, pinned=body.pinned
+        )
+        if not updated:
+            raise HTTPException(404, "Session not found.")
+    return {"ok": True}
+
+
+@app.delete("/sessions/{thread_id}")
+async def remove_session(
+    thread_id: UUID, request: Request
+) -> dict[str, bool]:
+    principal = await require_principal(request, store)
+    removed = False
+    for rid in [
+        run_id
+        for run_id, run in list(runs.items())
+        if run.owner == principal.owner and run.snapshot.thread_id == thread_id
+    ]:
+        run = runs.pop(rid, None)
+        if run and run.task and not run.task.done():
+            run.task.cancel()
+        removed = True
+    if store is not None:
+        removed = await store.delete_session(thread_id, owner=principal.owner) or removed
+    if not removed:
+        raise HTTPException(404, "Session not found.")
+    return {"ok": True}
+
+
+class SessionFork(BaseModel):
+    run_id: UUID | None = None
+    title: str | None = None
+
+
+@app.post("/sessions/{thread_id}/fork")
+async def fork_session_endpoint(
+    thread_id: UUID, body: SessionFork, request: Request
+) -> dict[str, object]:
+    principal = await require_principal(request, store)
+    if store is None or not hasattr(store, "fork_session"):
+        raise HTTPException(501, "Session forking requires persistent direct mode.")
+    result = await store.fork_session(
+        thread_id,
+        owner=principal.owner,
+        up_to_run_id=body.run_id,
+        title=body.title,
+    )
+    if result is None:
+        raise HTTPException(404, "Session or checkpoint not found.")
+    return result
+
+
 @app.get("/health")
 async def health():
     if isinstance(store, PostgresRuns):
@@ -731,9 +811,42 @@ async def execute(run: Run, payload, *, approved: bool | None = None):
                 span.set_status(trace.StatusCode.ERROR)
 
 
+def _collect_run_metrics(
+    run: Run, started: float, first_token_at: float | None, tool_calls: int | None = None
+) -> RunMetrics:
+    latency_ms = round((time.perf_counter() - started) * 1000, 1)
+    ttft_ms = (
+        round((first_token_at - started) * 1000, 1) if first_token_at is not None else None
+    )
+    spans = recent.read(run.snapshot.trace_id, str(run.snapshot.id))
+    usage = summarize_usage(spans)
+    out_tokens = int(usage.get("output_tokens") or 0)
+    gen_ms = max(latency_ms - (ttft_ms or 0.0), 1.0)
+    tps = round(out_tokens / (gen_ms / 1000.0), 1) if out_tokens > 0 else None
+    return RunMetrics(
+        latency_ms=latency_ms,
+        ttft_ms=ttft_ms,
+        tps=tps,
+        input_tokens=int(usage.get("input_tokens") or 0),
+        output_tokens=out_tokens,
+        total_tokens=int(usage.get("total_tokens") or 0),
+        calls=int(usage.get("calls") or 0),
+        tool_calls=len(run.snapshot.tools) if tool_calls is None else tool_calls,
+        effort=run.snapshot.effort,
+    )
+
+
+async def _latest_checkpoint_id(thread_id: UUID) -> str | None:
+    if store is not None and hasattr(store, "checkpointer"):
+        return await store.checkpointer.alatest_checkpoint_id(str(thread_id))
+    return None
+
+
 async def execute_graph(
     run: Run, payload, tool_spans: ToolSpans | None, approved: bool | None
 ):
+    started = time.perf_counter()
+    first_token_at: float | None = None
     try:
         if aegra:
             await aegra.execute(run, payload, approved, store)
@@ -775,7 +888,9 @@ async def execute_graph(
                 elif "execute_task" in data:
                     results.update(data["execute_task"].get("results", {}))
 
-            await run.finish_plan(results)
+            await run.finish_plan(
+                results, metrics=_collect_run_metrics(run, started, first_token_at)
+            )
             return
         graph = pipeline_graph if state.kind == "pipeline" else run.agent()
         modes = (
@@ -791,6 +906,8 @@ async def execute_graph(
             if mode == "messages":
                 message, _ = data
                 if isinstance(message, AIMessageChunk) and message.text:
+                    if first_token_at is None:
+                        first_token_at = time.perf_counter()
                     await run.update(output=run.snapshot.output + message.text)
                 continue
             if state.kind == "pipeline":
@@ -833,10 +950,16 @@ async def execute_graph(
                     output=values["result"],
                     step="review",
                     status="completed" if accepted else "rejected",
+                    metrics=_collect_run_metrics(run, started, first_token_at),
+                    checkpoint_id=await _latest_checkpoint_id(state.thread_id),
                 )
             else:
                 values = (await graph.aget_state(config)).values
-                await run.complete_chat(values["messages"])
+                await run.complete_chat(
+                    values["messages"],
+                    metrics=_collect_run_metrics(run, started, first_token_at),
+                    checkpoint_id=await _latest_checkpoint_id(state.thread_id),
+                )
     except asyncio.CancelledError:
         if not run.operation_id and run.snapshot.status != "cancelled":
             try:
@@ -887,6 +1010,7 @@ async def create_run(request: CreateRun, http_request: Request) -> Snapshot:
             request,
             selected_model(http_request, bool(aegra), principal.owner),
             provider,
+            effort=http_request.headers.get("x-orbit-effort", "").strip() or None,
             owner=principal.owner,
         )
 
@@ -929,6 +1053,7 @@ async def schedule_run(
     model: BaseChatModel | None = None,
     provider: str | None = None,
     *,
+    effort: str | None = None,
     owner: str = "default",
 ) -> Snapshot:
     if previous := await previous_submission(request, owner):
@@ -995,6 +1120,7 @@ async def schedule_run(
         kind=request.kind,
         prompt=request.prompt,
         model_label=model_label(model),
+        effort=effort,
         todos=request.todos if request.kind == "chat" else None,
         workflow_tasks=request.workflow_tasks,
     )

@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  Activity, Check, ChevronDown, CircleOff, Copy as CopyIcon, FlaskConical, Gauge, Pencil, Plus,
+  Activity, Check, ChevronDown, CircleOff, Copy as CopyIcon, FlaskConical, Gauge, GitFork, Pencil, Plus,
   Search, Server, Settings, ThumbsDown, ThumbsUp, Trash2,
 } from "lucide-react";
 import { Popover } from "radix-ui";
@@ -16,7 +16,7 @@ import copilot from "@lobehub/icons-static-svg/icons/githubcopilot.svg";
 import { canEnterKey, isTerminal, type Kind, type Run } from "@workbench/api-client";
 import {
   apiGroups, authLocked, choices, copyDeviceCode, defaultBaseUrls, inference, names,
-  providerLabel, providerMark, runModelMeta, standaloneProviders,
+  providerLabel, providerMark, runMetaDetails, runModelMeta, standaloneProviders,
   type External, type Model, type Personal, type PersonalState, type ProviderType, type SavedProvider,
 } from "@workbench/api-client/personal";
 import { modeText, type Copy } from "@workbench/design-tokens/locale";
@@ -100,15 +100,34 @@ export function EffortPicker({ ui, api, t, disabled }: Controls) {
 }
 
 export function Feedback({ run, controls }: { run: Run; controls: Controls }) {
-  const { t, ui, api, show } = controls;
+  const { t, ui, api, disabled, show } = controls;
   const rating = ui.ratings[run.id];
   const meta = runModelMeta(run, ui.savedProviders);
+  const details = runMetaDetails(run, ui.savedProviders);
   return <div className="orbit-actions">
     {isTerminal(run.status) && [1, 0].map(v => <Button key={v} variant="ghost" size="icon-sm" aria-pressed={rating?.value === v}
       disabled={!!ui.pending} aria-label={v ? t.good : t.bad} title={v ? t.good : t.bad}
       onClick={() => api?.rate(run.id, v)}>{v ? <ThumbsUp /> : <ThumbsDown />}</Button>)}
     <Button variant="ghost" size="icon-sm" title={t.inspect} aria-label={t.inspect} onClick={() => show("observe", run)}><Activity /></Button>
-    {meta && <small className="orbit-model-meta">{meta}</small>}
+    {isTerminal(run.status) && ui.server?.persistent && (
+      <Button variant="ghost" size="icon-sm" title={t.forkFromHere} aria-label={t.forkFromHere} disabled={disabled}
+        onClick={() => { void api?.forkSession(run.thread_id, run.id); }}><GitFork /></Button>
+    )}
+    {meta && (
+      <button type="button" className="orbit-meta-trigger" onClick={() => show("observe", run)}>
+        <span>{meta}</span>
+        <dl className="orbit-meta-tip" role="tooltip">
+          {details.provider && <><dt>{t.providers}</dt><dd>{details.provider}</dd></>}
+          {details.model && <><dt>{t.model}</dt><dd>{details.model}{details.effort ? ` (${details.effort})` : ""}</dd></>}
+          {details.latency && <><dt>{t.latency}</dt><dd>{details.latency}</dd></>}
+          {details.ttft && <><dt>{t.ttft}</dt><dd>{details.ttft}</dd></>}
+          {details.tps && <><dt>{t.speed}</dt><dd>{details.tps}</dd></>}
+          {details.tokens && <><dt>{t.totalTokens}</dt><dd>{details.tokens}</dd></>}
+          {details.calls && <><dt>{t.calls}</dt><dd>{details.calls}</dd></>}
+          {details.checkpoint && <><dt>{t.checkpoint}</dt><dd>{details.checkpoint}</dd></>}
+        </dl>
+      </button>
+    )}
     {rating && (rating.sync === "retry" ? <Button variant="ghost" size="sm" onClick={() => api?.rate(run.id, rating.value)}>{t.retry}</Button>
       : <small>{rating.sync === "sent" ? t.sent : t.saved}</small>)}
   </div>;

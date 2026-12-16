@@ -209,6 +209,8 @@ const locale = computed(() => props.ui.locale);
           <dl>
             <div><dt>{{ t.status }}</dt><dd><span class="obs-status" :data-status="picked.trace.status">{{ t[picked.trace.status] }}</span></dd></div>
             <div><dt>{{ t.latency }}</dt><dd>{{ formatLatency(picked.trace.latency_ms) }}</dd></div>
+            <div v-if="picked.trace.ttft_ms != null"><dt>{{ t.ttft }}</dt><dd>{{ formatLatency(picked.trace.ttft_ms) }}</dd></div>
+            <div v-if="picked.trace.tps != null"><dt>{{ t.speed }}</dt><dd>{{ picked.trace.tps.toFixed(1) }} tok/s</dd></div>
             <div><dt>{{ t.model }}</dt><dd>{{ picked.trace.model || "–" }}<small v-if="picked.trace.provider"> · {{ picked.trace.provider }}</small></dd></div>
             <div><dt>{{ t.calls }}</dt><dd>{{ picked.trace.usage.calls }}</dd></div>
             <div><dt>{{ t.input }}</dt><dd>{{ picked.trace.usage.input_tokens.toLocaleString() }} tok</dd></div>
