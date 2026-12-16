@@ -50,10 +50,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
 .workbench-status { font-size: .8rem; color: var(--color-muted-foreground); }
 .workbench-status[data-status="waiting"] { color: #861e46; font-weight: 650; }
 .workbench-body { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; }
-.workbench-body[data-mode="pipeline"] { grid-template-columns: minmax(0, 1fr) minmax(13rem, 16rem); }
 .workbench-flow { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.workbench-steps { border-inline-start: 1px solid var(--color-border); background: #faf6f8; padding: 1.45rem 1rem; overflow: auto; }
-.workbench-steps h2 { font-size: .91rem; font-weight: 650; margin-block-end: .9rem; }
 /* Entry and conversation share a single composer, including its focus and draft. */
 .workbench-flow[data-empty="true"] {
   overflow-y: auto;
@@ -177,9 +174,6 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
   .workbench-rail { border-inline-end: 0; border-bottom: 1px solid #382633; }
   .workbench-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workbench-top { min-height: 3rem; padding: .55rem 1rem; }
-  .workbench-body[data-mode="pipeline"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .workbench-steps { grid-row: 1; padding: .65rem 1rem; border: 0; border-bottom: 1px solid var(--color-border); }
-  .workbench-steps h2 { display: none; }
 }
 
 /* Runtime status is shared by the web and desktop node views. */
@@ -289,26 +283,54 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
 .workflow-dag .workflow-skipped-edge :is(.react-flow__edge-path, .vue-flow__edge-path) { opacity: .42; }
 .workflow-dag :is(.react-flow__attribution, .vue-flow__attribution) { color: var(--color-muted-foreground); }
 
-@media (max-width: 760px) {
-  .workbench-steps .workflow-dag { height: clamp(9.5rem, 24dvh, 13rem); }
-}
-
-.chat-workflow {
+/* The to-do artifact sits on top of the composer, like a Queue attached to the prompt input. */
+.todo-artifact {
   flex: none;
-  width: 100%;
-  max-width: 48rem;
-  margin-inline: auto;
-  padding: .6rem 1rem;
+  margin: .6rem .75rem;
+  padding: .45rem .75rem .6rem;
+  border: 1px solid var(--color-border);
+  border-radius: .9rem;
+  background: #faf6f8;
 }
-.chat-workflow .workflow-dag { height: clamp(8rem, 27dvh, 14rem); }
-.chat-workflow .workflow-dag[data-orientation="vertical"] { height: clamp(9rem, 32dvh, 19rem); }
+/* In the workbench it tucks under the composer; elsewhere (Gallery) it is a standalone card. */
+footer > .todo-artifact { margin: 0 .9rem -.35rem; padding-bottom: .8rem; border-bottom: 0; border-radius: 1rem 1rem 0 0; }
+.todo-artifact header { display: flex; align-items: center; gap: .45rem; min-height: 2rem; }
+.todo-artifact header > svg { width: 1rem; height: 1rem; color: var(--color-primary); flex: none; }
+.todo-artifact h2 { font-size: .86rem; font-weight: 650; }
+.todo-count { font-size: .78rem; color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
+.todo-actions { display: flex; gap: .1rem; margin-inline-start: auto; }
+.todo-actions button[aria-pressed="true"] { background: #f0e4ea; color: var(--color-primary); }
+.todo-chevron { transition: transform .18s; }
+.todo-artifact[data-open="false"] .todo-chevron { transform: rotate(-90deg); }
+.todo-artifact progress {
+  display: block; width: 100%; height: 3px; margin-block: .2rem .55rem; border: 0; border-radius: 2px;
+  appearance: none; background: #eadde3; overflow: hidden;
+}
+.todo-artifact progress::-webkit-progress-bar { background: #eadde3; }
+.todo-artifact progress::-webkit-progress-value { background: var(--color-primary); transition: width .3s; }
+.todo-artifact progress::-moz-progress-bar { background: var(--color-primary); }
+.todo-artifact[data-open="false"] progress { margin-bottom: 0; }
+.todo-list { max-block-size: min(15rem, 30dvh); overflow: auto; padding-inline-end: .25rem; }
+.todo-list [data-state="done"] [data-slot="trace-icon"] { color: #2f7d5b; }
+.todo-list [data-state="done"] [data-slot="trace-title"] { text-decoration: line-through; text-decoration-color: #2f7d5b80; }
+.todo-list [data-state="running"] [data-slot="trace-icon"], .todo-list [data-state="waiting"] [data-slot="trace-icon"] { color: var(--color-primary); }
+.todo-output { margin: 0 0 .5rem; }
+.todo-output figcaption { font-size: .75rem; font-weight: 600; color: var(--color-foreground); }
+.todo-output pre {
+  margin-top: .25rem; padding: .45rem .6rem; max-block-size: 9rem; overflow: auto; border-radius: .45rem;
+  background: #fff; border: 1px solid var(--color-border); font-size: .75rem; white-space: pre-wrap; word-break: break-word;
+}
+.todo-artifact .workflow-dag { height: clamp(9rem, 28dvh, 15rem); }
+.todo-model { margin-top: .5rem; font-size: .78rem; color: var(--color-muted-foreground); }
+.todo-model[data-active="true"] { color: var(--color-primary); }
+.todo-artifact + form .workbench-composer { position: relative; }
 @media (prefers-reduced-motion: no-preference) {
   .workbench-welcome, .workbench-suggestions { animation: chat-workflow-enter .26s ease-out both; }
   .workbench-composer, .workflow-dag .pipeline-node, .workbench-suggestions button {
     transition: border-color .16s, box-shadow .16s, background-color .16s;
   }
   /* A hidden WebKit window can pause animation at frame zero. Keep content legible. */
-  .chat-workflow { animation: workflow-slide .26s ease-out; }
+  .todo-artifact { animation: workflow-slide .26s ease-out; }
   @keyframes workflow-slide {
     from { transform: translateY(-.4rem); }
   }
@@ -586,7 +608,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
     transition: background-color 160ms, border-color 160ms, color 160ms, box-shadow 200ms, opacity 160ms;
   }
   .workbench-gallery [role="tabpanel"][data-state="active"], .scenario-title,
-  .workbench-gallery [role="status"], [data-slot="message"], .workbench-steps,
+  .workbench-gallery [role="status"], [data-slot="message"],
   .workbench-keys:popover-open, .orbit-provider :is(form, p), .orbit-span, .model-progress,
   .orbit-menu[data-state="open"] { animation: orbit-enter 220ms var(--orbit-ease); }
   .orbit-menu[data-state="closed"] { animation: orbit-leave 125ms ease-in; }

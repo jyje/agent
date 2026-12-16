@@ -5,16 +5,15 @@ import { type Run, executedTasks, isTerminal, latestTaskRun, workflowProgress, w
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, ArrowUpIcon, GitBranchIcon, LayoutGridIcon, PlusIcon, SparklesIcon } from "@lucide/vue";
 import { chatSuggestions, pushWorkbenchView, workbenchView, workspaceModes, type WorkbenchView } from "@workbench/design-tokens/workspace";
-import { liveWorkflow } from "@workbench/design-tokens/workflow";
+import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
 import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
 import ModelPicker from "@/components/agent/ModelPicker.vue";
 import ModelSettings from "@/components/agent/ModelSettings.vue";
 import Observability from "@/components/agent/Observability.vue";
 import Gallery from "@/components/agent/Gallery.vue";
-import ChatWorkflow from "@/components/agent/ChatWorkflow.vue";
+import TodoArtifact from "@/components/agent/TodoArtifact.vue";
 import ToolTrace from "@/components/agent/ToolTrace.vue";
-import WorkflowDag from "@/components/agent/WorkflowDag.vue";
 import ReplyMarkdown from "@/components/agent/ReplyMarkdown.vue";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
@@ -209,7 +208,6 @@ function onComposerKey(event: KeyboardEvent) {
       </div>
       <div v-else class="workbench-body" :data-mode="kind">
         <div class="workbench-flow" :data-empty="ready && !timeline.length">
-          <ChatWorkflow v-if="kind === 'chat'" :run="taskRun" />
           <MessageScrollerProvider auto-scroll>
             <div class="min-h-0 flex-1">
               <div v-if="!ready" class="grid h-full place-content-center gap-3 px-6 text-center" role="status">
@@ -289,6 +287,8 @@ function onComposerKey(event: KeyboardEvent) {
               <p v-if="reconnecting(ui)" role="status" class="mb-2 text-sm text-muted-foreground">{{ t.pending }}</p>
               <p v-else-if="state.error || ui.error || ui.reconnect || authLocked(ui)" role="alert" class="mb-2 text-sm text-destructive">{{ state.error || ui.error || reconnectNotice(ui, t) }}</p>
               <p v-if="!state.connected && active" role="status" class="mb-2 text-sm text-muted-foreground">{{ t.reconnect }}</p>
+              <TodoArtifact :key="kind" :graph="kind === 'chat' ? chatWorkflow(taskRun) : liveWorkflow(currentRun)"
+                :title="kind === 'chat' ? t.todos : t.workflowSteps" :run="kind === 'chat' ? taskRun : currentRun" />
               <form ref="composer" @submit.prevent="send">
                 <InputGroup class="workbench-composer rounded-2xl bg-card">
                   <InputGroupTextarea v-model="prompt" :aria-label="t.message" :maxlength="8000" :rows="2" :disabled="!ready"
@@ -317,10 +317,6 @@ function onComposerKey(event: KeyboardEvent) {
             </footer>
           </MessageScrollerProvider>
         </div>
-        <aside v-if="kind === 'pipeline'" aria-label="Workflow progress" class="workbench-steps">
-          <h2>{{ t.workflowSteps }}</h2>
-          <WorkflowDag :graph="liveWorkflow(currentRun)" />
-        </aside>
       </div>
     </section>
   </main>

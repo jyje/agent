@@ -4,14 +4,15 @@ import { PanelLeft, Keyboard, Settings, Activity, ListChecks, WholeWord, GitBran
 import { useEffect, useRef, useState } from "react";
 import { type Run, isTerminal, latestTaskRun, type Kind, type WorkbenchState } from "@workbench/api-client";
 import { chatSuggestions, pushWorkbenchView, workbenchView, workspaceModes, type WorkbenchView } from "@workbench/design-tokens/workspace";
-import { PipelineProgress, RunConversation, RunFeedback, RunStatus } from "@/components/agent/run-presentation";
+import { RunConversation, RunFeedback, RunStatus } from "@/components/agent/run-presentation";
+import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
 import { reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
 import { ModelSettings, type Panel } from "@/components/agent/model-settings";
 import { Observability } from "@/components/agent/observability";
 import { Gallery } from "@/app/gallery/gallery";
 import { WorkbenchCopy } from "@/components/agent/copy";
-import { ChatWorkflow } from "@/components/agent/chat-workflow";
+import { TodoArtifact } from "@/components/agent/chat-workflow";
 import { PromptInput } from "@/components/agent/prompt-input";
 import { Button } from "@/components/ui/button";
 
@@ -154,7 +155,6 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
           <Gallery />
         </div> : <div className="workbench-body" data-mode={kind}>
           <div className="workbench-flow" data-empty={!timeline.length}>
-            {kind === "chat" && <ChatWorkflow run={taskRun} />}
             <div className="min-h-0 flex-1">
               {timeline.length === 0 ? (
                 <div className="workbench-empty">
@@ -174,6 +174,8 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
                 {reconnecting(ui) && <p role="status" className="text-muted-foreground text-sm">{t.pending}</p>}
                 <RunFeedback error={error || ui.error || reconnectNotice(ui, t)} reconnecting={!connected && active} />
               </div>
+              <TodoArtifact key={kind} graph={kind === "chat" ? chatWorkflow(taskRun) : liveWorkflow(currentRun)}
+                title={kind === "chat" ? t.todos : t.workflowSteps} run={kind === "chat" ? taskRun : currentRun} />
               <PromptInput controls={controls} kind={kind} value={prompt} onChange={setPrompt} onSubmit={send}
                 busy={busy} active={active} textareaRef={composer} onCancel={() => controller.current?.cancel()} />
               {!timeline.length && <div className="workbench-suggestions">
@@ -187,11 +189,6 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
             </footer>
 
           </div>
-          {kind === "pipeline" && (
-            <aside className="workbench-steps">
-              <PipelineProgress t={t} run={currentRun} />
-            </aside>
-          )}
         </div>}
       </section>
     </main>

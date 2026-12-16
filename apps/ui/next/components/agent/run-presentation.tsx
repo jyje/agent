@@ -3,14 +3,12 @@
 import { useCopy } from "./copy";
 
 import { Fragment } from "react";
-import { AlertCircle, GitBranch, ShieldCheck, Wrench } from "lucide-react";
+import { AlertCircle, ShieldCheck, Wrench } from "lucide-react";
 import Markdown from "react-markdown";
 import { executedTasks, workflowProgress, workflowApprovalText, type Run } from "@workbench/api-client";
 import { copy, type Copy } from "@workbench/design-tokens/locale";
 import { Feedback, type Controls } from "./model-settings";
-import { liveWorkflow } from "@workbench/design-tokens/workflow";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
-import { WorkflowDag } from "@/components/agent/workflow-dag";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -80,15 +78,6 @@ export function Confirmation({ t, draft, title = "Review draft", busy, blockAppr
           <Button size="sm" disabled={busy || blockApproval} onClick={() => onDecide(true)}>{t.approve}</Button>
         </ItemActions>
       </Item>
-    </section>
-  );
-}
-
-export function PipelineProgress({ run, t }: { run?: Run; t: Copy }) {
-  return (
-    <section aria-label="Workflow progress" className="space-y-3">
-      <h2 className="flex items-center gap-2 text-sm font-semibold"><GitBranch className="size-4" /> {t.workflowSteps}</h2>
-      <WorkflowDag graph={liveWorkflow(run)} />
     </section>
   );
 }

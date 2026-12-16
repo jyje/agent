@@ -41,6 +41,7 @@ const en = {
   started: "Started", duration: "Duration", noRows: "Nothing recorded yet. Send a message to create a session.",
   generation: "Generation", span: "Span", close: "Close", timeline: "Timeline", parent: "Parent",
   avgLatency: "Avg latency", openSession: "Open session", loading: "Loading…",
+  toDo: "To do", listView: "List view", graphView: "Graph view", collapse: "Collapse", expand: "Expand",
 };
 const ko: typeof en = {
   copyCode: "코드 복사", copied: "복사 완료", copyFailed: "코드를 선택해 직접 복사해 주세요.",
@@ -84,6 +85,7 @@ const ko: typeof en = {
   started: "시작", duration: "소요 시간", noRows: "아직 기록이 없습니다. 메시지를 보내면 세션이 생깁니다.",
   generation: "생성", span: "스팬", close: "닫기", timeline: "타임라인", parent: "상위",
   avgLatency: "평균 지연", openSession: "세션 열기", loading: "불러오는 중…",
+  toDo: "할 일", listView: "목록 보기", graphView: "그래프 보기", collapse: "접기", expand: "펼치기",
 };
 export type Copy = typeof en;
 type Surface = "next" | "vue" | "tauri";

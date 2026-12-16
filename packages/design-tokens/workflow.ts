@@ -71,6 +71,18 @@ export function chatWorkflow(run?: WorkflowRun): WorkflowGraph {
   return graph;
 }
 
+// The to-do artifact follows the shadcn Queue pattern: what is left first, then what is finished.
+const finishedStates = new Set<PipelineStageState>(["done", "skipped", "rejected", "cancelled"]);
+export function todoSections(graph: WorkflowGraph) {
+  const finished = graph.nodes.filter(node => finishedStates.has(node.state));
+  return {
+    left: graph.nodes.filter(node => !finishedStates.has(node.state)),
+    finished,
+    // Skipped and cancelled branches are settled too, so a completed run reads as all done.
+    done: finished.length,
+  };
+}
+
 export function liveWorkflow(run?: WorkflowRun): WorkflowGraph {
   if (run?.workflow_execution) return chatWorkflow(run);
   if (run && Object.keys(run.workflow_nodes ?? {}).length) return parallelWorkflow(run);
