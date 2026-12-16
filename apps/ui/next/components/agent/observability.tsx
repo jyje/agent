@@ -43,7 +43,8 @@ export function Observability({ ui, api, t, focus, onOpen }:
     if (current === sequence.current && next?.traces.some(row => row.status === "running")) timer.current = setTimeout(load, 1500);
   }, [api]);
   const sessionKey = ui.sessions.map(s => `${s.id}:${s.status}:${s.runs.length}`).join();
-  useEffect(() => { void load(); }, [load, sessionKey]);
+  const ratingKey = Object.entries(ui.ratings).map(([id, r]) => `${id}:${r.value}:${r.sync}`).join();
+  useEffect(() => { void load(); }, [load, sessionKey, ratingKey]);
   useEffect(() => () => { sequence.current++; clearTimeout(timer.current); }, []);
 
   // Rows toggle the panel; links inside the panel always move to their target.
@@ -74,6 +75,14 @@ export function Observability({ ui, api, t, focus, onOpen }:
 
   const selected = (kind: ObserveTab, id: string) => selection?.tab === kind && selection.id === id;
   const typeLabel = (type: SpanRow["type"]) => type === "generation" ? t.generation : type === "tool" ? t.tool : t.span;
+  const sessionFeedback = (sessionId: string) => {
+    const rated = data.traces.filter(item => item.session === sessionId && item.rating != null);
+    if (!rated.length) return "–";
+    const good = rated.filter(item => item.rating === 1).length;
+    const bad = rated.length - good;
+    if (good && bad) return `${t.good} ${good} · ${t.bad} ${bad}`;
+    return good ? `${t.good}${good > 1 ? ` (${good})` : ""}` : `${t.bad}${bad > 1 ? ` (${bad})` : ""}`;
+  };
   const row = (kind: ObserveTab, id: string) => ({
     tabIndex: 0, "aria-selected": selected(kind, id),
     onClick: () => pick(kind, id, true),
@@ -111,7 +120,7 @@ export function Observability({ ui, api, t, focus, onOpen }:
         {tab === "sessions" && <table>
           <thead><tr>
             <th>{t.session}</th><th>{t.started}</th><th>{t.status}</th><th className="num">{t.traces}</th>
-            <th className="num">{t.duration}</th><th className="num">{t.calls}</th><th className="num">{t.totalTokens}</th><th>{t.model}</th>
+            <th className="num">{t.duration}</th><th className="num">{t.calls}</th><th className="num">{t.totalTokens}</th><th>{t.model}</th><th>{t.feedback}</th>
           </tr></thead>
           <tbody>{rows.sessions.map(r => <tr key={r.id} {...row("sessions", r.id)}>
             <td className="obs-name"><span>{r.title}</span><code>{shortId(r.id)}</code></td>
@@ -120,6 +129,7 @@ export function Observability({ ui, api, t, focus, onOpen }:
             <td className="num">{r.usage.calls}</td>
             <td className="num">{formatTokens(r.usage.input_tokens, r.usage.output_tokens)}</td>
             <td className="obs-muted">{r.models.join(", ") || "–"}</td>
+            <td>{sessionFeedback(r.id)}</td>
           </tr>)}</tbody>
         </table>}
         {tab === "traces" && <table>

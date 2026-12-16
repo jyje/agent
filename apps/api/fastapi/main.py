@@ -87,6 +87,7 @@ from apps.api.fastapi.run_state import (
     WorkflowLog,
     _aggregate_sessions,
     default_state_path,
+    todo_dag_changes,
     tool_result_text,
     updated_todos,
 )
@@ -448,7 +449,7 @@ async def lifespan(app: FastAPI):
             yield
 
 
-app = FastAPI(title="Agent Orbit", lifespan=lifespan)
+app = FastAPI(title="jyje/agent", lifespan=lifespan)
 app.include_router(session_model.router)
 
 
@@ -485,7 +486,7 @@ origins = os.getenv(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[*origins.split(","), *LOCAL_ORIGINS],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
 sidecar_token = os.getenv("AGENT_SIDECAR_TOKEN")
@@ -797,9 +798,8 @@ async def execute_graph(
                 if mode == "updates" and "__interrupt__" in data:
                     approval = data["__interrupt__"][0].value
             elif state.kind == "chat":
-                todos = updated_todos(data)
-                if todos is not None and todos != run.snapshot.todos:
-                    await run.update(todos=todos)
+                if todo_changes := todo_dag_changes(data, run.snapshot):
+                    await run.update(**todo_changes)
                 for update in data.values():
                     if isinstance(update, dict):
                         tools = [
@@ -1302,11 +1302,10 @@ async def feedback(run_id: UUID, rating: Feedback, http_request: Request) -> Rat
         },
     ):
         sync = await send_score(saved.snapshot, rating.value)
+    saved.rating = rating.value
+    saved.rating_sync = sync
     if store is not None:
         await store.save_feedback(
             run_id, owner=principal.owner, value=rating.value, sync=sync
         )
-    else:
-        saved.rating = rating.value
-        saved.rating_sync = sync
     return RatingState(value=rating.value, sync=sync)

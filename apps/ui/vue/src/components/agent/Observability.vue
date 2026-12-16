@@ -44,7 +44,10 @@ async function load() {
 }
 onMounted(load);
 onBeforeUnmount(() => { sequence++; clearTimeout(timer); });
-watch(() => props.ui.sessions.map(s => `${s.id}:${s.status}:${s.runs.length}`).join(), load);
+watch(() => [
+  props.ui.sessions.map(s => `${s.id}:${s.status}:${s.runs.length}`).join(),
+  Object.entries(props.ui.ratings).map(([id, r]) => `${id}:${r.value}:${r.sync}`).join(),
+], load);
 watch(() => props.focus, id => { if (id) pick("traces", id); });
 
 const totals = computed(() => overviewTotals(data.value));
@@ -74,6 +77,14 @@ function pick(next: ObserveTab, id: string, toggle = false) {
 watch(selection, () => nextTick(() => document.querySelector(".obs-grid tr[aria-selected='true']")?.scrollIntoView({ block: "nearest" })));
 const selected = (kind: ObserveTab, id: string) => selection.value?.tab === kind && selection.value.id === id;
 const typeLabel = (type: SpanRow["type"]) => type === "generation" ? props.t.generation : type === "tool" ? props.t.tool : props.t.span;
+function sessionFeedback(sessionId: string) {
+  const rated = data.value.traces.filter(row => row.session === sessionId && row.rating != null);
+  if (!rated.length) return "–";
+  const good = rated.filter(row => row.rating === 1).length;
+  const bad = rated.length - good;
+  if (good && bad) return `${props.t.good} ${good} · ${props.t.bad} ${bad}`;
+  return good ? `${props.t.good}${good > 1 ? ` (${good})` : ""}` : `${props.t.bad}${bad > 1 ? ` (${bad})` : ""}`;
+}
 const locale = computed(() => props.ui.locale);
 </script>
 
@@ -107,7 +118,7 @@ const locale = computed(() => props.ui.locale);
         <table v-if="tab === 'sessions'">
           <thead><tr>
             <th>{{ t.session }}</th><th>{{ t.started }}</th><th>{{ t.status }}</th><th class="num">{{ t.traces }}</th>
-            <th class="num">{{ t.duration }}</th><th class="num">{{ t.calls }}</th><th class="num">{{ t.totalTokens }}</th><th>{{ t.model }}</th>
+            <th class="num">{{ t.duration }}</th><th class="num">{{ t.calls }}</th><th class="num">{{ t.totalTokens }}</th><th>{{ t.model }}</th><th>{{ t.feedback }}</th>
           </tr></thead>
           <tbody>
             <tr v-for="row in rows.sessions" :key="row.id" tabindex="0" :aria-selected="selected('sessions', row.id)"
@@ -119,6 +130,7 @@ const locale = computed(() => props.ui.locale);
               <td class="num">{{ row.usage.calls }}</td>
               <td class="num">{{ formatTokens(row.usage.input_tokens, row.usage.output_tokens) }}</td>
               <td class="obs-muted">{{ row.models.join(", ") || "–" }}</td>
+              <td>{{ sessionFeedback(row.id) }}</td>
             </tr>
           </tbody>
         </table>
