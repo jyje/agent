@@ -9,6 +9,8 @@ export type WorkflowNode = {
   kind: "task" | "review" | "artifact";
   state: PipelineStageState;
   position: { x: number; y: number };
+  dependencies?: readonly string[];
+  blocked?: boolean;
   logs?: readonly WorkflowLogEntry[];
   artifacts?: readonly WorkflowArtifact[];
 };
@@ -81,6 +83,120 @@ export function todoSections(graph: WorkflowGraph) {
     // Skipped and cancelled branches are settled too, so a completed run reads as all done.
     done: finished.length,
   };
+}
+
+export type TodoDagEdge = {
+  id: string;
+  sourceIndex: number;
+  targetIndex: number;
+  lane: number;
+  kind: WorkflowEdge["kind"];
+  skipped: boolean;
+};
+
+export type TodoDagRail = {
+  edges: TodoDagEdge[];
+  laneCount: number;
+  railWidth: number;
+  externalDependencies: Map<string, string[]>;
+};
+
+export type TodoDagPath = {
+  id: string;
+  line: string;
+  arrow: string;
+  kind: WorkflowEdge["kind"];
+  skipped: boolean;
+};
+
+const dagLaneGap = 10;
+const dagArrowPad = 14;
+
+export function todoDagRail(sectionNodes: readonly WorkflowNode[], graph: WorkflowGraph): TodoDagRail {
+  const indexById = new Map(sectionNodes.map((node, index) => [node.id, index]));
+  const labelById = new Map(graph.nodes.map(node => [node.id, node.label]));
+  const skippedIds = new Set(sectionNodes.filter(node => node.state === "skipped").map(node => node.id));
+  const externalDependencies = new Map<string, string[]>();
+  const bySource = new Map<number, { edge: WorkflowEdge; targetIndex: number }[]>();
+
+  for (const edge of graph.edges) {
+    const sourceIndex = indexById.get(edge.source);
+    const targetIndex = indexById.get(edge.target);
+    if (targetIndex === undefined) continue;
+    if (sourceIndex === undefined) {
+      const label = labelById.get(edge.source);
+      if (label) {
+        const list = externalDependencies.get(edge.target) ?? [];
+        if (!list.includes(label)) list.push(label);
+        externalDependencies.set(edge.target, list);
+      }
+      continue;
+    }
+    if (sourceIndex === targetIndex) continue;
+    const list = bySource.get(sourceIndex) ?? [];
+    list.push({ edge, targetIndex });
+    bySource.set(sourceIndex, list);
+  }
+
+  const groups = [...bySource.entries()].map(([sourceIndex, items]) => {
+    const rows = [sourceIndex, ...items.map(item => item.targetIndex)];
+    const minRow = Math.min(...rows);
+    const maxRow = Math.max(...rows);
+    return { sourceIndex, items, minRow, maxRow, span: maxRow - minRow };
+  }).sort((a, b) => a.minRow - b.minRow || a.span - b.span);
+
+  const lanes: [number, number][][] = [];
+  const edges: TodoDagEdge[] = [];
+  for (const group of groups) {
+    let lane = lanes.findIndex(intervals => intervals.every(([start, end]) => end < group.minRow || start > group.maxRow));
+    if (lane === -1) {
+      lane = lanes.length;
+      lanes.push([]);
+    }
+    lanes[lane].push([group.minRow, group.maxRow]);
+    for (const { edge, targetIndex } of group.items) {
+      edges.push({
+        id: edge.id,
+        sourceIndex: group.sourceIndex,
+        targetIndex,
+        lane,
+        kind: edge.kind,
+        skipped: skippedIds.has(edge.target),
+      });
+    }
+  }
+
+  const laneCount = lanes.length;
+  return {
+    edges,
+    laneCount,
+    railWidth: laneCount ? laneCount * dagLaneGap + dagArrowPad : 0,
+    externalDependencies,
+  };
+}
+
+export function todoDagPaths(rail: TodoDagRail, rowCenters: readonly number[]): TodoDagPath[] {
+  if (!rail.laneCount || !rail.edges.length) return [];
+  const hasIn = new Set(rail.edges.map(edge => edge.targetIndex));
+  const hasOut = new Set(rail.edges.map(edge => edge.sourceIndex));
+  const srcX = rail.railWidth - 3;
+  const tgtX = rail.railWidth - 4;
+  const paths: TodoDagPath[] = [];
+
+  for (const edge of rail.edges) {
+    const rawSy = rowCenters[edge.sourceIndex];
+    const rawTy = rowCenters[edge.targetIndex];
+    if (rawSy === undefined || rawTy === undefined) continue;
+    const sy = hasIn.has(edge.sourceIndex) && hasOut.has(edge.sourceIndex) ? rawSy + 2.5 : rawSy;
+    const ty = hasIn.has(edge.targetIndex) && hasOut.has(edge.targetIndex) ? rawTy - 2.5 : rawTy;
+    const lx = rail.railWidth - dagArrowPad - edge.lane * dagLaneGap;
+    const dir = ty >= sy ? 1 : -1;
+    const r = Math.min(4.5, Math.abs(ty - sy) / 2, Math.max(0, (srcX - lx) / 2));
+    const line = `M ${srcX} ${sy} H ${lx + r} Q ${lx} ${sy} ${lx} ${sy + dir * r} V ${ty - dir * r} Q ${lx} ${ty} ${lx + r} ${ty} H ${tgtX - 1}`;
+    const arrow = `M ${tgtX - 4.5} ${ty - 3} L ${tgtX} ${ty} L ${tgtX - 4.5} ${ty + 3}`;
+    paths.push({ id: edge.id, line, arrow, kind: edge.kind, skipped: edge.skipped });
+  }
+  return paths;
 }
 
 export function liveWorkflow(run?: WorkflowRun): WorkflowGraph {
@@ -253,7 +369,7 @@ export function previewWorkflow(id: WorkflowScenarioId): WorkflowGraph {
   };
 }
 
-export type WorkflowTodo = { content: string; status: "pending" | "in_progress" | "completed" };
+export type WorkflowTodo = { content: string; status: "pending" | "in_progress" | "completed" | "failed" };
 
 export const documentationPlan: WorkflowTodo[] = [
   { content: "Review the current docs", status: "completed" },
@@ -269,7 +385,7 @@ export type TaskPlan = {
 export function todoWorkflow(
   todos: readonly (WorkflowTodo & { task_id?: string })[], plan?: TaskPlan | null,
 ): WorkflowGraph {
-  const states = { pending: "pending", in_progress: "running", completed: "done" } as const;
+  const states = { pending: "pending", in_progress: "running", completed: "done", failed: "failed" } as const;
   const nodes = todos.map<WorkflowNode>((todo, index) => ({
     id: todo.task_id ?? `todo-${index + 1}`,
     label: todo.content,
@@ -277,12 +393,24 @@ export function todoWorkflow(
     state: states[todo.status],
     position: { x: 0, y: index * 112 },
   }));
+  const byId = new Map(nodes.map(node => [node.id, node]));
   const depths = new Map(nodes.map(node => [node.id, 0]));
   const edges = (plan?.dependencies ?? []).filter(edge => depths.has(edge.from_task_id) && depths.has(edge.to_task_id))
     .map<WorkflowEdge>(({ from_task_id, to_task_id }) => ({
       id: `${from_task_id}-${to_task_id}`, source: from_task_id, target: to_task_id, kind: "control",
     }));
   if (!edges.length) return { nodes, edges };
+  const predecessors = new Map<string, WorkflowNode[]>();
+  for (const { source, target } of edges) {
+    const list = predecessors.get(target) ?? [];
+    list.push(byId.get(source)!);
+    predecessors.set(target, list);
+  }
+  for (const [target, preds] of predecessors) {
+    const node = byId.get(target)!;
+    node.dependencies = preds.map(pred => pred.label);
+    node.blocked = node.state === "pending" && preds.some(pred => pred.state !== "done");
+  }
   for (let step = 0; step < nodes.length; step++) {
     let changed = false;
     for (const { source, target } of edges) {

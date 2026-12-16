@@ -40,6 +40,7 @@ function WorkflowNodeView({ data }: NodeProps<FlowNode>) {
 }
 
 const nodeTypes = { workflow: WorkflowNodeView };
+const proOptions = { hideAttribution: true };
 
 export function WorkflowDag({ graph, preview = false, initialHorizontal = false }: { graph: WorkflowGraph; preview?: boolean; initialHorizontal?: boolean }) {
   const t = useCopy();
@@ -84,7 +85,7 @@ export function WorkflowDag({ graph, preview = false, initialHorizontal = false 
   return (
     <div className="workflow-dag" data-preview={preview || undefined} aria-label="Workflow DAG"
       data-orientation={horizontal ? "horizontal" : "vertical"}>
-      <ReactFlow nodes={visibleNodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
+      <ReactFlow nodes={visibleNodes} edges={edges} nodeTypes={nodeTypes} proOptions={proOptions} onNodesChange={onNodesChange}
         onInit={setFlow} fitView fitViewOptions={fitOptions}
         minZoom={.3} nodesDraggable={false} nodesConnectable={false}
         elementsSelectable={false} nodesFocusable={false} preventScrolling={false} zoomOnScroll={false}>

@@ -19,7 +19,15 @@ const t = useCopy();
       <div v-if="node" class="min-h-0 space-y-5 overflow-y-auto p-4">
         <section :aria-label="t.status" class="space-y-2">
           <h3 class="font-medium">{{ t.status }}</h3>
-          <p class="font-medium" aria-live="polite">{{ t[node.state === "pending" ? "queued" : node.state] }}</p>
+          <p class="font-medium" aria-live="polite">
+            {{ node.blocked ? t.blocked : t[node.state === "pending" ? "queued" : node.state] }}
+          </p>
+        </section>
+        <section v-if="node.dependencies?.length" :aria-label="t.dependsOn" class="space-y-2">
+          <h3 class="font-medium">{{ t.dependsOn }}</h3>
+          <ul class="list-disc space-y-1 pl-5 text-sm">
+            <li v-for="dep of node.dependencies" :key="dep">{{ dep }}</li>
+          </ul>
         </section>
         <section :aria-label="t.log" class="space-y-2">
           <h3 class="font-medium">{{ t.log }}</h3>

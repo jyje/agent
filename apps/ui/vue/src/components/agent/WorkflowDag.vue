@@ -45,12 +45,13 @@ const edges = computed<Edge[]>(() => {
   }));
 });
 const t = useCopy();
+const proOptions = { hideAttribution: true };
 </script>
 
 <template>
   <div class="workflow-dag" :data-preview="preview || undefined" aria-label="Workflow DAG"
     :data-orientation="horizontal ? 'horizontal' : 'vertical'">
-    <VueFlow :nodes="nodes" :edges="edges"
+    <VueFlow :nodes="nodes" :edges="edges" :pro-options="proOptions"
       :min-zoom="0.3" :max-zoom="2" fit-view :fit-view-options="fitOptions"
       :nodes-draggable="false" :nodes-connectable="false" :elements-selectable="false" :nodes-focusable="false"
       :prevent-scrolling="false" :zoom-on-scroll="false" @init="flow = $event">

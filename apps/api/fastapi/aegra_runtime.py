@@ -11,7 +11,7 @@ from langgraph_sdk import get_client
 
 from agent_workbench_core.workflow_execution import WORKFLOW_RECURSION_LIMIT
 
-from apps.api.fastapi.run_state import WorkbenchTodo, updated_todos
+from apps.api.fastapi.run_state import WorkbenchTodo, todo_dag_changes, updated_todos
 
 if TYPE_CHECKING:
     from apps.api.fastapi.main import Run
@@ -113,9 +113,8 @@ class AegraRuntime:
             elif kind == "pipeline":
                 await run.workflow_event(part.event, part.data)
             elif part.event == "updates" and kind == "chat":
-                todos = updated_todos(part.data)
-                if todos is not None and todos != run.snapshot.todos:
-                    await run.update(todos=todos)
+                if todo_changes := todo_dag_changes(part.data, run.snapshot):
+                    await run.update(**todo_changes)
             elif part.event == "messages" and kind == "chat":
                 message = (
                     part.data[0] if isinstance(part.data, list) and part.data else None
@@ -164,7 +163,9 @@ class AegraRuntime:
                 status="completed" if values["approved"] else "rejected",
             )
         else:
-            if "todos" in values:
+            if todo_changes := todo_dag_changes(values, run.snapshot):
+                await run.update(**todo_changes)
+            elif "todos" in values:
                 todos = [WorkbenchTodo.model_validate(todo) for todo in values["todos"]]
                 if todos != run.snapshot.todos:
                     await run.update(todos=todos)

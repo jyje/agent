@@ -2,7 +2,6 @@ from functools import lru_cache
 from typing import TypedDict
 
 from deepagents import create_deep_agent
-from langchain.agents.middleware import TodoListMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
@@ -11,6 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from .providers import make_chat_model
+from .todo_dag import DagTodoMiddleware
 from .workflow_proposal import propose_workflow
 
 
@@ -91,11 +91,11 @@ def build_chat_agent(model: BaseChatModel, *, checkpointer=True):
     return create_deep_agent(
         model=model,
         tools=[count_words, propose_workflow],
-        middleware=[TodoListMiddleware()],
+        middleware=[DagTodoMiddleware()],
         system_prompt=(
             "Respond in the user's language. Use count_words when asked to count words. "
-            "When asked to plan and run a supported workflow, write the to-do list with write_todos, "
-            "then call propose_workflow with executable steps and their dependencies. "
+            "When asked to plan and run a supported workflow, write the DAG to-do list with write_todos "
+            "(using stable ids and depends_on edges), then call propose_workflow with executable steps and their dependencies. "
             "For 'Plan and run a text review', create four pending todos for normalize_text, count_words, "
             "uppercase and collect. Bind the original text to index 0, make 1 and 2 depend on 0, "
             "and make 3 depend on both 1 and 2. Never execute the proposed tasks yourself. "

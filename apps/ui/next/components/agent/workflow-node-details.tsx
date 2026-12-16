@@ -24,8 +24,18 @@ export function WorkflowNodeDetails({ node, onClose, restoreFocus }: {
           <div className="min-h-0 space-y-5 overflow-y-auto p-4">
             <section aria-label={t.status} className="space-y-2">
               <h3 className="font-medium">{t.status}</h3>
-              <p className="font-medium" aria-live="polite">{t[node.state === "pending" ? "queued" : node.state]}</p>
+              <p className="font-medium" aria-live="polite">
+                {node.blocked ? t.blocked : t[node.state === "pending" ? "queued" : node.state]}
+              </p>
             </section>
+            {node.dependencies?.length ? (
+              <section aria-label={t.dependsOn} className="space-y-2">
+                <h3 className="font-medium">{t.dependsOn}</h3>
+                <ul className="list-disc space-y-1 pl-5 text-sm">
+                  {node.dependencies.map(dep => <li key={dep}>{dep}</li>)}
+                </ul>
+              </section>
+            ) : null}
             <section aria-label={t.log} className="space-y-2">
               <h3 className="font-medium">{t.log}</h3>
               {node.logs?.length ? (

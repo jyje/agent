@@ -57,6 +57,23 @@ def propose_workflow(steps: list[ProposedStep], runtime: ToolRuntime) -> tuple[s
     outputs keyed by task ID). Do not substitute these handlers for unsupported work.
     """
     titles = [todo["content"] for todo in runtime.state.get("todos") or []]
+    todo_dag = runtime.state.get("todo_dag") or []
+    if len(todo_dag) == len(titles):
+        index_by_id = {entry["id"]: idx for idx, entry in enumerate(todo_dag) if entry.get("id")}
+        steps = [
+            step.model_copy(
+                update={
+                    "depends_on": [
+                        index_by_id[dep]
+                        for dep in todo_dag[step.todo_index].get("depends_on", [])
+                        if dep in index_by_id
+                    ]
+                }
+            )
+            if not step.depends_on and 0 <= step.todo_index < len(todo_dag) and todo_dag[step.todo_index].get("depends_on")
+            else step
+            for step in steps
+        ]
     try:
         proposal = WorkflowProposal(titles=titles, steps=steps)
         proposal.bind(

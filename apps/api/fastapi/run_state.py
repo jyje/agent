@@ -22,6 +22,7 @@ from agent_workbench_core.checkpoints import SqliteCheckpointSaver, open_private
 from agent_workbench_core.workflow_execution import WorkflowExecution
 from agent_workbench_core.workflow_plan import (
     TaskProgress,
+    WorkflowDependency,
     WorkflowPlan,
     WorkflowPlanUpdate,
     WorkflowTask,
@@ -56,6 +57,65 @@ def updated_todos(data) -> list[WorkbenchTodo] | None:
         for update in value if isinstance(value, list) else [value]:
             if isinstance(update, dict) and "todos" in update:
                 return [WorkbenchTodo.model_validate(todo) for todo in update["todos"]]
+    return None
+
+
+def todo_dag_changes(data, current: "Snapshot") -> dict | None:
+    """Extract DAG todo updates (stable IDs + dependencies) or fall back to flat todos."""
+    dag_entries = None
+    if isinstance(data, dict):
+        if isinstance(data.get("todo_dag"), list):
+            dag_entries = data["todo_dag"]
+        else:
+            for value in data.values():
+                for update in value if isinstance(value, list) else [value]:
+                    if isinstance(update, dict) and isinstance(update.get("todo_dag"), list):
+                        dag_entries = update["todo_dag"]
+                        break
+                if dag_entries is not None:
+                    break
+    if dag_entries is not None:
+        todos = [
+            WorkbenchTodo(content=entry["content"], status=entry["status"])
+            for entry in dag_entries
+        ]
+        tasks = [
+            WorkflowTask(
+                task_id=UUID(str(entry["task_id"])),
+                content=entry["content"],
+                status=entry["status"],
+            )
+            for entry in dag_entries
+        ]
+        id_map = {entry["id"]: UUID(str(entry["task_id"])) for entry in dag_entries if entry.get("id")}
+        deps = tuple(
+            WorkflowDependency(
+                from_task_id=id_map[dep],
+                to_task_id=UUID(str(entry["task_id"])),
+            )
+            for entry in dag_entries
+            for dep in entry.get("depends_on", [])
+            if dep in id_map
+        )
+        base_plan = current.workflow_plan or WorkflowPlan()
+        plan = base_plan.revise(
+            tasks,
+            WorkflowPlanUpdate(
+                expected_plan_revision=base_plan.plan_revision,
+                dependencies=deps,
+            ),
+        )
+        if (
+            todos != current.todos
+            or tasks != current.workflow_tasks
+            or plan != current.workflow_plan
+        ):
+            return {"todos": todos, "workflow_tasks": tasks, "workflow_plan": plan}
+        return None
+
+    todos = updated_todos(data)
+    if todos is not None and todos != current.todos:
+        return {"todos": todos}
     return None
 
 
@@ -146,6 +206,8 @@ class Snapshot(BaseModel):
             self.kind == "chat"
             and self.workflow_execution is None
             and changes.get("todos") is not None
+            and "workflow_tasks" not in changes
+            and "workflow_plan" not in changes
         ):
             tasks = reconcile_task_progress(self.workflow_tasks or [], changes["todos"])
             changes.update(

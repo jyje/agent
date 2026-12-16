@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 class TaskProgress(BaseModel):
     content: str
-    status: Literal["pending", "in_progress", "completed"]
+    status: Literal["pending", "in_progress", "completed", "failed"]
 
 
 class WorkflowTask(TaskProgress):

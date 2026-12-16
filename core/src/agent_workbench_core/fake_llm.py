@@ -32,20 +32,29 @@ DEFAULT_RULES = (
     FakeRule(r"^Workflow brief: (.+?)\n", "{1}"),
     FakeRule(r"^Review for clarity: (.+)$", "Try a more direct instruction: “{1}” Add a clear owner and deadline."),
     FakeRule(r"^Plan and run an AI review:", tool="write_todos", arguments=json.dumps({
-        "todos": [{"content": title, "status": "pending"} for title in
-                  ["Normalize text", "Count words", "AI review", "Collect results"]],
+        "todos": [
+            {"id": "normalize", "content": "Normalize text", "status": "pending", "depends_on": []},
+            {"id": "count", "content": "Count words", "status": "pending", "depends_on": ["normalize"]},
+            {"id": "review", "content": "AI review", "status": "pending", "depends_on": ["normalize"]},
+            {"id": "collect", "content": "Collect results", "status": "pending", "depends_on": ["count", "review"]},
+        ],
     })),
     FakeRule(WORKFLOW_PROMPT, tool="write_todos", arguments=json.dumps({
-        "todos": [{"content": title, "status": "pending"} for title in WORKFLOW_TITLES],
+        "todos": [
+            {"id": "normalize", "content": "Normalize text", "status": "pending", "depends_on": []},
+            {"id": "count", "content": "Count words", "status": "pending", "depends_on": ["normalize"]},
+            {"id": "uppercase", "content": "Format uppercase", "status": "pending", "depends_on": ["normalize"]},
+            {"id": "collect", "content": "Collect results", "status": "pending", "depends_on": ["count", "uppercase"]},
+        ],
     })),
     FakeRule(r"^remember this document title: (.+)$", "I’ll use the document title **{1}** in the next step."),
     FakeRule(r"^Review this draft excerpt and count its words: (.+)$",
              tool="count_words", arguments='{"text":"{1}"}'),
     FakeRule(r"^plan a documentation update[.!]?$", tool="write_todos", arguments=json.dumps({
         "todos": [
-            {"content": "Review the current docs", "status": "in_progress"},
-            {"content": "Draft updates", "status": "pending"},
-            {"content": "Check the changes", "status": "pending"},
+            {"id": "review", "content": "Review the current docs", "status": "in_progress", "depends_on": []},
+            {"id": "draft", "content": "Draft updates", "status": "pending", "depends_on": ["review"]},
+            {"id": "check", "content": "Check the changes", "status": "pending", "depends_on": ["draft"]},
         ],
     })),
     FakeRule(r"^Review the task dependencies for the deployment guide\.$",
@@ -133,10 +142,10 @@ class FakeLLM(BaseChatModel):
                 ]
             else:
                 todos = [
-                    {"content": f"Review {title}", "status": "in_progress"},
-                    {"content": f"Draft updates to {title}", "status": "pending"},
-                    {"content": "Check the rollout links", "status": "pending"},
-                    {"content": "Check the changes", "status": "pending"},
+                    {"id": "review", "content": f"Review {title}", "status": "in_progress", "depends_on": []},
+                    {"id": "draft", "content": f"Draft updates to {title}", "status": "pending", "depends_on": ["review"]},
+                    {"id": "links", "content": "Check the rollout links", "status": "pending", "depends_on": ["review"]},
+                    {"id": "verify", "content": "Check the changes", "status": "pending", "depends_on": ["draft", "links"]},
                 ]
             return AIMessage(content="", tool_calls=[{
                 "id": f"fake-{len(messages)}-write_todos", "name": "write_todos",

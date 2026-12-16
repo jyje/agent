@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/providers/{provider}/efforts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Efforts
+         * @description Effort choices for the prompt menu. Empty when the model has no effort setting.
+         */
+        get: operations["efforts_providers__provider__efforts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/providers/{provider}/models": {
         parameters: {
             query?: never;
@@ -716,7 +736,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "in_progress" | "completed";
+            status: "pending" | "in_progress" | "completed" | "failed";
         };
         /** WorkflowDependency */
         WorkflowDependency: {
@@ -791,7 +811,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "in_progress" | "completed";
+            status: "pending" | "in_progress" | "completed" | "failed";
             /**
              * Task Id
              * Format: uuid
@@ -850,6 +870,41 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    efforts_providers__provider__efforts_get: {
+        parameters: {
+            query?: {
+                model?: string;
+            };
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string[];
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     discover_providers__provider__models_post: {
         parameters: {
             query?: never;
