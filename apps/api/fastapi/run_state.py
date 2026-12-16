@@ -250,6 +250,161 @@ class SpanRecord(BaseModel):
     inference: SpanInference | None = None
 
 
+class TraceRow(BaseModel):
+    """One run, shown as a trace row in the Observability data grid."""
+
+    id: UUID
+    session: UUID
+    kind: Kind
+    name: str
+    status: Status
+    model: str | None = None
+    provider: str | None = None
+    started_at: float | None = None
+    latency_ms: float | None = None
+    spans: int = 0
+    errors: int = 0
+    usage: UsageSummary = Field(default_factory=UsageSummary)
+    rating: Literal[0, 1] | None = None
+
+
+class SessionRow(BaseModel):
+    id: UUID
+    title: str
+    kind: Kind
+    status: Status
+    traces: int = 0
+    started_at: float | None = None
+    updated_at: float | None = None
+    latency_ms: float = 0
+    errors: int = 0
+    usage: UsageSummary = Field(default_factory=UsageSummary)
+    models: list[str] = Field(default_factory=list)
+
+
+class SpanRow(BaseModel):
+    id: str
+    trace: UUID
+    session: UUID
+    name: str
+    parent: str | None = None
+    type: Literal["generation", "tool", "span"]
+    started_at: float | None = None
+    duration_ms: float
+    failed: bool
+    model: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+class ObservabilityOverview(BaseModel):
+    sessions: list[SessionRow] = Field(default_factory=list)
+    traces: list[TraceRow] = Field(default_factory=list)
+    spans: list[SpanRow] = Field(default_factory=list)
+
+
+def _span_type(name: str, payload: dict) -> Literal["generation", "tool", "span"]:
+    if payload.get("inference"):
+        return "generation"
+    return "tool" if name.startswith(("tool.", "task.")) else "span"
+
+
+OverviewRows = tuple[list[tuple["Snapshot", int | None]], list[tuple[str | None, int, dict]]]
+
+
+def build_overview(
+    run_rows: list[tuple[Snapshot, int | None]],
+    span_rows: list[tuple[str | None, int, dict]],
+    span_limit: int = 2000,
+) -> ObservabilityOverview:
+    """Aggregate stored runs and spans into Langfuse-style sessions, traces and spans."""
+    by_run: dict[str, list[tuple[int, dict]]] = {}
+    for run_id, start_ns, payload in span_rows:
+        if run_id:
+            by_run.setdefault(run_id, []).append((int(start_ns), payload))
+
+    traces: list[TraceRow] = []
+    spans: list[SpanRow] = []
+    for snapshot, rating in run_rows:
+        rows = sorted(by_run.get(str(snapshot.id), []), key=lambda item: item[0])
+        usage = UsageSummary()
+        for _, payload in rows:
+            if inference := payload.get("inference"):
+                usage.calls += 1
+                usage.input_tokens += int(inference.get("input_tokens") or 0)
+                usage.output_tokens += int(inference.get("output_tokens") or 0)
+                usage.characters += int(inference.get("characters") or 0)
+        usage.total_tokens = usage.input_tokens + usage.output_tokens
+        start = rows[0][0] if rows else None
+        end = max((t + payload.get("duration_ms", 0) * 1e6 for t, payload in rows), default=None)
+        provider = next(
+            (p["inference"].get("provider") for _, p in rows if p.get("inference")), None
+        ) or snapshot.provider
+        traces.append(
+            TraceRow(
+                id=snapshot.id,
+                session=snapshot.thread_id,
+                kind=snapshot.kind,
+                name=snapshot.prompt[:120],
+                status=snapshot.status,
+                model=snapshot.model_label,
+                provider=provider,
+                started_at=start / 1e9 if start is not None else None,
+                latency_ms=round((end - start) / 1e6, 2) if start is not None and end else None,
+                spans=len(rows),
+                errors=sum(1 for _, p in rows if p.get("failed")) + (snapshot.status == "failed"),
+                usage=usage,
+                rating=rating if rating in (0, 1) else None,
+            )
+        )
+        for t, payload in rows:
+            inference = payload.get("inference") or {}
+            spans.append(
+                SpanRow(
+                    id=payload["id"],
+                    trace=snapshot.id,
+                    session=snapshot.thread_id,
+                    name=payload.get("name", ""),
+                    parent=payload.get("parent"),
+                    type=_span_type(payload.get("name", ""), payload),
+                    started_at=t / 1e9,
+                    duration_ms=payload.get("duration_ms", 0),
+                    failed=bool(payload.get("failed")),
+                    model=inference.get("model"),
+                    input_tokens=inference.get("input_tokens"),
+                    output_tokens=inference.get("output_tokens"),
+                )
+            )
+
+    sessions: dict[UUID, SessionRow] = {}
+    for row in traces:
+        entry = sessions.get(row.session)
+        if entry is None:
+            entry = sessions[row.session] = SessionRow(
+                id=row.session, title=row.name[:64], kind=row.kind, status=row.status
+            )
+        entry.traces += 1
+        entry.status = row.status
+        entry.errors += row.errors
+        entry.latency_ms = round(entry.latency_ms + (row.latency_ms or 0), 2)
+        if row.started_at is not None:
+            entry.started_at = min(entry.started_at or row.started_at, row.started_at)
+            end = row.started_at + (row.latency_ms or 0) / 1000
+            entry.updated_at = max(entry.updated_at or end, end)
+        for key in ("calls", "input_tokens", "output_tokens", "total_tokens", "characters"):
+            setattr(entry.usage, key, getattr(entry.usage, key) + getattr(row.usage, key))
+        if row.model and row.model not in entry.models:
+            entry.models.append(row.model)
+
+    newest = lambda item: item.started_at or 0  # noqa: E731
+    spans.sort(key=newest, reverse=True)
+    return ObservabilityOverview(
+        sessions=sorted(sessions.values(), key=lambda item: item.updated_at or 0, reverse=True),
+        traces=sorted(traces, key=newest, reverse=True),
+        spans=spans[:span_limit],
+    )
+
+
 class ObservabilityReport(BaseModel):
     session: UUID
     trace: str | None
@@ -726,6 +881,27 @@ class SqliteRuns:
     async def list_sessions(self, owner: str, *, user: str | None = None) -> SessionList:
         return await asyncio.to_thread(self._list_sessions_sync, owner, user)
 
+    def _overview_sync(self, owner: str) -> OverviewRows:
+        with self.lock:
+            raw_runs = self.conn.execute(
+                "SELECT snapshot, rating FROM runs WHERE owner = ? ORDER BY position ASC", (owner,)
+            ).fetchall()
+            span_rows = self.conn.execute(
+                """
+                SELECT s.run_id, s.start_ns, s.payload FROM run_spans s
+                INNER JOIN runs r ON r.id = s.run_id
+                WHERE r.owner = ?
+                """,
+                (owner,),
+            ).fetchall()
+        return (
+            [(Snapshot.model_validate_json(snap), rating) for snap, rating in raw_runs],
+            [(rid, start, json.loads(payload)) for rid, start, payload in span_rows],
+        )
+
+    async def overview_rows(self, owner: str) -> OverviewRows:
+        return await asyncio.to_thread(self._overview_sync, owner)
+
     def _create_user_session_sync(self, token_hash: str, owner: str, username: str) -> None:
         with self.lock, self.conn:
             self.conn.execute(
@@ -1144,6 +1320,27 @@ class PostgresRuns:
         ]
         parsed_spans = [row[0] for row in span_rows]
         return _aggregate_sessions(parsed_runs, parsed_spans, user)
+
+    async def overview_rows(self, owner: str) -> OverviewRows:
+        async with self.pool.connection() as conn:
+            run_cur = await conn.execute(
+                "SELECT snapshot, rating FROM workbench.runs WHERE owner = %s ORDER BY position ASC",
+                (owner,),
+            )
+            raw_runs = await run_cur.fetchall()
+            span_cur = await conn.execute(
+                """
+                SELECT s.run_id, s.start_ns, s.payload FROM workbench.run_spans s
+                INNER JOIN workbench.runs r ON r.id::text = s.run_id
+                WHERE r.owner = %s
+                """,
+                (owner,),
+            )
+            span_rows = await span_cur.fetchall()
+        return (
+            [(Snapshot.model_validate(snap), rating) for snap, rating in raw_runs],
+            [(rid, start, payload) for rid, start, payload in span_rows],
+        )
 
     async def create_user_session(self, token_hash: str, owner: str, username: str) -> None:
         async with self.pool.connection() as conn:

@@ -233,3 +233,34 @@ test("required access token blocks execution until sign-in and clears state on s
   assert.equal(ui.sessions.length, 0);
   api.close();
 });
+
+test("observability grid helpers filter rows, total metrics and lay out a trace waterfall", async () => {
+  const { filterRows, formatLatency, overviewTotals, related, waterfall } = await import("./observability");
+  const usage = { calls: 1, input_tokens: 10, output_tokens: 5, total_tokens: 15, characters: 0 };
+  const span = (id: string, parent: string | null, started_at: number, duration_ms: number, type: "span" | "generation" | "tool" = "span") =>
+    ({ id, trace: "t1", session: "s1", name: id, parent, type, started_at, duration_ms, failed: false, model: null, input_tokens: null, output_tokens: null });
+  const data = {
+    sessions: [{ id: "s1", title: "Count words", kind: "chat" as const, status: "completed" as const, traces: 1,
+      started_at: 1, updated_at: 2, latency_ms: 1000, errors: 0, usage, models: ["FakeLLM"] }],
+    traces: [
+      { id: "t1", session: "s1", kind: "chat" as const, name: "Count words", status: "completed" as const, model: "FakeLLM",
+        provider: "fake", started_at: 1, latency_ms: 1000, spans: 3, errors: 0, usage, rating: 1 as const },
+      { id: "t2", session: "s2", kind: "chat" as const, name: "Review", status: "failed" as const, model: null,
+        provider: null, started_at: 3, latency_ms: 3000, spans: 0, errors: 1, usage, rating: 0 as const },
+    ],
+    spans: [span("child", "root", 1.5, 500, "generation"), span("root", null, 1, 1000)],
+  };
+  assert.deepEqual(filterRows(data.traces, "fakellm count").map(row => row.id), ["t1"]);
+  assert.deepEqual(filterRows(data.sessions, "").length, 1);
+  const totals = overviewTotals(data);
+  assert.equal(totals.tokens, 30);
+  assert.equal(totals.avgLatency, 2000);
+  assert.equal(totals.errors, 1);
+  assert.equal(totals.positive, 50);
+  const bars = waterfall(data.spans);
+  assert.deepEqual(bars.map(bar => [bar.id, bar.depth, Math.round(bar.offset), Math.round(bar.width)]), [["root", 0, 0, 100], ["child", 1, 50, 50]]);
+  const picked = related(data, { tab: "sessions", id: "s1" });
+  assert.equal(picked?.tab === "sessions" && picked.traces.length, 1);
+  assert.equal(formatLatency(0.2), "<1 ms");
+  assert.equal(formatLatency(2500), "2.50 s");
+});

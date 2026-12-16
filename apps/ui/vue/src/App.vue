@@ -48,8 +48,8 @@ function show(target: WorkbenchView) {
   view.value = target;
   pushWorkbenchView(target, isTauri());
 }
-function observe(run = state.value.run ?? allRuns.value.at(-1)) {
-  if (run) inspectId.value = run.id;
+function observe(run?: Run) {
+  inspectId.value = run?.id ?? "";
   show("observe");
 }
 // A run owns its runtime, so leave Deep Agents or Workflow only after it finishes.
@@ -202,8 +202,7 @@ function onComposerKey(event: KeyboardEvent) {
         </div>
       </header>
       <div v-if="view === 'observe'" class="workbench-page">
-        <Observability :ui="ui" :api="workbench" :t="t" :timeline="allRuns" :run="allRuns.find(r => r.id === inspectId)"
-          :disabled="!ready || state.busy || active" @inspect="observe" @opened="show(state.run?.kind ?? kind)" />
+        <Observability :ui="ui" :api="workbench" :t="t" :focus="inspectId" @open="openSession" />
       </div>
       <div v-else-if="view === 'gallery'" class="workbench-page">
         <Gallery />

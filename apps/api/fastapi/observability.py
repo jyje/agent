@@ -163,6 +163,10 @@ class RecentSpans(SpanProcessor):
         if sink is not None:
             sink.record_span(trace_id, str(run_id) if run_id else None, int(span.start_time), row)
 
+    def read_runs(self, run_ids: set[str]) -> list[tuple[str, int, dict]]:
+        with self.lock:
+            return [(str(rid), t, row) for _, rid, t, row in self.rows if str(rid) in run_ids]
+
     def read(self, trace_id: str | None, run_id: str) -> list[dict]:
         with self.lock:
             rows = [

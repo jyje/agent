@@ -23,8 +23,6 @@ const viewIcons = { chat: Sparkles, pipeline: GitBranch, observe: Activity, gall
 export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchView }) {
   const [state, setState] = useState<WorkbenchState>({ history: [], busy: false, connected: true, error: "" });
   const controller = useRef<Personal | undefined>(undefined);
-  // Read the newest run right after an awaited open, before React re-renders.
-  const latest = useRef<WorkbenchState | undefined>(undefined);
   const [rail, setRail] = useState(true);
   const [kind, setKind] = useState<Kind>("chat");
   const [prompt, setPrompt] = useState("");
@@ -47,7 +45,7 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
 
   useEffect(() => {
     setRail(!matchMedia("(max-width: 760px)").matches);
-    const workbench = createPersonal("/api", value => { latest.current = value; setState(value); }, setUi);
+    const workbench = createPersonal("/api", setState, setUi);
     controller.current = workbench;
     return () => workbench.close();
   }, []);
@@ -83,9 +81,9 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
   const locked = (target: WorkbenchView) => (target === "chat" || target === "pipeline") &&
     (busy || active) && run?.kind !== target;
 
-  function show(next: Panel, item: Run | undefined = run ?? allRuns.at(-1)) {
+  function show(next: Panel, item?: Run) {
     if (next === "observe") {
-      if (item) setInspectId(item.id);
+      setInspectId(item?.id ?? "");
       open("observe");
     } else setSettings(next === "settings");
   }
@@ -150,8 +148,8 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
           </div>
         </header>
         {view === "observe" ? <div className="workbench-page">
-          <Observability {...controls} timeline={allRuns} run={allRuns.find(r => r.id === inspectId)}
-            onOpened={() => setView(latest.current?.run?.kind ?? kind)} />
+          <Observability ui={ui} api={controller.current} t={t} focus={inspectId}
+            onOpen={id => { setPrompt(""); open("chat"); void controller.current?.open(id); }} />
         </div> : view === "gallery" ? <div className="workbench-page">
           <Gallery />
         </div> : <div className="workbench-body" data-mode={kind}>

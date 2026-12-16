@@ -36,6 +36,11 @@ const en = {
   done: "Done", skipped: "Skipped", queued: "Pending", refresh: "Refresh", run: "Run", tools: "Ran",
   reconnectModel: "Reconnect in Settings to continue", managed: "This server manages its own model.",
   newThread: "Changing models starts a new session.", scoreHint: "Ratings for this browser",
+  sessions: "Sessions", traces: "Traces", name: "Name", time: "Time", latency: "Latency", model: "Model",
+  type: "Type", errors: "Errors", feedback: "Feedback", filter: "Filter by name, ID or model",
+  started: "Started", duration: "Duration", noRows: "Nothing recorded yet. Send a message to create a session.",
+  generation: "Generation", span: "Span", close: "Close", timeline: "Timeline", parent: "Parent",
+  avgLatency: "Avg latency", openSession: "Open session", loading: "Loading…",
 };
 const ko: typeof en = {
   copyCode: "코드 복사", copied: "복사 완료", copyFailed: "코드를 선택해 직접 복사해 주세요.",
@@ -74,6 +79,11 @@ const ko: typeof en = {
   done: "완료", skipped: "건너뜀", queued: "대기", refresh: "새로고침", run: "실행", tools: "도구 실행",
   reconnectModel: "계속하려면 설정에서 다시 연결하세요", managed: "이 서버에서 모델을 관리합니다.",
   newThread: "모델을 바꾸면 새 세션을 시작합니다.", scoreHint: "이 브라우저의 평가",
+  sessions: "세션", traces: "트레이스", name: "이름", time: "시각", latency: "지연 시간", model: "모델",
+  type: "유형", errors: "오류", feedback: "피드백", filter: "이름, ID, 모델로 필터",
+  started: "시작", duration: "소요 시간", noRows: "아직 기록이 없습니다. 메시지를 보내면 세션이 생깁니다.",
+  generation: "생성", span: "스팬", close: "닫기", timeline: "타임라인", parent: "상위",
+  avgLatency: "평균 지연", openSession: "세션 열기", loading: "불러오는 중…",
 };
 export type Copy = typeof en;
 type Surface = "next" | "vue" | "tauri";

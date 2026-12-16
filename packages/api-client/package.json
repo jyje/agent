@@ -7,6 +7,7 @@
   "exports": {
     ".": "./index.ts",
     "./personal": "./personal.ts",
+    "./observability": "./observability.ts",
     "./gallery-playback": "./gallery-playback.ts",
     "./workflow-gallery-playback": "./workflow-gallery-playback.ts"
   },

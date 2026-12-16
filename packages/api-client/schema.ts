@@ -242,6 +242,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/observability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Observability Overview
+         * @description Every session, trace and span the caller owns, for the Observability data grid.
+         */
+        get: operations["observability_overview_observability_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}/observability": {
         parameters: {
             query?: never;
@@ -331,6 +351,15 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         JsonValue: unknown;
+        /** ObservabilityOverview */
+        ObservabilityOverview: {
+            /** Sessions */
+            sessions?: components["schemas"]["SessionRow"][];
+            /** Traces */
+            traces?: components["schemas"]["TraceRow"][];
+            /** Spans */
+            spans?: components["schemas"]["SpanRow"][];
+        };
         /** ObservabilityReport */
         ObservabilityReport: {
             /**
@@ -369,6 +398,48 @@ export interface components {
             stats?: components["schemas"]["WorkspaceStats"];
             /** User */
             user?: string | null;
+        };
+        /** SessionRow */
+        SessionRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chat" | "pipeline";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "waiting" | "completed" | "rejected" | "cancelled" | "failed";
+            /**
+             * Traces
+             * @default 0
+             */
+            traces: number;
+            /** Started At */
+            started_at?: number | null;
+            /** Updated At */
+            updated_at?: number | null;
+            /**
+             * Latency Ms
+             * @default 0
+             */
+            latency_ms: number;
+            /**
+             * Errors
+             * @default 0
+             */
+            errors: number;
+            usage?: components["schemas"]["UsageSummary"];
+            /** Models */
+            models?: string[];
         };
         /** SessionSummary */
         SessionSummary: {
@@ -502,6 +573,42 @@ export interface components {
             failed: boolean;
             inference?: components["schemas"]["SpanInference"] | null;
         };
+        /** SpanRow */
+        SpanRow: {
+            /** Id */
+            id: string;
+            /**
+             * Trace
+             * Format: uuid
+             */
+            trace: string;
+            /**
+             * Session
+             * Format: uuid
+             */
+            session: string;
+            /** Name */
+            name: string;
+            /** Parent */
+            parent?: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "generation" | "tool" | "span";
+            /** Started At */
+            started_at?: number | null;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Failed */
+            failed: boolean;
+            /** Model */
+            model?: string | null;
+            /** Input Tokens */
+            input_tokens?: number | null;
+            /** Output Tokens */
+            output_tokens?: number | null;
+        };
         /** TaskStep */
         TaskStep: {
             /** Handler */
@@ -510,6 +617,55 @@ export interface components {
             inputs?: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
+        };
+        /**
+         * TraceRow
+         * @description One run, shown as a trace row in the Observability data grid.
+         */
+        TraceRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Session
+             * Format: uuid
+             */
+            session: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chat" | "pipeline";
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "waiting" | "completed" | "rejected" | "cancelled" | "failed";
+            /** Model */
+            model?: string | null;
+            /** Provider */
+            provider?: string | null;
+            /** Started At */
+            started_at?: number | null;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /**
+             * Spans
+             * @default 0
+             */
+            spans: number;
+            /**
+             * Errors
+             * @default 0
+             */
+            errors: number;
+            usage?: components["schemas"]["UsageSummary"];
+            /** Rating */
+            rating?: (0 | 1) | null;
         };
         /** UsageSummary */
         UsageSummary: {
@@ -1070,6 +1226,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    observability_overview_observability_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservabilityOverview"];
                 };
             };
         };

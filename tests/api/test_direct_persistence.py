@@ -378,3 +378,52 @@ def test_configured_user_tokens_enforce_authentication_and_grant_isolation(
             assert (await alice.get("/sessions")).status_code == 401
 
     asyncio.run(verify())
+
+
+def test_observability_overview_lists_sessions_traces_and_spans(isolated_direct_store, monkeypatch):
+    monkeypatch.delenv("LANGFUSE_BASE_URL", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    headers = {"x-orbit-provider": "fake"}
+
+    async def verify():
+        async with app.router.lifespan_context(app), make_client() as api:
+            await api.get("/sessions")
+            first = (await api.post("/runs", headers=headers, json={
+                "kind": "chat", "prompt": "Count words in one two three"})).raise_for_status().json()
+            await wait_until(api, f"/runs/{first['id']}", "completed")
+            second = (await api.post("/runs", headers=headers, json={
+                "kind": "chat", "thread_id": first["thread_id"], "prompt": "Count words in four five"}
+            )).raise_for_status().json()
+            await wait_until(api, f"/runs/{second['id']}", "completed")
+            other = (await api.post("/runs", headers=headers, json={
+                "kind": "chat", "prompt": "Count words in solo"})).raise_for_status().json()
+            await wait_until(api, f"/runs/{other['id']}", "completed")
+
+            await api.post(f"/runs/{first['id']}/feedback", json={"value": 1})
+            overview = (await api.get("/observability")).raise_for_status().json()
+            sessions = {row["id"]: row for row in overview["sessions"]}
+            assert set(sessions) == {first["thread_id"], other["thread_id"]}
+            assert sessions[first["thread_id"]]["traces"] == 2
+            assert sessions[first["thread_id"]]["usage"]["calls"] >= 2
+            traces = {row["id"]: row for row in overview["traces"]}
+            assert set(traces) == {first["id"], second["id"], other["id"]}
+            assert traces[first["id"]]["session"] == first["thread_id"]
+            assert traces[first["id"]]["spans"] > 0 and traces[first["id"]]["latency_ms"] > 0
+            assert traces[first["id"]]["model"] == "FakeLLM"
+            assert traces[first["id"]]["rating"] == 1
+            types = {span["type"] for span in overview["spans"] if span["trace"] == first["id"]}
+            assert {"generation", "tool", "span"} <= types
+
+            # After a restart the persisted rows alone rebuild the same overview.
+            simulate_direct_restart(isolated_direct_store)
+            async with make_client(cookies=dict(api.cookies)) as again:
+                restored = (await again.get("/observability")).raise_for_status().json()
+            assert {row["id"] for row in restored["traces"]} == set(traces)
+            assert len(restored["spans"]) == len(overview["spans"])
+
+            # Another browser sees none of it.
+            async with make_client() as stranger:
+                await stranger.get("/sessions")
+                assert (await stranger.get("/observability")).json() == {"sessions": [], "traces": [], "spans": []}
+
+    asyncio.run(verify())

@@ -396,7 +396,81 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
 .orbit-tree .orbit-tree-new:hover { color: #fff; background: #3d2a37; }
 .orbit-tree .orbit-history button { padding: .5rem .65rem; }
 .workbench-page { flex: 1; min-height: 0; overflow-y: auto; }
-.orbit-observe { max-width: 48rem; margin-inline: auto; padding: 1.6rem 1.35rem 3rem; display: grid; gap: .85rem; font-size: .875rem; }
+/* Observability follows Langfuse: metric tiles, Sessions / Traces / Spans tabs, a dense data grid and a peek panel. */
+.orbit-observe { padding: 1.1rem 1.35rem 1.5rem; display: flex; flex-direction: column; gap: .8rem; font-size: .84rem; min-height: 100%; }
+.obs-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem; }
+.obs-metrics > div { border: 1px solid var(--color-border); border-radius: .7rem; padding: .55rem .75rem; background: var(--color-card, transparent); display: grid; gap: .1rem; }
+.obs-metrics span { font-size: .72rem; color: var(--color-muted-foreground); }
+.obs-metrics strong { font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.obs-metrics [data-alert="true"] strong { color: var(--color-destructive); }
+.obs-toolbar { display: flex; align-items: center; gap: .6rem; }
+.obs-toolbar input { max-width: 20rem; margin-left: auto; height: 2rem; }
+.obs-toolbar [data-loading="true"] svg { animation: spin 1s linear infinite; }
+.obs-tabs { display: inline-flex; padding: .2rem; gap: .15rem; border-radius: .6rem; background: var(--color-muted); }
+.obs-tabs button { padding: .3rem .75rem; border-radius: .45rem; font-weight: 500; color: var(--color-muted-foreground); display: flex; align-items: center; gap: .4rem; }
+.obs-tabs button[aria-selected="true"] { background: var(--color-background); color: var(--color-foreground); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
+.obs-tabs small { font-size: .68rem; font-variant-numeric: tabular-nums; padding: 0 .35rem; border-radius: 99px; background: var(--color-border); }
+.obs-body { flex: 1; min-height: 18rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; }
+.orbit-observe[data-detail="true"] .obs-body { grid-template-columns: minmax(0, 1fr) minmax(20rem, 28rem); }
+.obs-grid { border: 1px solid var(--color-border); border-radius: .7rem; overflow: auto; max-height: calc(100dvh - 15rem); min-height: 12rem; }
+.obs-grid table { width: 100%; border-collapse: collapse; font-size: .78rem; }
+.obs-grid th { position: sticky; top: 0; z-index: 1; background: var(--color-muted); text-align: left; font-weight: 550; color: var(--color-muted-foreground); padding: .45rem .6rem; white-space: nowrap; border-bottom: 1px solid var(--color-border); }
+.obs-grid td { padding: .42rem .6rem; border-bottom: 1px solid var(--color-border); white-space: nowrap; vertical-align: middle; }
+.obs-grid .num { text-align: right; font-variant-numeric: tabular-nums; }
+.obs-grid tbody tr { cursor: pointer; }
+.obs-grid tbody tr:hover { background: color-mix(in oklab, var(--color-muted) 60%, transparent); }
+.obs-grid tbody tr[aria-selected="true"] { background: color-mix(in oklab, var(--color-primary) 10%, transparent); box-shadow: inset 3px 0 var(--color-primary); }
+.obs-grid tbody tr:focus-visible { outline: 2px solid var(--color-ring); outline-offset: -2px; }
+.obs-grid tbody tr[data-failed="true"] td { color: var(--color-destructive); }
+.obs-name { max-width: 22rem; }
+.obs-name span { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+:is(.obs-grid, .obs-detail) code { font-size: .7rem; color: var(--color-muted-foreground); }
+.obs-muted { color: var(--color-muted-foreground); max-width: 12rem; overflow: hidden; text-overflow: ellipsis; }
+.obs-empty { padding: 2rem; text-align: center; }
+.obs-status, .obs-type { display: inline-flex; align-items: center; gap: .3rem; font-size: .7rem; font-weight: 550; padding: .08rem .45rem; border-radius: 99px; border: 1px solid var(--color-border); }
+.obs-status::before { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--color-muted-foreground); }
+.obs-status[data-status="completed"]::before { background: #3f9a6b; }
+.obs-status[data-status="running"]::before { background: #3b82f6; }
+.obs-status[data-status="waiting"]::before { background: #e5a64e; }
+.obs-status:is([data-status="failed"], [data-status="rejected"])::before { background: var(--color-destructive); }
+.obs-type[data-type="generation"] { background: color-mix(in oklab, var(--color-primary) 12%, transparent); color: var(--color-primary); border-color: transparent; }
+.obs-type[data-type="tool"] { background: color-mix(in oklab, #3f9a6b 14%, transparent); color: #2f7a53; border-color: transparent; }
+.obs-detail { border: 1px solid var(--color-border); border-radius: .7rem; padding: .8rem .95rem 1rem; overflow-y: auto; max-height: calc(100dvh - 15rem); display: flex; flex-direction: column; gap: .55rem; min-width: 0; }
+.obs-detail header { display: flex; align-items: center; justify-content: space-between; }
+.obs-detail header small { text-transform: uppercase; letter-spacing: .06em; font-size: .66rem; font-weight: 600; color: var(--color-muted-foreground); }
+.obs-detail h3 { margin: 0; font-size: .95rem; overflow-wrap: anywhere; }
+.obs-detail h4 { margin: .4rem 0 0; font-size: .78rem; font-weight: 600; }
+.obs-detail dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; margin: .2rem 0; }
+.obs-detail dl > div { border: 1px solid var(--color-border); border-radius: .55rem; padding: .35rem .55rem; min-width: 0; }
+.obs-detail dt { font-size: .66rem; color: var(--color-muted-foreground); }
+.obs-detail dd { margin: 0; font-weight: 550; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.obs-detail dd small { font-weight: 400; color: var(--color-muted-foreground); }
+.obs-detail > button { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.obs-link { color: var(--color-primary); text-decoration: underline; text-underline-offset: 2px; font-family: var(--font-mono, monospace); font-size: .75rem; }
+.obs-io pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10rem; overflow: auto; margin: .2rem 0 0; padding: .5rem .6rem; border-radius: .5rem; background: var(--color-muted); font-size: .74rem; }
+.obs-list, .obs-waterfall { list-style: none; margin: 0; padding: 0; display: grid; gap: .15rem; }
+.obs-list button { width: 100%; text-align: left; padding: .4rem .55rem; border-radius: .5rem; border: 1px solid var(--color-border); display: grid; gap: .1rem; }
+.obs-list button:hover, .obs-waterfall button:hover { background: var(--color-muted); }
+.obs-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.obs-list small, .obs-waterfall small { color: var(--color-muted-foreground); font-size: .68rem; font-variant-numeric: tabular-nums; }
+.obs-waterfall li { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr); align-items: center; gap: .5rem; }
+.obs-waterfall button { display: flex; justify-content: space-between; gap: .35rem; text-align: left; padding-block: .2rem; padding-inline-end: .35rem; border-radius: .35rem; font-size: .72rem; min-width: 0; }
+.obs-waterfall button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obs-waterfall button small { flex: none; white-space: nowrap; }
+.obs-waterfall li > div { height: .55rem; border-radius: 99px; background: var(--color-muted); overflow: hidden; display: flex; }
+.obs-waterfall i { display: block; height: 100%; border-radius: 99px; background: var(--color-muted-foreground); opacity: .55; }
+.obs-waterfall [data-type="generation"] i { background: var(--color-primary); opacity: .85; }
+.obs-waterfall [data-type="tool"] i { background: #3f9a6b; opacity: .85; }
+.obs-waterfall [data-failed="true"] i { background: var(--color-destructive); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 1100px) {
+  .orbit-observe[data-detail="true"] .obs-body { grid-template-columns: minmax(0, 1fr); }
+  .obs-detail { max-height: none; }
+}
+@media (max-width: 760px) {
+  .obs-toolbar { flex-wrap: wrap; }
+  .obs-toolbar input { max-width: none; margin-left: 0; flex: 1; }
+}
 @media (max-width: 960px) { .workbench { --rail: 12.4rem; } }
 @media (max-width: 760px) {
   .workbench, .workbench[data-rail="false"] { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }

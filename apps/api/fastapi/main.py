@@ -70,7 +70,9 @@ from apps.api.fastapi.run_state import (
     TERMINAL,
     Kind,
     ModelMismatch,
+    ObservabilityOverview,
     ObservabilityReport,
+    build_overview,
     PostgresRuns,
     RatingState,
     RunConflict,
@@ -1236,6 +1238,21 @@ async def cancel(run_id: UUID, http_request: Request) -> Snapshot:
         run.task.cancel()
         await run.update(status="cancelled", approval=None)
     return run.snapshot
+
+
+@app.get("/observability")
+async def observability_overview(request: Request, response: Response) -> ObservabilityOverview:
+    """Every session, trace and span the caller owns, for the Observability data grid."""
+    principal = await require_principal(request, store)
+    response.headers["Cache-Control"] = "no-store"
+    memory = [(run.snapshot, run.rating) for run in runs.values() if run.owner == principal.owner]
+    run_rows, span_rows = await store.overview_rows(principal.owner) if store is not None else ([], [])
+    # The store is authoritative; memory only fills runs it does not hold. Unsaved spans join by span ID.
+    by_run = {snapshot.id: (snapshot, rating) for snapshot, rating in [*memory, *run_rows]}
+    seen = {(rid, row.get("id")) for rid, _, row in span_rows}
+    live = recent.read_runs({str(run_id) for run_id in by_run})
+    span_rows = [*span_rows, *(item for item in live if (item[0], item[2].get("id")) not in seen)]
+    return build_overview(list(by_run.values()), span_rows)
 
 
 @app.get("/runs/{run_id}/observability")

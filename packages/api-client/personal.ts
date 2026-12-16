@@ -1,3 +1,4 @@
+import type { Overview } from "./observability";
 import { privateHttpOrigin, canEnterKey, createWorkbench, isTerminal, type Kind, type ModelChoice, type Run, type WorkbenchState } from "./index";
 
 export const external = ["openai", "anthropic", "codex", "nim", "copilot"] as const;
@@ -463,6 +464,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   window.addEventListener("pagehide", release);
   return {
     ...client, choose, connect, inspect, followTrace, open, signIn, signOut, syncSessions,
+    overview: () => request<Overview>("/observability"),
+    runDetail: (id: string) => request<Run>("/runs/" + id),
     privateOrigin, localDevices: !!localDevices,
     reset() {
       client.reset();
