@@ -47,7 +47,7 @@ function App() {
 
   return (
     <Box flexDirection="column" paddingX={1}>
-      <Text bold>Agent Orbit / {kind === "chat" ? "Chat" : "Workflow"}</Text>
+      <Text bold>jyje/agent / {kind === "chat" ? "Chat" : "Workflow"}</Text>
       {timeline.map(item => (
         <Box flexDirection="column" marginTop={1} key={item.id}>
           <Text bold>You: {item.prompt}</Text>

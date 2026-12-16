@@ -12,7 +12,7 @@ from scripts.compose_lab import ROOT, aegra_compose, published_url
 
 def verify_web(web):
     page = web.get("/").raise_for_status().text
-    assert "Agent Orbit" in page
+    assert "jyje/agent" in page
     assets = set(re.findall(r'/(?:_next/static)/[^"\s]+\.(?:js|css)(?=["?])', page))
     assert assets, "No production assets found in the Next.js page"
     for path in assets:

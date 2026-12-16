@@ -84,7 +84,7 @@ export const chatSuggestions = [
 ];
 
 // Sidebar views. Each view renders inside the workbench so the sidebar stays in place.
-export const workbenchViews = ["chat", "pipeline", "observe", "gallery"] as const;
+export const workbenchViews = ["sessions", "observe", "gallery"] as const;
 export type WorkbenchView = typeof workbenchViews[number];
 
 export function workbenchView(url: URL): WorkbenchView | undefined {

@@ -142,9 +142,6 @@ export function RunConversation({ controls, items, busy, onDecide, showRunId = t
                 </MessageScrollerItem>
                 <MessageScrollerItem messageId={`${item.id}-assistant`}>
                   <Message><MessageContent className="w-full gap-3">
-                    <h3 className="text-sm font-semibold">
-                      {item.kind === "chat" ? t.chat : item.output ? t.result : t.pipeline}
-                    </h3>
                     {!!item.tools.length && <ToolTrace prefix={t.tools} tools={item.tools} results={item.tool_results} />}
                     {item.status === "running" && !item.output && (
                       <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">

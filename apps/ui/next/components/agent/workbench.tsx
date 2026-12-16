@@ -3,7 +3,7 @@
 import { PanelLeft, Keyboard, Settings, Activity, ListChecks, WholeWord, GitBranch, LayoutGrid, Plus, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type Run, isTerminal, latestTaskRun, type Kind, type WorkbenchState } from "@workbench/api-client";
-import { chatSuggestions, pushWorkbenchView, workbenchView, workspaceModes, type WorkbenchView } from "@workbench/design-tokens/workspace";
+import { chatSuggestions, pushWorkbenchView, workbenchView, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { RunConversation, RunFeedback, RunStatus } from "@/components/agent/run-presentation";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
 import { reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
@@ -18,10 +18,10 @@ import { Button } from "@/components/ui/button";
 
 const suggestionIcons = [Sparkles, GitBranch, ListChecks, WholeWord];
 
-const viewIcons = { chat: Sparkles, pipeline: GitBranch, observe: Activity, gallery: LayoutGrid } as const;
+const viewIcons = { sessions: Sparkles, observe: Activity, gallery: LayoutGrid } as const;
 
 // Every sidebar view renders in the main column, so the sidebar stays in place.
-export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchView }) {
+export function Workbench({ initialView = "sessions" }: { initialView?: WorkbenchView }) {
   const [state, setState] = useState<WorkbenchState>({ history: [], busy: false, connected: true, error: "" });
   const controller = useRef<Personal | undefined>(undefined);
   const [rail, setRail] = useState(true);
@@ -35,12 +35,9 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
   useEffect(() => { document.documentElement.lang = ui.locale; }, [ui.locale]);
   const { run, history, busy, connected, error } = state;
   const active = !!run && !isTerminal(run.status);
-  const allRuns = run ? [...history, run] : history;
-  const timeline = allRuns.filter(item => item.kind === kind);
-  const chatSessions = ui.sessions.filter(session => session.kind !== "pipeline");
+  const timeline = run ? [...history, run] : history;
   const taskRun = latestTaskRun(timeline);
-  const currentRun = run?.kind === kind ? run : undefined;
-  const mode = workspaceModes[kind];
+  const currentRun = run;
   const ViewIcon = viewIcons[view];
   const composer = useRef<HTMLTextAreaElement>(null);
 
@@ -54,33 +51,25 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
   useEffect(() => {
     if (!run) return;
     setKind(run.kind);
-    setView(current => current === "chat" || current === "pipeline" ? run.kind : current);
   }, [run?.id, run?.kind]);
 
   useEffect(() => {
     function sync() {
       const routed = workbenchView(new URL(location.href));
-      setView(current => routed ?? (current === "gallery" ? kind : current));
+      setView(current => routed ?? (current === "gallery" ? "sessions" : current));
     }
     window.addEventListener("popstate", sync);
     return () => window.removeEventListener("popstate", sync);
-  }, [kind]);
+  }, []);
 
   useEffect(() => {
-    document.title = view === "gallery" ? "Gallery | Agent Orbit" : "Agent Orbit";
+    document.title = view === "gallery" ? "Gallery | jyje/agent" : "jyje/agent";
   }, [view]);
 
   function open(target: WorkbenchView) {
-    if (target === "chat" || target === "pipeline") {
-      if (target === "chat" && ui.model.provider === "none") controller.current?.choose(defaults.model);
-      setKind(target);
-    }
     setView(target);
     pushWorkbenchView(target);
   }
-  // A run owns its runtime, so leave Deep Agents or Workflow only after it finishes.
-  const locked = (target: WorkbenchView) => (target === "chat" || target === "pipeline") &&
-    (busy || active) && run?.kind !== target;
 
   function show(next: Panel, item?: Run) {
     if (next === "observe") {
@@ -101,31 +90,42 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
     <main className="workbench" data-rail={rail}>
       <aside id="navigation" inert={!rail} className="workbench-rail flex flex-col gap-3 px-4 py-3 min-[761px]:gap-5 min-[761px]:px-5 min-[761px]:py-6">
         <h1 className="workbench-brand">
-          <span className="workbench-logo" aria-hidden="true" /> Agent Orbit
+          <span className="workbench-logo" aria-hidden="true" /> jyje/agent
         </h1>
         <nav className="workbench-nav" aria-label={t.views}>
-          <Button variant="ghost" className="workbench-mode" aria-current={view === "chat" ? "page" : undefined}
-            disabled={locked("chat")} onClick={() => open("chat")}>
-            <Sparkles /> {t.chat}
-          </Button>
-          <div className="orbit-tree" role="group" aria-label={t.recent}>
-            <Button variant="ghost" className="orbit-tree-new" disabled={busy || active}
-              onClick={() => { controller.current?.reset(); setPrompt(""); open("chat"); }}>
-              <Plus /> {t.newSession}
+          <div className="orbit-sessions-row">
+            <Button variant="ghost" className="workbench-mode" aria-current={view === "sessions" ? "page" : undefined}
+              onClick={() => open("sessions")}>
+              <Sparkles /> {t.sessions}
             </Button>
-            <div className="orbit-history">
-              {chatSessions.map(session => <Button key={session.id} variant="ghost" title={session.title}
-                data-status={session.status}
-                aria-current={view === "chat" && session.id === currentRun?.thread_id} disabled={busy || active}
-                onClick={() => { setPrompt(""); open("chat"); void controller.current?.open(session.id); }}>
-                <span>{session.title}</span><small>{session.runs.length}</small>
-              </Button>)}
-            </div>
+            <Button variant="ghost" size="icon" className="orbit-session-add"
+              aria-label={t.newSession} title={t.newSession} disabled={busy || active}
+              onClick={() => {
+                controller.current?.reset();
+                setPrompt("");
+                if (ui.model.provider === "none") controller.current?.choose(defaults.model);
+                setKind("chat");
+                open("sessions");
+              }}>
+              <Plus />
+            </Button>
           </div>
-          {(["pipeline", "observe", "gallery"] as const).map(target => {
+          {ui.sessions.length > 0 && (
+            <div className="orbit-tree" role="group" aria-label={t.recent}>
+              <div className="orbit-history">
+                {ui.sessions.map(session => <Button key={session.id} variant="ghost" title={session.title}
+                  data-status={session.status} data-kind={session.kind}
+                  aria-current={view === "sessions" && session.id === currentRun?.thread_id} disabled={busy || active}
+                  onClick={() => { setPrompt(""); open("sessions"); void controller.current?.open(session.id); }}>
+                  <span>{session.title}</span><small>{session.runs.length}</small>
+                </Button>)}
+              </div>
+            </div>
+          )}
+          {(["observe", "gallery"] as const).map(target => {
             const Icon = viewIcons[target];
             return <Button key={target} variant="ghost" className="workbench-mode"
-              aria-current={view === target ? "page" : undefined} disabled={locked(target)}
+              aria-current={view === target ? "page" : undefined}
               onClick={() => target === "observe" ? show("observe") : open(target)}>
               <Icon /> {t[target]}
             </Button>;
@@ -142,7 +142,7 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
           <Button variant="ghost" size="icon" aria-label={t.toggle} aria-expanded={rail}
             aria-controls="navigation" onClick={() => setRail(!rail)}><PanelLeft /></Button>
           <div className="workbench-current"><ViewIcon aria-hidden="true" /> {t[view]}</div>
-          {currentRun && (view === "chat" || view === "pipeline") && <RunStatus t={t} status={currentRun.status} />}
+          {currentRun && view === "sessions" && <RunStatus t={t} status={currentRun.status} />}
           <Button variant="ghost" size="icon" aria-label={t.shortcuts} popoverTarget="shortcuts"><Keyboard /></Button>
           <div id="shortcuts" popover="auto" className="workbench-keys">
             <strong>{t.shortcuts}</strong>
@@ -152,7 +152,7 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
         </header>
         {view === "observe" ? <div className="workbench-page">
           <Observability ui={ui} api={controller.current} t={t} focus={inspectId}
-            onOpen={id => { setPrompt(""); open("chat"); void controller.current?.open(id); }} />
+            onOpen={id => { setPrompt(""); open("sessions"); void controller.current?.open(id); }} />
         </div> : view === "gallery" ? <div className="workbench-page">
           <Gallery />
         </div> : <div className="workbench-body" data-mode={kind}>
@@ -181,12 +181,13 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
               <PromptInput controls={controls} kind={kind} value={prompt} onChange={setPrompt} onSubmit={send}
                 busy={busy} active={active} textareaRef={composer} onCancel={() => controller.current?.cancel()} />
               {!timeline.length && <div className="workbench-suggestions">
-                {kind === "chat" ? chatSuggestions.map(({ label, prompt }, index) => {
+                {chatSuggestions.map(({ label, prompt }, index) => {
                   const Icon = suggestionIcons[index];
                   return <Button key={label} variant="outline" size="sm"
-                    onClick={() => { setPrompt(prompt); composer.current?.focus(); }}><Icon />{t.suggestions[index]}<small>{exampleHint(inference(ui, kind), t)}</small></Button>;
-                }) : <Button variant="outline" size="sm"
-                  onClick={() => { setPrompt(mode.sample); composer.current?.focus(); }}><GitBranch />{t.cleanup}<small>{exampleHint(inference(ui, kind), t)}</small></Button>}
+                    onClick={() => { setPrompt(prompt); composer.current?.focus(); }}>
+                    <Icon />{t.suggestions[index]}<small>{exampleHint(inference(ui, "chat"), t)}</small>
+                  </Button>;
+                })}
               </div>}
             </footer>
 

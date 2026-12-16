@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Agent Orbit",
+        "title": "jyje/agent",
         "width": 1000,
         "height": 800
       }
