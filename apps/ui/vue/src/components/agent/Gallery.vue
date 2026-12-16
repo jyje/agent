@@ -32,8 +32,8 @@ onUnmounted(() => {
     <TabsRoot :model-value="route.tab" class="mt-7" @update:model-value="value => navigate(String(value))">
       <div class="border-b border-border pb-3">
         <TabsList aria-label="Agent surfaces" class="inline-flex gap-1 rounded-lg bg-muted p-1">
-          <TabsTrigger :class="tabClass" value="chat"><SparklesIcon class="size-4" /> Deep Agents</TabsTrigger>
-          <TabsTrigger :class="tabClass" value="pipeline"><GitBranchIcon class="size-4" /> Workflow</TabsTrigger>
+          <TabsTrigger :class="tabClass" value="chat"><SparklesIcon class="size-4" /> Agent</TabsTrigger>
+          <TabsTrigger :class="tabClass" value="pipeline"><GitBranchIcon class="size-4" /> Workflow (To Do List)</TabsTrigger>
         </TabsList>
       </div>
 

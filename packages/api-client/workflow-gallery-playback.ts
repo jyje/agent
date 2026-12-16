@@ -237,7 +237,7 @@ export function createWorkflowGalleryPlayback(
     if (next < 0 || next >= count || closed) return;
     pause();
     position(next, push);
-    if (autoplay) play(next);
+    if (autoplay) play(count - 1);
   }
 
   function switchSession(saved?: SavedWorkflow) {
@@ -269,7 +269,10 @@ export function createWorkflowGalleryPlayback(
   render();
   return {
     select,
-    play: () => play(),
+    play: (autoAdvance = true) => play(autoAdvance ? count - 1 : index),
+    setAutoAdvance(enabled: boolean) {
+      stopAt = enabled ? count - 1 : index;
+    },
     newSession() { if (switchSession()) play(0); },
     openRecording(id: string) {
       const saved = archive.restore(id);

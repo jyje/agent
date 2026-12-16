@@ -37,7 +37,8 @@ export function LiveChatGallery({ active, step, select }: { active: boolean; ste
           <ScenarioControls index={index} scenarios={scenarios} playing={playing} recording={recording} recordings={recordings}
             newSession={() => playback.current?.newSession()} openRecording={id => playback.current?.openRecording(id)}
             select={(i, play) => playback.current?.select(i, play)}
-            toggle={() => playing ? playback.current?.pause() : playback.current?.play()} />
+            onAutoplayChange={auto => playback.current?.setAutoAdvance(auto)}
+            toggle={auto => playing ? playback.current?.pause() : playback.current?.play(auto)} />
         </CardContent>
       </Card>
       <Card role="region" aria-label="Conversation preview" className="min-w-0 gap-0 overflow-hidden py-0">
@@ -45,7 +46,6 @@ export function LiveChatGallery({ active, step, select }: { active: boolean; ste
           <CardTitle><h2 key={index} className="scenario-title">{scenarios[index].title}</h2></CardTitle>
           {items.length > 0 && <RunStatus status={items[items.length - 1].status} />}
         </CardHeader>
-        <ChatWorkflow run={taskRun} />
         {error && <p role="alert" className="px-4 py-2 text-sm text-destructive">{error}</p>}
         <div className="h-96 min-w-0 bg-background">
           {items.length ? <RunConversation items={items} onDecide={() => {}} showRunId={false} /> : (
@@ -54,6 +54,7 @@ export function LiveChatGallery({ active, step, select }: { active: boolean; ste
             </p>
           )}
         </div>
+        <ChatWorkflow run={taskRun} />
         <ScenarioDetails id={scenarios[index].id ?? `chat.legacy.${index + 1}`}
           state={galleryState(items.at(-1), taskRun)} sources={chatSources} />
       </Card>

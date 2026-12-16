@@ -119,6 +119,10 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
   }
 
   function render() {
+    if (cursor === -1 && !playing) {
+      publish({ index, playing, items: [], error, recording, scenarios, recordings: archive.list().filter(item => item.id !== turns[0].id) });
+      return;
+    }
     const previous = turns.slice(0, index).map(turn => turn.frames.at(-1))
       .filter((run): run is Run => run?.status === "completed");
     const current = turns[index].frames[cursor];
@@ -269,13 +273,16 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
       cursor = -1;
       error = "";
       if (autoplay) {
-        start(next);
+        start(turns.length - 1);
         return;
       }
       persist();
       render();
     },
-    play: () => start(turns.length - 1),
+    play: (autoAdvance = true) => start(autoAdvance ? turns.length - 1 : index),
+    setAutoAdvance(enabled: boolean) {
+      stopAt = enabled ? turns.length - 1 : index;
+    },
     newSession() { if (switchSession()) start(0); },
     openRecording(id: string) {
       const saved = archive.restore(id);

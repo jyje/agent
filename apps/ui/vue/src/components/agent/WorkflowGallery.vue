@@ -9,10 +9,12 @@ import { downloadWorkflowTrace } from "@workbench/design-tokens/workflow-replay"
 import { Button } from "@/components/ui/button";
 import ScenarioDetails from "./ScenarioDetails.vue";
 import ScenarioControls from "./ScenarioControls.vue";
-import WorkflowDag from "./WorkflowDag.vue";
+import TodoArtifact from "./TodoArtifact.vue";
+import { useCopy } from "./copy";
 
 const props = defineProps<{ id?: WorkflowScenarioId; active: boolean }>();
 const emit = defineEmits<{ select: [index: number] }>();
+const t = useCopy();
 const initial = (id: WorkflowScenarioId) => workflowScenarios.findIndex(item => item.id === id);
 const plannedIndex = initial(plannedWorkflowScenarioId);
 const state = shallowRef<WorkflowGalleryState>({ index: props.id ? initial(props.id) : 0, playing: false, frames: [], recording: "empty", error: "", recordings: [] });
@@ -49,18 +51,21 @@ function download() {
     <section aria-label="Workflow scenarios" class="h-fit space-y-3 rounded-xl border bg-card p-4">
       <ScenarioControls :index="state.index" :scenarios="workflowScenarios" :playing="state.playing" :recording="state.recording" :recordings="state.recordings"
         @new-session="playback?.newSession()" @open-recording="playback?.openRecording($event)"
-        @select="(i, play) => playback?.select(i, play)" @toggle="state.playing ? playback?.pause() : playback?.play()" />
+        @select="(i, play) => playback?.select(i, play)" @autoplay-change="auto => playback?.setAutoAdvance(auto)"
+        @toggle="auto => state.playing ? playback?.pause() : playback?.play(auto)" />
     </section>
     <section class="min-w-0 rounded-xl border bg-card" aria-labelledby="workflow-preview-title">
       <div class="space-y-4 p-4 sm:p-6">
-        <h2 id="workflow-preview-title" :key="selected.id" class="scenario-title font-semibold">{{ selected.title }}</h2>
-        <p class="text-sm text-muted-foreground">{{ selected.summary }}</p>
-        <p v-if="state.error" role="alert" class="text-sm text-destructive">{{ state.error }}</p>
-        <WorkflowDag :graph="graph" preview />
-        <div class="flex flex-wrap items-center gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-1">
+            <h2 id="workflow-preview-title" :key="selected.id" class="scenario-title font-semibold">{{ selected.title }}</h2>
+            <p class="text-sm text-muted-foreground">{{ selected.summary }}</p>
+          </div>
           <Button variant="outline" size="sm" :disabled="!state.frames.length" @click="download">Download OTLP JSON</Button>
         </div>
+        <p v-if="state.error" role="alert" class="text-sm text-destructive">{{ state.error }}</p>
       </div>
+      <TodoArtifact :graph="graph" :title="t.workflowSteps" :run="state.current" />
       <ScenarioDetails :id="selected.id" :state="galleryState(state.current)" :sources="Object.values(workflowSources)" />
     </section>
   </div>

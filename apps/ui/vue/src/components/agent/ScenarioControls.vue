@@ -1,22 +1,32 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import { ArrowLeftIcon, ArrowRightIcon, PauseIcon, PlayIcon, PlusIcon } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
+import { useCopy } from "./copy";
 
 defineProps<{ index: number; scenarios: readonly { title: string; id?: string }[]; playing: boolean; recording: "empty" | "saved" | "unavailable"; recordings: readonly { id: string; label: string }[] }>();
-const emit = defineEmits<{ select: [index: number, autoplay?: boolean]; toggle: []; newSession: []; openRecording: [id: string] }>();
+const emit = defineEmits<{ select: [index: number, autoplay?: boolean]; toggle: [autoplay: boolean]; autoplayChange: [autoplay: boolean]; newSession: []; openRecording: [id: string] }>();
+const autoplay = ref(true);
+const t = useCopy();
 </script>
 
 <template>
   <div class="space-y-2">
-    <h2 class="text-sm font-semibold">Scenarios <span class="tabular-nums" aria-live="polite">({{ index + 1 }}/{{ scenarios.length }})</span></h2>
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-sm font-semibold">Scenarios <span class="tabular-nums" aria-live="polite">({{ index + 1 }}/{{ scenarios.length }})</span></h2>
+      <label class="scenario-autoplay">
+        <input v-model="autoplay" type="checkbox" @change="emit('autoplayChange', autoplay)" />
+        <span>{{ t.autoplay }}</span>
+      </label>
+    </div>
     <nav class="flex items-center gap-2" aria-label="Scenario navigation">
       <Button variant="outline" size="icon-sm" aria-label="Previous scenario" :disabled="index === 0"
-        @click="emit('select', index - 1)"><ArrowLeftIcon /></Button>
-      <Button size="sm" @click="emit('toggle')">
+        @click="emit('select', index - 1, autoplay)"><ArrowLeftIcon /></Button>
+      <Button size="sm" @click="emit('toggle', autoplay)">
         <PauseIcon v-if="playing" /><PlayIcon v-else /> {{ playing ? "Pause" : "Play" }}
       </Button>
       <Button variant="outline" size="icon-sm" aria-label="Next scenario" :disabled="index === scenarios.length - 1"
-        @click="emit('select', index + 1)"><ArrowRightIcon /></Button>
+        @click="emit('select', index + 1, autoplay)"><ArrowRightIcon /></Button>
     </nav>
     <Button type="button" variant="outline" size="sm" @click="emit('newSession')"><PlusIcon /> New session</Button>
     <details v-if="recordings.length" class="text-sm">
@@ -26,14 +36,11 @@ const emit = defineEmits<{ select: [index: number, autoplay?: boolean]; toggle: 
           class="h-auto justify-start whitespace-normal text-start" @click="emit('openRecording', item.id)">{{ item.label }}</Button>
       </div>
     </details>
-    <p v-if="recording !== 'empty'" class="text-xs text-muted-foreground" role="status">
-      {{ recording === "saved" ? "Recording saved on this device." : "This browser could not save the recording." }}
-    </p>
     <div class="scenario-list">
       <Button v-for="(item, i) in scenarios" :key="item.id ?? item.title" type="button"
         :data-scenario-id="item.id ?? `chat.legacy.${i + 1}`" :variant="index === i ? 'secondary' : 'ghost'"
         :aria-pressed="index === i" class="h-auto justify-start whitespace-normal text-start"
-        @click="emit('select', i, true)">{{ item.title }}</Button>
+        @click="emit('select', i, autoplay)">{{ item.title }}</Button>
     </div>
   </div>
 </template>

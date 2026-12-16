@@ -6,7 +6,8 @@ import { createClient } from "@workbench/api-client";
 import { createWorkflowGalleryPlayback, plannedWorkflowPreview, type WorkflowGalleryState } from "@workbench/api-client/workflow-gallery-playback";
 import { liveWorkflow, plannedWorkflowScenarioId, workflowScenarios, workflowSources, type WorkflowScenarioId } from "@workbench/design-tokens/workflow";
 import { downloadWorkflowTrace } from "@workbench/design-tokens/workflow-replay";
-import { WorkflowDag } from "@/components/agent/workflow-dag";
+import { TodoArtifact } from "@/components/agent/chat-workflow";
+import { useCopy } from "@/components/agent/copy";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScenarioDetails } from "./scenario-details";
@@ -16,6 +17,7 @@ const scenarioIndex = (id: WorkflowScenarioId) => workflowScenarios.findIndex(it
 const plannedIndex = scenarioIndex(plannedWorkflowScenarioId);
 
 export function DagGallery({ id, active, select }: { id?: WorkflowScenarioId; active: boolean; select: (index: number) => void }) {
+  const t = useCopy();
   const [state, setState] = useState<WorkflowGalleryState>({
     index: id ? scenarioIndex(id) : 0, playing: false, frames: [], recording: "empty", error: "", recordings: [],
   });
@@ -50,23 +52,26 @@ export function DagGallery({ id, active, select }: { id?: WorkflowScenarioId; ac
           <ScenarioControls index={state.index} scenarios={workflowScenarios} playing={state.playing} recording={state.recording} recordings={state.recordings}
             newSession={() => playback.current?.newSession()} openRecording={id => playback.current?.openRecording(id)}
             select={(i, play) => playback.current?.select(i, play)}
-            toggle={() => state.playing ? playback.current?.pause() : playback.current?.play()} />
+            onAutoplayChange={auto => playback.current?.setAutoAdvance(auto)}
+            toggle={auto => state.playing ? playback.current?.pause() : playback.current?.play(auto)} />
         </CardContent>
       </Card>
       <Card className="min-w-0 pb-0" aria-labelledby="workflow-dag-title">
-        <CardHeader>
-          <CardTitle id="workflow-dag-title"><h2 key={selected.id} className="scenario-title">{selected.title}</h2></CardTitle>
-          <CardDescription>{selected.summary}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {state.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
-          <WorkflowDag graph={graph} preview />
-          <div className="flex flex-wrap items-center gap-3">
-            <Button variant="outline" size="sm" disabled={!state.frames.length} onClick={() => downloadWorkflowTrace(
-              selected.id, state.frames.map((run, index) => ({ at: index * 180, scenario: selected.id, graph: liveWorkflow(run) })),
-            )}>Download OTLP JSON</Button>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <CardTitle id="workflow-dag-title"><h2 key={selected.id} className="scenario-title">{selected.title}</h2></CardTitle>
+            <CardDescription>{selected.summary}</CardDescription>
           </div>
-        </CardContent>
+          <Button variant="outline" size="sm" disabled={!state.frames.length} onClick={() => downloadWorkflowTrace(
+            selected.id, state.frames.map((run, index) => ({ at: index * 180, scenario: selected.id, graph: liveWorkflow(run) })),
+          )}>Download OTLP JSON</Button>
+        </CardHeader>
+        {state.error && (
+          <CardContent className="pt-0">
+            <p role="alert" className="text-sm text-destructive">{state.error}</p>
+          </CardContent>
+        )}
+        <TodoArtifact graph={graph} title={t.workflowSteps} run={state.current} />
         <ScenarioDetails id={selected.id} state={galleryState(state.current)} sources={Object.values(workflowSources)} />
       </Card>
     </div>

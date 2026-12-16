@@ -32,8 +32,8 @@ export function Gallery() {
         <Tabs className="mt-7 gap-0" value={tab} onValueChange={next => setRoute(pushGalleryRoute(next))}>
           <div className="border-b border-border pb-3">
             <TabsList aria-label="Agent surfaces">
-              <TabsTrigger value="chat"><Sparkles /> Deep Agents</TabsTrigger>
-              <TabsTrigger value="pipeline"><GitBranch /> Workflow</TabsTrigger>
+              <TabsTrigger value="chat"><Sparkles /> Agent</TabsTrigger>
+              <TabsTrigger value="pipeline"><GitBranch /> Workflow (To Do List)</TabsTrigger>
             </TabsList>
           </div>
           <TabsContent value="chat" forceMount className="min-w-0 data-[state=inactive]:hidden">

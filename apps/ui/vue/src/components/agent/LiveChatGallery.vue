@@ -42,14 +42,14 @@ const taskRun = computed(() => latestTaskRun(state.value.items));
     <section aria-label="Conversation scenarios" class="h-fit space-y-3 rounded-xl border bg-card p-4">
       <ScenarioControls :index="state.index" :scenarios="state.scenarios" :playing="state.playing" :recording="state.recording" :recordings="state.recordings"
         @new-session="playback?.newSession()" @open-recording="playback?.openRecording($event)"
-        @select="(i, play) => playback?.select(i, play)" @toggle="state.playing ? playback?.pause() : playback?.play()" />
+        @select="(i, play) => playback?.select(i, play)" @autoplay-change="auto => playback?.setAutoAdvance(auto)"
+        @toggle="auto => state.playing ? playback?.pause() : playback?.play(auto)" />
     </section>
     <section aria-label="Conversation preview" class="min-w-0 overflow-hidden rounded-xl border bg-card">
       <header class="flex items-center justify-between border-b px-4 py-3">
         <h2 :key="state.index" class="scenario-title font-semibold">{{ state.scenarios[state.index].title }}</h2>
         <span v-if="latest" role="status" class="text-sm text-muted-foreground">{{ runLabels[latest.status] }}</span>
       </header>
-      <ChatWorkflow :run="taskRun" />
       <p v-if="state.error" role="alert" class="px-4 py-2 text-sm text-destructive">{{ state.error }}</p>
       <div class="h-96 min-w-0 bg-background">
         <MessageScrollerProvider v-if="state.items.length" auto-scroll>
@@ -77,6 +77,7 @@ const taskRun = computed(() => latestTaskRun(state.value.items));
           {{ state.playing ? "Starting conversation…" : "Select a scenario or press Play to start." }}
         </p>
       </div>
+      <ChatWorkflow :run="taskRun" />
       <ScenarioDetails :id="state.scenarios[state.index].id ?? `chat.legacy.${state.index + 1}`"
         :state="galleryState(latest, taskRun)" :sources="chatSources" />
     </section>
