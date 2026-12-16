@@ -43,6 +43,24 @@ export function workflowApprovalText(run: Run) {
   return [run.approval, ...steps].join("\n");
 }
 
+// Tasks a workflow ran after approval, shown like tool calls with their actual results.
+export function executedTasks(run: Run): { tools: string[]; results: string[] } {
+  const execution = run.workflow_execution;
+  const outputs = run.workflow_results ?? {};
+  if (!execution) return { tools: [], results: [] };
+  const names = new Map(execution.tasks.map(task => [task.task_id, execution.steps[task.task_id]?.handler || task.content]));
+  const format = (value: unknown) => {
+    if (typeof value === "string") return value;
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      // Collected results are keyed by task ID. Show the handler names instead.
+      value = Object.fromEntries(Object.entries(value).map(([key, item]) => [names.get(key) ?? key, item]));
+    }
+    return JSON.stringify(value, null, 2);
+  };
+  const done = execution.tasks.filter(task => Object.hasOwn(outputs, task.task_id));
+  return { tools: done.map(task => names.get(task.task_id)!), results: done.map(task => format(outputs[task.task_id])) };
+}
+
 export const isTerminal = (status: Status) => status !== "running" && status !== "waiting";
 
 export type ModelChoice = "fake" | "none" | "server" | "openai" | "anthropic" | "nim" | "copilot" | "codex";

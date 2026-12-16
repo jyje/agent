@@ -5,7 +5,7 @@ import { useCopy } from "./copy";
 import { Fragment } from "react";
 import { AlertCircle, GitBranch, ShieldCheck, Wrench } from "lucide-react";
 import Markdown from "react-markdown";
-import { workflowProgress, workflowApprovalText, type Run } from "@workbench/api-client";
+import { executedTasks, workflowProgress, workflowApprovalText, type Run } from "@workbench/api-client";
 import { copy, type Copy } from "@workbench/design-tokens/locale";
 import { Feedback, type Controls } from "./model-settings";
 import { liveWorkflow } from "@workbench/design-tokens/workflow";
@@ -159,6 +159,7 @@ export function RunConversation({ controls, items, busy, onDecide, showRunId = t
                     {item.output && (item.kind === "chat"
                       ? <div className="workbench-markdown"><Markdown skipHtml>{item.output}</Markdown></div>
                       : <p className="workbench-result whitespace-pre-wrap break-words">{item.output}</p>)}
+                    {!!executedTasks(item).tools.length && <ToolTrace prefix={t.tools} {...executedTasks(item)} />}
                     {item.model_label && (item.workflow_brief || item.kind === "pipeline") && (
                       <div className="model-progress" role="status" data-active={!!item.model_activity}>
                         <strong>{workflowProgress(item, t)}</strong>

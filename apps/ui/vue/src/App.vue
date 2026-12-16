@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { workbenchCopy } from "@/components/agent/copy";
 import { computed, provide, onMounted, onUnmounted, ref, shallowRef, watch, type VNode } from "vue";
-import { type Run, isTerminal, latestTaskRun, workflowProgress, workflowApprovalText, type Kind, type WorkbenchState } from "@workbench/api-client";
+import { type Run, executedTasks, isTerminal, latestTaskRun, workflowProgress, workflowApprovalText, type Kind, type WorkbenchState } from "@workbench/api-client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, ArrowUpIcon, GitBranchIcon, LayoutGridIcon, PlusIcon, SparklesIcon } from "@lucide/vue";
 import { chatSuggestions, pushWorkbenchView, workbenchView, workspaceModes, type WorkbenchView } from "@workbench/design-tokens/workspace";
@@ -248,6 +248,7 @@ function onComposerKey(event: KeyboardEvent) {
                             <ToolTrace :prefix="t.tools" v-if="item.tools.length" :tools="item.tools" :results="item.tool_results" />
                             <ReplyMarkdown v-if="item.output && item.kind === 'chat'" :text="item.output" />
                             <p v-else-if="item.output" class="workbench-result whitespace-pre-wrap break-words">{{ item.output }}</p>
+                            <ToolTrace v-if="executedTasks(item).tools.length" :prefix="t.tools" v-bind="executedTasks(item)" />
                             <div v-if="item.model_label && (item.workflow_brief || item.kind === 'pipeline')"
                               class="model-progress" role="status" :data-active="!!item.model_activity">
                               <strong>{{ workflowProgress(item, t) }}</strong>
