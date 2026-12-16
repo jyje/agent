@@ -63,6 +63,44 @@ export function executedTasks(run: Run): { tools: string[]; results: string[] } 
 
 export const isTerminal = (status: Status) => status !== "running" && status !== "waiting";
 
+// Prompt input submit states, named after the AI Elements ChatStatus values.
+export type SubmitStatus = "ready" | "submitted" | "streaming";
+export function submitStatus(busy: boolean, active: boolean): SubmitStatus {
+  return busy ? "submitted" : active ? "streaming" : "ready";
+}
+
+// Text attachments are read in the browser and sent inside the prompt, within the API's 8000-character limit.
+export const promptLimit = 8000;
+export const attachmentAccept = "text/*,.md,.markdown,.json,.jsonl,.csv,.tsv,.yaml,.yml,.toml,.ini,.xml,.html,.css,.js,.jsx,.ts,.tsx,.vue,.py,.rb,.go,.rs,.java,.kt,.swift,.c,.h,.cpp,.sql,.sh,.log";
+export type PromptAttachment = { id: string; name: string; text: string };
+export function attachmentPrompt(text: string, files: readonly PromptAttachment[]) {
+  const blocks = files.map(file => `<attachment name="${file.name.replace(/"/g, "'")}">\n${file.text}\n</attachment>`);
+  // Without a message the file names lead, so session titles stay readable.
+  const lead = text.trim() || files.map(file => file.name).join(", ");
+  return [lead, ...blocks].filter(Boolean).join("\n\n");
+}
+// Split a sent prompt back into its message and attachment names for the conversation bubble.
+export function promptParts(prompt: string) {
+  const files: string[] = [];
+  const text = prompt.replace(/\n*<attachment name="([^"]*)">\n[\s\S]*?\n<\/attachment>/g, (_, name: string) => {
+    files.push(name);
+    return "";
+  }).trim();
+  return { text, files };
+}
+export async function readAttachments(files: Iterable<File>, current: readonly PromptAttachment[] = []) {
+  const added: PromptAttachment[] = [];
+  const rejected: string[] = [];
+  for (const file of files) {
+    const text = file.size <= promptLimit * 4 ? await file.text().catch(() => "") : "";
+    // NUL bytes mean a binary file. The model only receives text.
+    if (!text || text.includes("\u0000")) rejected.push(file.name);
+    else added.push({ id: `${file.name}-${file.size}-${file.lastModified}-${current.length + added.length}`, name: file.name, text });
+  }
+  return { files: [...current, ...added], rejected };
+}
+
+
 export type ModelChoice = "fake" | "none" | "server" | "openai" | "anthropic" | "nim" | "copilot" | "codex";
 // This is a browser preference, never authority to read the server's saved logins.
 export function privateHttpOrigin() {
@@ -89,6 +127,7 @@ export function createClient(baseUrl: string, token?: string, initial: ModelChoi
   let choice = initial;
   let key = "";
   let model = "";
+  let effort = "";
   const base = baseUrl.replace(/\/$/, "");
   const authorization = token ? { Authorization: `Bearer ${token}` } : undefined;
   async function request(path: string, body?: object): Promise<Run> {
@@ -97,6 +136,7 @@ export function createClient(baseUrl: string, token?: string, initial: ModelChoi
       modelHeaders["X-Orbit-Provider"] = choice;
       if (key) modelHeaders["X-Orbit-Key"] = key;
       if (model) modelHeaders["X-Orbit-Model"] = model;
+      if (effort) modelHeaders["X-Orbit-Effort"] = effort;
     }
     const response = await fetch(base + path, body === undefined ? { headers: authorization } : {
       method: "POST",
@@ -116,6 +156,11 @@ export function createClient(baseUrl: string, token?: string, initial: ModelChoi
       choice = next;
       key = secret.trim();
       model = name;
+      effort = "";
+    },
+    // Reasoning effort applies to the next request, so it can change within a session.
+    setEffort(level: string) {
+      effort = level;
     },
     create: (kind: Kind, prompt: string, thread_id?: string, request_id?: string, plan?: { workflow_plan_update?: WorkflowPlanUpdate; workflow_tasks?: WorkflowTask[]; workflow_execution?: WorkflowExecution }) =>
       request("/runs", { kind, prompt, thread_id, request_id, ...plan }),
@@ -222,6 +267,7 @@ export function createWorkbench(baseUrl: string, update: (state: WorkbenchState)
 
   return {
     configure: client.configure,
+    setEffort: client.setEffort,
     start: (kind: Kind, prompt: string) => perform(async () => {
       const previous = state.run;
       const continuation = kind === "chat" && previous?.kind === "chat" &&

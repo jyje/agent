@@ -42,6 +42,10 @@ const en = {
   generation: "Generation", span: "Span", close: "Close", timeline: "Timeline", parent: "Parent",
   avgLatency: "Avg latency", openSession: "Open session", loading: "Loading…",
   toDo: "To do", listView: "List view", graphView: "Graph view", collapse: "Collapse", expand: "Expand",
+  attach: "Attach text files", removeFile: "Remove", effort: "Reasoning effort", effortDefault: "Default",
+  noEffort: "This model has no reasoning effort setting.", sending: "Sending…",
+  rejectedFiles: "Only text files can be attached:", tooLong: "The message and attachments exceed 8,000 characters.",
+  efforts: { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" } as Record<string, string>,
 };
 const ko: typeof en = {
   copyCode: "코드 복사", copied: "복사 완료", copyFailed: "코드를 선택해 직접 복사해 주세요.",
@@ -86,6 +90,10 @@ const ko: typeof en = {
   generation: "생성", span: "스팬", close: "닫기", timeline: "타임라인", parent: "상위",
   avgLatency: "평균 지연", openSession: "세션 열기", loading: "불러오는 중…",
   toDo: "할 일", listView: "목록 보기", graphView: "그래프 보기", collapse: "접기", expand: "펼치기",
+  attach: "텍스트 파일 첨부", removeFile: "삭제", effort: "추론 강도", effortDefault: "기본값",
+  noEffort: "이 모델은 추론 강도를 지원하지 않습니다.", sending: "전송 중…",
+  rejectedFiles: "텍스트 파일만 첨부할 수 있습니다:", tooLong: "메시지와 첨부 파일이 8,000자를 넘습니다.",
+  efforts: { none: "없음", minimal: "최소", low: "낮음", medium: "보통", high: "높음", xhigh: "매우 높음", max: "최대" },
 };
 export type Copy = typeof en;
 type Surface = "next" | "vue" | "tauri";

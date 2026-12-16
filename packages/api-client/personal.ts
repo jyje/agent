@@ -95,6 +95,9 @@ export interface PersonalState {
   stats?: WorkspaceStats;
   auth?: AuthStatus;
   locale: "en" | "ko";
+  // Reasoning effort for the selected model. Empty means the model's default.
+  effort?: string;
+  efforts?: string[];
   server?: Record<Kind, "fake" | "live" | "none" | "server"> & {
     managed: boolean; persistent?: boolean; auth_required?: boolean; authenticated?: boolean; user?: string | null;
   };
@@ -299,14 +302,30 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       }
     }
     client.configure(model.provider, keys.get(model.provider) || "", model.id);
+    void loadEfforts(model);
     if (localDevices) {
       try {
         if (model.provider === "codex") sessionStorage.setItem(codexSelection, model.id);
         else sessionStorage.removeItem(codexSelection);
       } catch {}
     }
-    update({ model, error: "", reconnect: undefined });
+    update({ model, error: "", reconnect: undefined, effort: "", efforts: [] });
     return true;
+  }
+
+  async function loadEfforts(model: Model) {
+    if (!["openai", "anthropic"].includes(model.provider) || !model.id) return;
+    const query = "?model=" + encodeURIComponent(model.id);
+    const levels = await request<{ levels: string[] }>(`/providers/${model.provider}/efforts${query}`)
+      .then(data => data.levels, () => []);
+    if (closed || ui.model.provider !== model.provider || ui.model.id !== model.id) return;
+    update({ efforts: levels });
+  }
+
+  function setEffort(level: string) {
+    if (level && !ui.efforts?.includes(level)) return;
+    client.setEffort(level);
+    update({ effort: level });
   }
 
   function connection(provider: External, value: Connection) {
@@ -463,7 +482,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }
   window.addEventListener("pagehide", release);
   return {
-    ...client, choose, connect, inspect, followTrace, open, signIn, signOut, syncSessions,
+    ...client, choose, setEffort, connect, inspect, followTrace, open, signIn, signOut, syncSessions,
     overview: () => request<Overview>("/observability"),
     runDetail: (id: string) => request<Run>("/runs/" + id),
     privateOrigin, localDevices: !!localDevices,

@@ -90,8 +90,10 @@ export function Workbench({ initialView = "chat" }: { initialView?: WorkbenchVie
   }
   const controls = { ui, api: controller.current, t, disabled: busy || active, show };
 
-  async function send() {
-    if (await controller.current?.start(kind, prompt)) setPrompt("");
+  async function send(message: string) {
+    const started = await controller.current?.start(kind, message);
+    if (started) setPrompt("");
+    return started;
   }
 
   return (

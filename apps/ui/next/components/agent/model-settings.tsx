@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, Copy as CopyIcon, Check, ChevronDown, CircleOff, FlaskConical, Search, Server, Settings, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Activity, Copy as CopyIcon, Check, ChevronDown, CircleOff, FlaskConical, Gauge, Search, Server, Settings, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useState } from "react";
 import Image from "next/image";
@@ -37,12 +37,13 @@ export function ModelPicker({ ui, api, t, disabled, show, kind }: Controls & {ki
   return <div className="model-picker">
     <Popover.Root open={open} onOpenChange={v => { setSearch(""); setOpen(v); }}>
       <Popover.Trigger asChild>
-        <Button type="button" variant="ghost" size="sm" disabled={disabled} aria-label={t.choose} title={label}>
+        <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={t.choose}
+          title={selected.provider === "none" ? label : `${label} · ${modeText(inference(ui, kind), t)}`}>
           <Mark id={selected.provider} /><span>{label}</span><ChevronDown />
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="start" sideOffset={8} className="orbit-menu" aria-label={t.choose}>
+        <Popover.Content align="end" sideOffset={8} className="orbit-menu" aria-label={t.choose}>
           <label><Search /><Input placeholder={t.search} value={search} onChange={e => setSearch(e.target.value)} /></label>
           <div className="model-list">
             {options.map(m => <Button key={m.provider + m.id} variant="ghost" type="button"
@@ -57,12 +58,37 @@ export function ModelPicker({ ui, api, t, disabled, show, kind }: Controls & {ki
             {!options.length && <p>{t.empty}</p>}
           </div>
           <Button variant="ghost" onClick={() => { setOpen(false); show("settings"); }}><Settings />{t.settings}</Button>
-          <small>{t.newThread}</small>
+          <small>{selected.provider !== "none" && <>{modeText(inference(ui, kind), t)} · </>}{t.newThread}</small>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
-    {selected.provider !== "none" && <small>{modeText(inference(ui, kind), t)}</small>}
   </div>;
+}
+
+// Reasoning effort levels come from the selected model's profile. Models without one keep the menu disabled.
+export function EffortPicker({ ui, api, t, disabled }: Controls) {
+  const [open, setOpen] = useState(false);
+  const levels = ui.efforts ?? [];
+  const label = (level: string) => level ? t.efforts[level] ?? level : t.effortDefault;
+  return <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Trigger asChild>
+      <Button type="button" variant="outline" size="sm" className="effort-picker" disabled={disabled || !levels.length}
+        aria-label={`${t.effort}: ${label(ui.effort ?? "")}`} title={levels.length ? t.effort : t.noEffort}>
+        <Gauge /><span>{label(ui.effort ?? "")}</span><ChevronDown />
+      </Button>
+    </Popover.Trigger>
+    <Popover.Portal>
+      <Popover.Content align="end" sideOffset={8} className="orbit-menu effort-menu" aria-label={t.effort}>
+        <strong>{t.effort}</strong>
+        <div className="model-list">
+          {["", ...levels].map(level => <Button key={level || "default"} type="button" variant="ghost"
+            aria-pressed={(ui.effort ?? "") === level} onClick={() => { api?.setEffort(level); setOpen(false); }}>
+            <span>{label(level)}</span>{(ui.effort ?? "") === level && <Check />}
+          </Button>)}
+        </div>
+      </Popover.Content>
+    </Popover.Portal>
+  </Popover.Root>;
 }
 
 export function Feedback({ run, controls }: { run: Run; controls: Controls }) {

@@ -3,9 +3,9 @@
 import { useCopy } from "./copy";
 
 import { Fragment } from "react";
-import { AlertCircle, ShieldCheck, Wrench } from "lucide-react";
+import { AlertCircle, FileText, ShieldCheck, Wrench } from "lucide-react";
 import Markdown from "react-markdown";
-import { executedTasks, workflowProgress, workflowApprovalText, type Run } from "@workbench/api-client";
+import { executedTasks, promptParts, workflowProgress, workflowApprovalText, type Run } from "@workbench/api-client";
 import { copy, type Copy } from "@workbench/design-tokens/locale";
 import { Feedback, type Controls } from "./model-settings";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
@@ -130,7 +130,13 @@ export function RunConversation({ controls, items, busy, onDecide, showRunId = t
                 <MessageScrollerItem messageId={`${item.id}-user`}>
                   <Message align="end"><MessageContent>
                     <Bubble align="end" variant="muted">
-                      <BubbleContent className="whitespace-pre-wrap break-words">{item.prompt}</BubbleContent>
+                      <BubbleContent className="whitespace-pre-wrap break-words">
+                        {promptParts(item.prompt).text}
+                        {promptParts(item.prompt).files.length > 0 && <span className="bubble-files">
+                          {promptParts(item.prompt).files.map((name, index) =>
+                            <span key={`${name}-${index}`} className="prompt-attachment"><FileText aria-hidden="true" /><span>{name}</span></span>)}
+                        </span>}
+                      </BubbleContent>
                     </Bubble>
                   </MessageContent></Message>
                 </MessageScrollerItem>

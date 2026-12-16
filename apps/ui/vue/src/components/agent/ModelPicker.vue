@@ -19,13 +19,14 @@ const icon = (m: Model) => m.provider === "none" ? CircleOff : m.provider === "s
   <div class="model-picker">
     <PopoverRoot :open="open" @update:open="v => { query = ''; open = v }">
       <PopoverTrigger as-child>
-        <Button type="button" variant="ghost" size="sm" :disabled="disabled" :aria-label="t.choose" :title="label(ui.model)">
+        <Button type="button" variant="outline" size="sm" :disabled="disabled" :aria-label="t.choose"
+          :title="ui.model.provider === 'none' ? label(ui.model) : `${label(ui.model)} · ${modeText(inference(ui, kind), t)}`">
           <component v-if="icon(ui.model)" :is="icon(ui.model)" /><i v-else class="provider-mark" :data-provider="ui.model.provider" />
           <span>{{ label(ui.model) }}</span><ChevronDown />
         </Button>
       </PopoverTrigger>
       <PopoverPortal>
-        <PopoverContent align="start" :side-offset="8" class="orbit-menu" :aria-label="t.choose">
+        <PopoverContent align="end" :side-offset="8" class="orbit-menu" :aria-label="t.choose">
           <label><Search /><Input v-model="query" :placeholder="t.search" /></label>
           <div class="model-list">
             <Button v-for="m in options" :key="m.provider + m.id" type="button" variant="ghost"
@@ -37,10 +38,9 @@ const icon = (m: Model) => m.provider === "none" ? CircleOff : m.provider === "s
             <p v-if="!options.length">{{ t.empty }}</p>
           </div>
           <Button variant="ghost" @click="open = false; $emit('settings')"><Settings />{{ t.settings }}</Button>
-          <small>{{ t.newThread }}</small>
+          <small><template v-if="ui.model.provider !== 'none'">{{ modeText(inference(ui, kind), t) }} · </template>{{ t.newThread }}</small>
         </PopoverContent>
       </PopoverPortal>
     </PopoverRoot>
-    <small v-if="ui.model.provider !== 'none'">{{ modeText(inference(ui, kind), t) }}</small>
   </div>
 </template>

@@ -140,8 +140,6 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
 .workbench-approval { display: grid; gap: .75rem; background: #fff; border: 1px solid #dbc2cf; border-radius: .7rem; padding: 1rem; }
 .workbench-result { padding: .75rem .9rem; border: 1px solid var(--color-border); border-radius: .55rem; background: white; }
 .workbench-composer {
-  border-radius: 1.25rem;
-  padding: .4rem;
   background: var(--color-card);
   box-shadow: 0 2px 5px #4f234208, 0 12px 36px #4f23420d;
 }
@@ -149,13 +147,25 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
   border-color: var(--color-ring);
   box-shadow: 0 0 0 3px #934a6214, 0 10px 36px #680c2c0d;
 }
-.workbench-composer button[type="submit"] { border-radius: 50%; width: 2.25rem; height: 2.25rem; }
 .workbench-composer textarea { font-size: 1rem; min-height: 4.6rem; }
+.prompt-attachment {
+  display: inline-flex; align-items: center; gap: .35rem; max-width: 14rem; padding: .2rem .25rem .2rem .5rem;
+  border: 1px solid var(--color-border); border-radius: .55rem; background: #faf6f8; color: var(--color-foreground); font-size: .78rem;
+}
+.prompt-attachment svg { width: .85rem; height: .85rem; flex: none; }
+.prompt-attachment > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt-attachment button { display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: .4rem; color: var(--color-muted-foreground); }
+.prompt-attachment button:hover { background: #f0e4ea; color: var(--color-foreground); }
+.bubble-files { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; white-space: normal; }
+.bubble-files .prompt-attachment { background: #fff; padding-right: .5rem; }
+.prompt-notice { margin-top: .4rem; font-size: .8rem; color: var(--color-destructive); }
+.effort-picker span { white-space: nowrap; }
+.effort-menu { width: min(13rem, calc(100vw - 2rem)); }
+.effort-menu > strong { display: block; padding: .3rem .6rem .45rem; font-size: .8rem; color: var(--color-muted-foreground); font-weight: 600; }
 .workbench-composer textarea { max-block-size: min(13rem, 34dvh); overflow: auto; }
 
 @media (max-width: 960px) {
   .workbench { grid-template-columns: 12.4rem minmax(0, 1fr); }
-  .workbench-body[data-mode="pipeline"] { grid-template-columns: minmax(0, 1fr) 12.75rem; }
 }
 @media (max-width: 760px) {
   .workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -508,7 +518,7 @@ footer > .todo-artifact { margin: 0 .9rem -.35rem; padding-bottom: .8rem; border
   .workbench-rail { transition: transform var(--slide), opacity 190ms ease-out, max-height var(--slide), padding-block var(--slide); }
 }
 .provider-mark { width: 1.24rem; height: 1.24rem; flex: none; background: center/contain no-repeat; }
-.model-picker { display: flex; align-items: center; margin-right: auto; min-width: 0; gap: .4rem; }
+.model-picker { display: flex; align-items: center; margin-left: auto; min-width: 0; gap: .4rem; }
 .model-picker button { min-width: 0; max-width: min(34vw,18rem); border-radius: .6rem; color: var(--color-foreground); }
 .model-picker small, .workbench-suggestions small { font-size: .7rem; font-weight: 450; color: var(--color-muted-foreground); }
 .model-picker small { white-space: normal; line-height: 1.15; }

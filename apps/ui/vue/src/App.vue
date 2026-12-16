@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { workbenchCopy } from "@/components/agent/copy";
 import { computed, provide, onMounted, onUnmounted, ref, shallowRef, watch, type VNode } from "vue";
-import { type Run, executedTasks, isTerminal, latestTaskRun, workflowProgress, workflowApprovalText, type Kind, type WorkbenchState } from "@workbench/api-client";
+import { type Run, executedTasks, isTerminal, promptParts, latestTaskRun, workflowProgress, workflowApprovalText, type Kind, type WorkbenchState } from "@workbench/api-client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, ArrowUpIcon, GitBranchIcon, LayoutGridIcon, PlusIcon, SparklesIcon } from "@lucide/vue";
+import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, FileTextIcon, GitBranchIcon, LayoutGridIcon, PlusIcon, SparklesIcon } from "@lucide/vue";
 import { chatSuggestions, pushWorkbenchView, workbenchView, workspaceModes, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
 import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
-import ModelPicker from "@/components/agent/ModelPicker.vue";
+import PromptInput from "@/components/agent/PromptInput.vue";
 import ModelSettings from "@/components/agent/ModelSettings.vue";
 import Observability from "@/components/agent/Observability.vue";
 import Gallery from "@/components/agent/Gallery.vue";
@@ -17,7 +17,6 @@ import ToolTrace from "@/components/agent/ToolTrace.vue";
 import ReplyMarkdown from "@/components/agent/ReplyMarkdown.vue";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
 import { Message, MessageContent } from "@/components/ui/message";
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem,
@@ -91,7 +90,7 @@ async function connect() {
 const kind = ref<Kind>("chat");
 const prompt = ref("");
 
-const composer = ref<HTMLFormElement>();
+const composer = ref<HTMLElement>();
 const mode = computed(() => workspaceModes[kind.value]);
 const active = computed(() => !!state.value.run && !isTerminal(state.value.run.status));
 const taskRun = computed(() => latestTaskRun(timeline.value));
@@ -112,7 +111,6 @@ onUnmounted(() => {
   workbench?.close();
 });
 
-const canSend = computed(() => ready.value && !authLocked(ui.value) && !ui.value.reconnect && !state.value.busy && !active.value && !!prompt.value.trim());
 watch(() => state.value.run?.id, () => {
   const run = state.value.run;
   if (!run) return;
@@ -121,8 +119,10 @@ watch(() => state.value.run?.id, () => {
 });
 watch(view, value => { document.title = value === "gallery" ? "Gallery | Agent Orbit" : "Agent Orbit"; }, { immediate: true });
 
-async function send() {
-  if (canSend.value && await workbench?.start(kind.value, prompt.value)) prompt.value = "";
+async function send(message: string) {
+  const started = await workbench?.start(kind.value, message);
+  if (started) prompt.value = "";
+  return started;
 }
 
 function newSession() {
@@ -142,12 +142,6 @@ function useExample(text: string) {
   composer.value?.querySelector("textarea")?.focus();
 }
 
-function onComposerKey(event: KeyboardEvent) {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-    event.preventDefault();
-    if (canSend.value) (event.target as HTMLTextAreaElement).form?.requestSubmit();
-  }
-}
 </script>
 
 <template>
@@ -230,7 +224,11 @@ function onComposerKey(event: KeyboardEvent) {
                         <Message align="end">
                           <MessageContent>
                             <Bubble align="end" variant="muted">
-                              <BubbleContent class="whitespace-pre-wrap break-words">{{ item.prompt }}</BubbleContent>
+                              <BubbleContent class="whitespace-pre-wrap break-words">{{ promptParts(item.prompt).text }}<span v-if="promptParts(item.prompt).files.length" class="bubble-files">
+                                  <span v-for="(name, index) in promptParts(item.prompt).files" :key="`${name}-${index}`" class="prompt-attachment">
+                                    <FileTextIcon aria-hidden="true" /><span>{{ name }}</span>
+                                  </span>
+                                </span></BubbleContent>
                             </Bubble>
                           </MessageContent>
                         </Message>
@@ -289,22 +287,10 @@ function onComposerKey(event: KeyboardEvent) {
               <p v-if="!state.connected && active" role="status" class="mb-2 text-sm text-muted-foreground">{{ t.reconnect }}</p>
               <TodoArtifact :key="kind" :graph="kind === 'chat' ? chatWorkflow(taskRun) : liveWorkflow(currentRun)"
                 :title="kind === 'chat' ? t.todos : t.workflowSteps" :run="kind === 'chat' ? taskRun : currentRun" />
-              <form ref="composer" @submit.prevent="send">
-                <InputGroup class="workbench-composer rounded-2xl bg-card">
-                  <InputGroupTextarea v-model="prompt" :aria-label="t.message" :maxlength="8000" :rows="2" :disabled="!ready"
-                    :placeholder="kind === 'chat' ? t.chatPrompt : t.pipelinePrompt" @keydown="onComposerKey" />
-                  <InputGroupAddon align="block-end" class="justify-between">
-                    <ModelPicker :ui="ui" :api="workbench" :t="t" :kind="kind" :disabled="!ready || active || state.busy"
-                      @settings="settings = true" />
-                    <InputGroupButton v-if="active" type="button" variant="outline" :disabled="state.busy" @click="workbench?.cancel()">
-                      {{ t.cancel }}
-                    </InputGroupButton>
-                    <InputGroupButton type="submit" variant="default" size="icon-sm" :aria-label="t.send" :disabled="!canSend">
-                      <ArrowUpIcon />
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                </InputGroup>
-              </form>
+              <div ref="composer">
+                <PromptInput v-model="prompt" :ui="ui" :api="workbench" :t="t" :kind="kind" :ready="ready"
+                  :busy="state.busy" :active="active" :submit="send" @settings="settings = true" />
+              </div>
               <div v-if="ready && !timeline.length" class="workbench-suggestions">
                 <template v-if="kind === 'chat'">
                   <Button v-for="(suggestion, index) in chatSuggestions" :key="suggestion.label"

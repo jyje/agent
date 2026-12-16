@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
 import { createPersonal, defaults, reconnectNotice, spanTree, traceUsage, workspaceSummary } from "./personal";
+import { attachmentPrompt, promptParts, readAttachments, submitStatus } from "./index";
 
 function fixture(options: { managed?: boolean; missing?: boolean; denied?: boolean; remote?: boolean } = {}) {
   const tab = new Map<string, string>();
@@ -263,4 +264,20 @@ test("observability grid helpers filter rows, total metrics and lay out a trace 
   assert.equal(picked?.tab === "sessions" && picked.traces.length, 1);
   assert.equal(formatLatency(0.2), "<1 ms");
   assert.equal(formatLatency(2500), "2.50 s");
+});
+
+test("prompt input reads text attachments and reports its submit status", async () => {
+  const note = new File(["Deploy on Friday."], "notes.md", { type: "text/markdown" });
+  const binary = new File([new Uint8Array([0x89, 0x50, 0x00, 0x47])], "image.png", { type: "image/png" });
+  const { files, rejected } = await readAttachments([note, binary]);
+  assert.deepEqual(files.map(file => file.name), ["notes.md"]);
+  assert.deepEqual(rejected, ["image.png"]);
+  assert.equal(attachmentPrompt("  Summarize this  ", files),
+    'Summarize this\n\n<attachment name="notes.md">\nDeploy on Friday.\n</attachment>');
+  assert.equal(attachmentPrompt("Hi", []), "Hi");
+  assert.deepEqual(promptParts(attachmentPrompt("Summarize this", files)), { text: "Summarize this", files: ["notes.md"] });
+  assert.deepEqual(promptParts(attachmentPrompt("", files)), { text: "notes.md", files: ["notes.md"] });
+  assert.equal(submitStatus(false, false), "ready");
+  assert.equal(submitStatus(true, true), "submitted");
+  assert.equal(submitStatus(false, true), "streaming");
 });
