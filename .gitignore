@@ -27,3 +27,8 @@ next-env.d.ts
 *.sqlite3
 *.sqlite3-shm
 *.sqlite3-wal
+
+# Agent configuration stays local. Only the shared skills are versioned;
+# .agents links to .claude so other agents read the same skills.
+/.claude/*
+!/.claude/skills/

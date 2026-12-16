@@ -157,7 +157,7 @@ Open **Gallery** in Next.js or Vue to play real conversation and workflow runs. 
 
 The **Workflow DAG** section shares scenario IDs and source paths between React Flow (Next.js) and Vue Flow (Vue and Tauri). Open [the parallel scenario](http://127.0.0.1:3000/gallery?scenario=pipeline.dag.parallel#workflow-dag) or [the Vue gallery](http://localhost:1420/gallery?scenario=pipeline.dag.parallel). In Tauri, open **Gallery** and select **Workflow**.
 
-Use `/gallery?tab=chat#2` for chat or `/gallery?tab=workflow#2` for workflows. Existing `/gallery#2` links still open Workflow. Arrows pause at the start of the selected step. Clicking a scenario plays through that scenario. **Play** continues through the remaining scenarios. Both tabs save actual execution events in the browser and reuse them on replay. **Download OTLP JSON** exports workflow events as span events. The [Gallery Design skill](skills/gallery-design/SKILL.md) defines the shared controls and playback behavior.
+Use `/gallery?tab=chat#2` for chat or `/gallery?tab=workflow#2` for workflows. Existing `/gallery#2` links still open Workflow. Arrows pause at the start of the selected step. Clicking a scenario plays through that scenario. **Play** continues through the remaining scenarios. Both tabs save actual execution events in the browser and reuse them on replay. **Download OTLP JSON** exports workflow events as span events. The [Gallery Design skill](.claude/skills/gallery-design/SKILL.md) defines the shared controls and playback behavior.
 
 In the Workflow tab, select **Execute a workflow plan** to run a dependency graph via FastAPI direct mode or Aegra. The DAG shows live task status, logs, and JSON outputs. The [agent workflow plan contract](docs/agent-workflow-plan.md) describes how other agents can reuse the executor with their own task handlers.
 
@@ -274,4 +274,4 @@ The README follows [centered-readme](https://github.com/jyje/skills/tree/main/ce
 
 ## Repository workflow
 
-[Git Commit Helper](skills/git-commit-helper/SKILL.md) covers scope review, staging by feature, commit messages and verification.
+Agent skills live in `.claude/skills`, and `.agents` links to the same folder. [Git Commit Helper](.claude/skills/git-commit-helper/SKILL.md) splits changes by concern and writes gitmoji commit messages. [centered-readme](.claude/skills/centered-readme/SKILL.md) and [python-lint](.claude/skills/python-lint/SKILL.md) come from [jyje/skills](https://github.com/jyje/skills). Other files in `.claude` stay local.

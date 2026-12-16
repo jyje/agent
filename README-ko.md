@@ -157,7 +157,7 @@ Next.js와 Vue의 **Gallery**에서 실제 대화와 워크플로우를 재생�
 
 **Workflow DAG** 섹션은 Next.js의 React Flow와 Vue·Tauri의 Vue Flow에서 시나리오 ID와 소스 경로를 공유합니다. [병렬 실행 시나리오](http://127.0.0.1:3000/gallery?scenario=pipeline.dag.parallel#workflow-dag)나 [Vue 갤러리](http://localhost:1420/gallery?scenario=pipeline.dag.parallel)를 열어볼 수 있습니다. Tauri에서는 **Gallery**를 열고 **Workflow** 탭을 선택합니다.
 
-대화는 `/gallery?tab=chat#2`, 워크플로우는 `/gallery?tab=workflow#2`로 엽니다. 기존 `/gallery#2` 링크는 워크플로우로 연결됩니다. 이전·다음 화살표는 재생을 멈추고 선택한 단계의 시작 위치로 이동합니다. 시나리오를 클릭하면 해당 단계까지만 재생하고, **Play**는 이후 단계까지 진행합니다. 두 탭 모두 실제 실행 이벤트를 브라우저에 저장하며 리플레이에 재사용합니다. **Download OTLP JSON**은 워크플로우 이벤트를 스팬 이벤트로 내보냅니다. 공통 조작과 재생 규칙은 [Gallery Design 스킬](skills/gallery-design/SKILL.md)에 있습니다.
+대화는 `/gallery?tab=chat#2`, 워크플로우는 `/gallery?tab=workflow#2`로 엽니다. 기존 `/gallery#2` 링크는 워크플로우로 연결됩니다. 이전·다음 화살표는 재생을 멈추고 선택한 단계의 시작 위치로 이동합니다. 시나리오를 클릭하면 해당 단계까지만 재생하고, **Play**는 이후 단계까지 진행합니다. 두 탭 모두 실제 실행 이벤트를 브라우저에 저장하며 리플레이에 재사용합니다. **Download OTLP JSON**은 워크플로우 이벤트를 스팬 이벤트로 내보냅니다. 공통 조작과 재생 규칙은 [Gallery Design 스킬](.claude/skills/gallery-design/SKILL.md)에 있습니다.
 
 Workflow 탭의 **Execute a workflow plan**을 선택하면 FastAPI 직접 모드 또는 Aegra로 의존성 그래프를 실행합니다. DAG에서 실시간 작업 상태, 로그, JSON 결과를 확인할 수 있습니다. 다른 에이전트에서 자체 작업 핸들러를 등록하는 방법은 [에이전트 WorkflowPlan 계약](docs/agent-workflow-plan.md)에 있습니다.
 
@@ -274,4 +274,4 @@ README는 [centered-readme](https://github.com/jyje/skills/tree/main/centered-re
 
 ## 저장소 작업
 
-[Git Commit Helper](skills/git-commit-helper/SKILL.md)는 변경 범위 확인, 기능별 스테이징, 커밋 메시지 작성과 검증을 안내합니다.
+에이전트 스킬은 `.claude/skills`에 있고, `.agents`는 같은 폴더를 가리키는 심볼릭 링크입니다. [Git Commit Helper](.claude/skills/git-commit-helper/SKILL.md)는 변경을 관심사별로 나누고 gitmoji 형식의 커밋 메시지를 작성합니다. [centered-readme](.claude/skills/centered-readme/SKILL.md)와 [python-lint](.claude/skills/python-lint/SKILL.md)는 [jyje/skills](https://github.com/jyje/skills)에서 가져왔습니다. `.claude`의 나머지 파일은 로컬에만 둡니다.
