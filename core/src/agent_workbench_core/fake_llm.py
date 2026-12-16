@@ -168,8 +168,20 @@ class FakeLLM(BaseChatModel):
             await asyncio.sleep(self.latency)
         return self._generate(messages, stop, **kwargs)
 
+    @staticmethod
+    def _usage(messages: list[BaseMessage], reply: AIMessage) -> dict[str, int]:
+        """Estimate token usage (about four ASCII characters per token) so offline traces show metrics."""
+        def count(text: str) -> int:
+            return max(1, round(sum(0.25 if char.isascii() else 1 for char in text))) if text else 0
+        prompt = "".join(message.text for message in messages)
+        answer = reply.text + "".join(json.dumps(call["args"]) for call in reply.tool_calls)
+        usage = {"input_tokens": count(prompt), "output_tokens": count(answer)}
+        return {**usage, "total_tokens": usage["input_tokens"] + usage["output_tokens"]}
+
     def _generate(self, messages, stop=None, run_manager=None, **kwargs: Any) -> ChatResult:
-        return ChatResult(generations=[ChatGeneration(message=self._reply(messages, stop))])
+        reply = self._reply(messages, stop)
+        reply.usage_metadata = self._usage(messages, reply)
+        return ChatResult(generations=[ChatGeneration(message=reply)])
 
     def _stream(self, messages, stop=None, run_manager=None, **kwargs: Any) -> Iterator[ChatGenerationChunk]:
         reply = self._reply(messages, stop)
@@ -180,6 +192,7 @@ class FakeLLM(BaseChatModel):
                 {"name": call["name"], "args": json.dumps(call["args"]), "id": call["id"], "index": index}
                 for index, call in enumerate(reply.tool_calls)
             ]))
+        yield ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=self._usage(messages, reply)))
 
     async def _astream(self, messages, stop=None, run_manager=None, **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
         if self.latency:
