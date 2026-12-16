@@ -275,3 +275,34 @@ def test_copilot_login_accepts_private_plaintext_storage(tmp_path, monkeypatch):
             await account.close()
 
     asyncio.run(run())
+
+
+def test_reasoning_effort_follows_the_model_profile():
+    async def verify():
+        async with client() as api:
+            levels = (await api.get("/providers/openai/efforts", params={"model": "gpt-5-mini"})).json()["levels"]
+            assert {"low", "medium", "high"} <= set(levels)
+            assert (await api.get("/providers/openai/efforts", params={"model": "gpt-4o"})).json() == {"levels": []}
+            assert (await api.get("/providers/codex/efforts", params={"model": "gpt-5"})).json() == {"levels": []}
+            claude = (await api.get("/providers/anthropic/efforts", params={"model": "claude-opus-4-5-20251101"})).json()
+            assert claude["levels"][:3] == ["low", "medium", "high"]
+
+            def request(provider, key, name, effort=""):
+                headers = {"x-orbit-provider": provider, "x-orbit-key": key, "x-orbit-model": name}
+                if effort:
+                    headers["x-orbit-effort"] = effort
+                return httpx.Request("POST", "http://test/runs", headers=headers)
+
+            openai = models.selected_model(request("openai", "sk-local-effort", "gpt-5-mini", "high"), False)
+            assert openai.reasoning_effort == "high"
+            # Without a choice, the default model keeps its fast setting.
+            assert models.selected_model(request("openai", "sk-local-effort", "gpt-5-mini"), False).reasoning_effort == "minimal"
+            anthropic = models.selected_model(
+                request("anthropic", "sk-ant-local-effort", "claude-opus-4-5-20251101", "low"), False
+            )
+            assert anthropic.reasoning_effort == "low"
+            with pytest.raises(models.HTTPException) as error:
+                models.selected_model(request("openai", "sk-local-effort", "gpt-4o", "high"), False)
+            assert error.value.status_code == 422
+
+    asyncio.run(verify())

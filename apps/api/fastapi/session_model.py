@@ -62,6 +62,28 @@ def selectable(provider, name):
     )
 
 
+def effort_levels(provider: str | None, name: str) -> list[str]:
+    """Reasoning effort levels the model declares in its LangChain profile, or none."""
+    if provider not in {"openai", "anthropic"} or not name or not selectable(provider, name):
+        return []
+    if provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        model: BaseChatModel = ChatAnthropic(model=name, api_key="sk-ant-profile")
+    else:
+        from langchain_openai import ChatOpenAI
+
+        model = ChatOpenAI(model=name, api_key="profile")
+    levels = (model.profile or {}).get("reasoning_effort_levels") or []
+    return [level for level in levels if isinstance(level, str)]
+
+
+@router.get("/{provider}/efforts")
+async def efforts(provider: str, model: str = "") -> dict[str, list[str]]:
+    """Effort choices for the prompt menu. Empty when the model has no effort setting."""
+    return {"levels": effort_levels(provider, model)}
+
+
 @router.post("/{provider}/models")
 async def discover(provider: Literal["openai", "nim", "anthropic"], request: Request):
     await require_principal(request, getattr(request.app.state, "store", None))
@@ -310,13 +332,23 @@ def selected_model(
     name = name or (OPENAI_MODEL if provider == "openai" else "")
     if not selectable(provider, name):
         raise HTTPException(422, "Select a chat model.")
+    effort = request.headers.get("x-orbit-effort", "").strip()
+    if effort and effort not in effort_levels(provider, name):
+        raise HTTPException(422, "This model does not support that reasoning effort.")
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
-        return ChatAnthropic(model=name, api_key=key, max_retries=1, timeout=90, max_tokens=8192)
+        options = {"reasoning_effort": effort} if effort else {}
+        return ChatAnthropic(
+            model=name, api_key=key, max_retries=1, timeout=90, max_tokens=8192, **options
+        )
     from langchain_openai import ChatOpenAI
 
-    options = {"reasoning_effort": "minimal"} if name == OPENAI_MODEL else {}
+    options = (
+        {"reasoning_effort": effort}
+        if effort
+        else {"reasoning_effort": "minimal"} if name == OPENAI_MODEL else {}
+    )
     return ChatOpenAI(
         model=name,
         api_key=key,
