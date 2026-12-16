@@ -1,11 +1,55 @@
 import type { Overview } from "./observability";
 import { privateHttpOrigin, canEnterKey, createWorkbench, isTerminal, type Kind, type ModelChoice, type Run, type WorkbenchState } from "./index";
 
-export const external = ["openai", "anthropic", "codex", "nim", "copilot"] as const;
+export const apiGroups = ["openai", "anthropic", "gemini"] as const;
+export type ProviderType = typeof apiGroups[number];
+export const standaloneProviders = ["codex", "nim", "copilot"] as const;
+export type StandaloneProvider = typeof standaloneProviders[number];
+export const external = ["openai", "anthropic", "gemini", "codex", "nim", "copilot"] as const;
 export type External = typeof external[number];
-export const names = { openai: "OpenAI", anthropic: "Anthropic", codex: "Codex", nim: "NVIDIA NIM", copilot: "GitHub Copilot",
-  fake: "FakeLLM", none: "No LLM", server: "Server default" };
-export type Model = { provider: ModelChoice; id: string; label: string };
+export const names: Record<string, string> = {
+  openai: "OpenAI API", anthropic: "Anthropic API", gemini: "Google AI API",
+  codex: "OpenAI Codex", nim: "NVIDIA NIM API", copilot: "GitHub Copilot",
+  fake: "FakeLLM", none: "No LLM", server: "Server default",
+};
+export const defaultBaseUrls: Record<ProviderType, string> = {
+  openai: "https://api.openai.com/v1",
+  anthropic: "https://api.anthropic.com/v1",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
+};
+export type SavedProvider = {
+  id: string;
+  type: ProviderType;
+  name: string;
+  base_url: string;
+  enabled: boolean;
+  has_key: boolean;
+};
+export type Model = {
+  provider: ModelChoice;
+  id: string;
+  label: string;
+  providerType?: External | "fake" | "none" | "server";
+  providerName?: string;
+};
+export function providerMark(model: Pick<Model, "provider" | "providerType">): External | "fake" | "none" | "server" {
+  if (model.providerType) return model.providerType;
+  return model.provider.startsWith("prov_") ? "openai" : (model.provider as External | "fake" | "none" | "server");
+}
+export function providerLabel(model: Pick<Model, "provider" | "providerName">) {
+  return model.providerName || names[model.provider] || model.provider;
+}
+export function runModelMeta(
+  run: Pick<Run, "provider" | "model_label">,
+  savedProviders: readonly SavedProvider[] = [],
+) {
+  const providerId = run.provider || "";
+  const saved = savedProviders.find(item => item.id === providerId);
+  const providerName = saved?.name || (providerId ? names[providerId] : "");
+  const model = run.model_label || "";
+  if (providerName && model && providerName !== model) return `${providerName} · ${model}`;
+  return model || providerName || "";
+}
 type Connection = { enabled: boolean; busy?: boolean; error?: string; code?: string; url?: string };
 export type Session = { id: string; title: string; runs: string[]; kind?: Kind; status?: Run["status"] };
 export type Rating = { value: number; sync: "local" | "sent" | "retry" };
@@ -88,7 +132,8 @@ export interface PersonalState {
   trustPrivateHttp?: boolean;
   model: Model;
   models: Model[];
-  connections: Partial<Record<External, Connection>>;
+  savedProviders: SavedProvider[];
+  connections: Record<string, Connection | undefined>;
   sessions: Session[];
   ratings: Record<string, Rating>;
   observations: Record<string, Observation>;
@@ -108,7 +153,9 @@ export interface PersonalState {
 }
 const fake: Model = { provider: "fake", id: "", label: names.fake };
 const fixed: Model[] = [fake, { provider: "none", id: "", label: names.none }, { provider: "server", id: "", label: names.server }];
-export const defaults: PersonalState = { model: fake, models: fixed, connections: {}, sessions: [], ratings: {}, observations: {}, locale: "en" };
+export const defaults: PersonalState = {
+  model: fake, models: fixed, savedProviders: [], connections: {}, sessions: [], ratings: {}, observations: {}, locale: "en",
+};
 const storageKey = "orbit:personal:v1";
 const codexSelection = "orbit:codex-model:v1";
 const activeSession = "orbit:active-session:v1";
@@ -137,7 +184,11 @@ export function workspaceSummary(ui: PersonalState) {
 }
 
 export function reconnecting(ui: PersonalState) {
-  return !!ui.reconnect && !!ui.connections[ui.reconnect.provider as External]?.busy;
+  if (!ui.reconnect) return false;
+  if (ui.connections[ui.reconnect.provider]?.busy) return true;
+  return ui.savedProviders.some(
+    item => (item.id === ui.reconnect?.provider || item.type === ui.reconnect?.provider) && !!ui.connections[item.id]?.busy,
+  );
 }
 
 export function reconnectNotice(ui: PersonalState, t: { unavailable: string; reconnectModel: string; authRequired?: string }) {
@@ -147,12 +198,13 @@ export function reconnectNotice(ui: PersonalState, t: { unavailable: string; rec
 }
 
 export function inference(ui: PersonalState, kind: Kind) {
-  return ui.model.provider === "server" ? ui.server?.[kind] || "server" : ui.model.provider;
+  return ui.model.provider === "server" ? ui.server?.[kind] || "server" : providerMark(ui.model);
 }
 
 export function choices(state: PersonalState, kind: Kind, search: string) {
+  const needle = search.trim().toLowerCase();
   return state.models.filter(m => (m.provider !== "none" || kind === "pipeline") &&
-    [names[m.provider], m.id, m.label].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+    [providerLabel(m), names[providerMark(m)], m.id, m.label].join(" ").toLowerCase().includes(needle));
 }
 
 export function createPersonal(base: string, onRun: (state: WorkbenchState) => void,
@@ -161,10 +213,11 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   let current: Run | undefined;
   let lastStatus: Run["status"] | undefined;
   let closed = false;
+  const privateOrigin = privateHttpOrigin();
   const localDevices = token ? base : ["http://localhost:1420", "http://127.0.0.1:1420",
-    "http://localhost:3000", "http://127.0.0.1:3000"].includes(location.origin) ? "http://127.0.0.1:8000" : "";
+    "http://localhost:3000", "http://127.0.0.1:3000"].includes(location.origin) ? "http://127.0.0.1:8000" : privateOrigin ? base : "";
   const keys = new Map<ModelChoice, string>();
-  const attempts = new Map<External, number>();
+  const attempts = new Map<string, number>();
   const persistLocal = () => {
     const payload = ui.server?.persistent || ui.auth?.required
       ? { locale: ui.locale }
@@ -183,11 +236,10 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     const { sessions = [], ratings = {}, locale } = JSON.parse(localStorage.getItem(storageKey) || "{}");
     ui = { ...ui, sessions, ratings, locale: locale === "ko" ? "ko" : "en" };
   } catch {}
-  // Private network addresses are always trusted. Device grants still stay in this tab's memory.
-  const privateOrigin = privateHttpOrigin();
+  // Private network addresses are always trusted.
   if (privateOrigin) ui.trustPrivateHttp = true;
   // Remember only the chosen model ID for this tab. Never persist a grant or API key.
-  if (localDevices && canEnterKey()) {
+  if (localDevices && canEnterKey(ui.trustPrivateHttp)) {
     try {
       const id = sessionStorage.getItem(codexSelection);
       if (id) {
@@ -198,13 +250,20 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }
   onChange(ui);
 
-  async function request<T>(path: string, body?: object, key?: string, local = false): Promise<T> {
+  async function request<T>(
+    path: string,
+    body?: object,
+    key?: string,
+    local = false,
+    method?: "GET" | "POST" | "PATCH" | "DELETE",
+  ): Promise<T> {
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = "Bearer " + token;
     if (key) headers["X-Orbit-Key"] = key;
     if (body) headers["Content-Type"] = "application/json";
     if (local) headers["X-Orbit-Local"] = "1";
-    const response = await fetch((local ? localDevices : base) + path, { headers, method: body ? "POST" : "GET",
+    const resolvedMethod = method ?? (body ? "POST" : "GET");
+    const response = await fetch((local ? localDevices : base) + path, { headers, method: resolvedMethod,
       credentials: local ? "omit" : "same-origin",
       keepalive: path === "/providers/device/disconnect",
       redirect: "error", cache: "no-store", body: body ? JSON.stringify(body) : undefined });
@@ -273,14 +332,20 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       const model = fixed.find(m => m.provider === "server")!;
       update({ server, auth, models: [model], connections: {} });
       choose(model);
-      if (server.persistent && auth.authenticated) void syncSessions(true);
+      if (server.persistent && auth.authenticated) {
+        void syncSessions(true);
+        void syncSavedProviders();
+      }
     } else {
       update({
         server,
         auth,
         ...(auth.required && !auth.authenticated ? { sessions: [], ratings: {}, stats: undefined } : {}),
       });
-      if (server.persistent && auth.authenticated) void syncSessions(true);
+      if (server.persistent && auth.authenticated) {
+        void syncSessions(true);
+        void syncSavedProviders();
+      }
       if (restoreSelection && !attempts.has("codex")) {
         if (!auth.authenticated) connection("codex", { enabled: false });
         else if (ui.reconnect?.provider === "codex") void connect("codex", "", true);
@@ -314,7 +379,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }
 
   async function loadEfforts(model: Model) {
-    if (!["openai", "anthropic"].includes(model.provider) || !model.id) return;
+    const kind = providerMark(model);
+    if (!["openai", "anthropic"].includes(kind) || !model.id) return;
     const query = "?model=" + encodeURIComponent(model.id);
     const levels = await request<{ levels: string[] }>(`/providers/${model.provider}/efforts${query}`)
       .then(data => data.levels, () => []);
@@ -328,7 +394,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     update({ effort: level });
   }
 
-  function connection(provider: External, value: Connection) {
+  function connection(provider: string, value: Connection) {
     update({ connections: { ...ui.connections, [provider]: value } });
   }
   function disconnect(provider: External) {
@@ -343,6 +409,124 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     if (ui.model.provider === provider && !ui.reconnect) choose(fake);
     update({ models: ui.models.filter(m => m.provider !== provider) });
     connection(provider, { enabled: false });
+  }
+
+  async function connectSaved(saved: SavedProvider) {
+    if (authLocked(ui)) return;
+    const attempt = (attempts.get(saved.id) || 0) + 1;
+    attempts.set(saved.id, attempt);
+    const stale = () => closed || attempts.get(saved.id) !== attempt;
+    update({ models: ui.models.filter(m => m.provider !== saved.id) });
+    connection(saved.id, { enabled: true, busy: true });
+    try {
+      const catalog = await request<Record<string, string>>(`/providers/saved/${saved.id}/models`, {});
+      if (stale()) return;
+      const currentSaved = ui.savedProviders.find(item => item.id === saved.id) ?? saved;
+      const models: Model[] = Object.entries(catalog).map(([id, label]) => ({
+        provider: saved.id as ModelChoice,
+        providerType: currentSaved.type,
+        providerName: currentSaved.name,
+        id,
+        label,
+      }));
+      if (!models.length) throw new Error("No chat models available");
+      update({ models: [...ui.models.filter(m => m.provider !== saved.id), ...models] });
+      connection(saved.id, { enabled: true });
+      const original = models.find(m =>
+        (m.provider === ui.reconnect?.provider || m.providerType === ui.reconnect?.provider) && m.id === ui.reconnect?.id);
+      if (original) choose(original);
+    } catch (err) {
+      if (!stale()) connection(saved.id, { enabled: true, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  async function syncSavedProviders() {
+    if (ui.server?.managed || authLocked(ui)) return;
+    try {
+      const saved = await request<SavedProvider[]>("/providers/saved");
+      if (closed) return;
+      update({ savedProviders: saved });
+      for (const item of saved) {
+        const needed = ui.reconnect && (item.id === ui.reconnect.provider || item.type === ui.reconnect.provider);
+        if (item.enabled || needed) void connectSaved(item);
+        else connection(item.id, { enabled: false });
+      }
+    } catch {}
+  }
+
+  async function addProvider(input: { type: ProviderType; name: string; api_key: string; base_url?: string }) {
+    if (authLocked(ui)) return { ok: false, error: "Sign in required." };
+    try {
+      const created = await request<SavedProvider>("/providers/saved", {
+        type: input.type,
+        name: input.name.trim(),
+        api_key: input.api_key.trim(),
+        base_url: input.base_url?.trim() || undefined,
+        enabled: true,
+      });
+      if (closed) return { ok: false };
+      update({ savedProviders: [...ui.savedProviders, created] });
+      void connectSaved(created);
+      return { ok: true, provider: created };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async function updateProvider(
+    id: string,
+    patch: { name?: string; api_key?: string; base_url?: string; enabled?: boolean },
+  ) {
+    if (authLocked(ui)) return { ok: false, error: "Sign in required." };
+    try {
+      const updated = await request<SavedProvider>(`/providers/saved/${id}`, patch, undefined, false, "PATCH");
+      if (closed) return { ok: false };
+      const savedProviders = ui.savedProviders.map(item => item.id === id ? updated : item);
+      const models = ui.models.map(m => m.provider === id ? { ...m, providerName: updated.name } : m);
+      const model = ui.model.provider === id ? { ...ui.model, providerName: updated.name } : ui.model;
+      update({ savedProviders, models, model });
+      if ((patch.api_key?.trim() || patch.base_url !== undefined) && updated.enabled) {
+        void connectSaved(updated);
+      }
+      return { ok: true, provider: updated };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async function deleteProvider(id: string) {
+    if (authLocked(ui)) return false;
+    try {
+      await request<{ ok: boolean }>(`/providers/saved/${id}`, undefined, undefined, false, "DELETE");
+      if (closed) return false;
+      attempts.set(id, (attempts.get(id) || 0) + 1);
+      if (ui.model.provider === id && !ui.reconnect) choose(fake);
+      const nextConnections = { ...ui.connections };
+      delete nextConnections[id];
+      update({
+        savedProviders: ui.savedProviders.filter(item => item.id !== id),
+        models: ui.models.filter(m => m.provider !== id),
+        connections: nextConnections,
+      });
+      return true;
+    } catch (err) {
+      update({ error: err instanceof Error ? err.message : String(err) });
+      return false;
+    }
+  }
+
+  async function toggleSaved(id: string, enabled: boolean) {
+    if (authLocked(ui)) return;
+    const result = await updateProvider(id, { enabled });
+    if (!result.ok || !result.provider) return;
+    if (enabled) {
+      void connectSaved(result.provider);
+    } else {
+      attempts.set(id, (attempts.get(id) || 0) + 1);
+      if (ui.model.provider === id && !ui.reconnect) choose(fake);
+      update({ models: ui.models.filter(m => m.provider !== id) });
+      connection(id, { enabled: false });
+    }
   }
 
   async function connect(provider: External, key = "", restore = false) {
@@ -426,15 +610,22 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       if (ui.server?.persistent) {
         try { sessionStorage.setItem(activeSession, current.thread_id); } catch {}
       }
-      const model = ui.models.find(m => m.provider === (current?.provider || "server") &&
-        (!m.id || m.id === current?.model_label));
+      const wantedProvider = current?.provider || "server";
+      const model = ui.models.find(m =>
+        (m.provider === wantedProvider || m.providerType === wantedProvider) && (!m.id || m.id === current?.model_label));
       if (model) choose(model);
       else {
-        const provider = current.provider as ModelChoice;
+        const provider = wantedProvider as ModelChoice;
         const id = current.model_label || "";
         client.configure(provider, "", id);
         const reconnect = { provider, id, label: id };
         update({ model: reconnect, reconnect });
+        const saved = ui.savedProviders.find(item => item.id === provider || item.type === provider);
+        if (saved && !ui.connections[saved.id]?.busy) {
+          void connectSaved(saved);
+        } else if ((provider === "codex" || provider === "copilot") && localDevices && !ui.connections[provider]?.busy) {
+          void connect(provider, "", true);
+        }
       }
     }
     return loaded;
@@ -448,6 +639,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       const res = await request<{ authenticated: boolean; user?: string | null }>("/auth/session", { token: trimmed });
       update({ auth: { required: true, authenticated: res.authenticated, user: res.user }, error: "" });
       await syncSessions(true);
+      if (ui.server?.persistent) void syncSavedProviders();
       return true;
     } catch (err) {
       update({ auth: { required: true, authenticated: false, user: null, error: err instanceof Error ? err.message : String(err) } });
@@ -465,6 +657,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       sessions: [],
       ratings: {},
       observations: {},
+      savedProviders: [],
+      models: fixed,
       stats: undefined,
       error: "",
       traceError: "",
@@ -483,6 +677,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   window.addEventListener("pagehide", release);
   return {
     ...client, choose, setEffort, connect, inspect, followTrace, open, signIn, signOut, syncSessions,
+    addProvider, updateProvider, deleteProvider, toggleSaved, connectSaved, syncSavedProviders,
     overview: () => request<Overview>("/observability"),
     runDetail: (id: string) => request<Run>("/runs/" + id),
     privateOrigin, localDevices: !!localDevices,

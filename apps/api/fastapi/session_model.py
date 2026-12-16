@@ -15,18 +15,29 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import BaseModel
 
 from agent_workbench_core import FakeLLM, build_chat_agent
 from .auth import require_principal
 from .device_models import Codex, Copilot, DeviceModel
 from .device_store import device_directory, write_private
+from .provider_store import (
+    DEFAULT_BASE_URLS,
+    ProviderType,
+    create_provider,
+    delete_provider,
+    get_provider,
+    load_providers,
+    update_provider,
+)
 
 chat_memory: BaseCheckpointSaver = InMemorySaver()
 router = APIRouter(prefix="/providers")
 BASE = {
-    "openai": "https://api.openai.com/v1",
+    "openai": DEFAULT_BASE_URLS["openai"],
     "nim": "https://integrate.api.nvidia.com/v1",
-    "anthropic": "https://api.anthropic.com/v1",
+    "anthropic": DEFAULT_BASE_URLS["anthropic"],
+    "gemini": DEFAULT_BASE_URLS["gemini"],
 }
 ANTHROPIC_VERSION = "2023-06-01"
 OPENAI_MODEL = "gpt-5-mini"
@@ -37,29 +48,37 @@ def set_chat_checkpointer(checkpointer: BaseCheckpointSaver | None) -> None:
     chat_memory = checkpointer if checkpointer is not None else InMemorySaver()
 
 
-def check_key(provider, key):
+def check_key(provider: str, key: str, custom_base: bool = False):
     if (
         not key
         or not key.isascii()
         or not key.isprintable()
-        or (provider == "openai" and not key.startswith("sk-"))
-        or (provider == "anthropic" and not key.startswith("sk-ant-"))
+        or (not custom_base and provider == "openai" and not key.startswith("sk-"))
+        or (not custom_base and provider == "anthropic" and not key.startswith("sk-ant-"))
     ):
         raise HTTPException(422, "Check your API key in Settings.")
 
 
-def selectable(provider, name):
+def selectable(provider: str, name: str, custom_base: bool = False):
     if not re.fullmatch(r"[a-zA-Z0-9._:/+-]{1,200}", name):
         return False
-    if provider == "openai" and not name.startswith(("gpt-", "o1", "o3", "o4", "ft:")):
+    if not custom_base and provider == "openai" and not name.startswith(("gpt-", "o1", "o3", "o4", "ft:")):
         return False
-    if provider == "anthropic" and not name.startswith("claude-"):
+    if not custom_base and provider == "anthropic" and not name.startswith("claude-"):
+        return False
+    if not custom_base and provider == "gemini" and not name.startswith(("gemini-", "gemma-")):
         return False
     return not re.search(
-        "embedding|embedqa|rerank|whisper|tts|audio|image-|realtime|transcribe|moderation|dall-e|deep-research",
+        "embedding|embedqa|rerank|whisper|tts|audio|image-|imagen|veo-|aqa|realtime|transcribe|moderation|dall-e|deep-research",
         name,
         re.I,
     )
+
+
+def _normalize_model_id(provider: str, raw_id: str) -> str:
+    if provider == "gemini" and raw_id.startswith("models/"):
+        return raw_id[len("models/") :]
+    return raw_id
 
 
 def effort_levels(provider: str | None, name: str) -> list[str]:
@@ -78,17 +97,27 @@ def effort_levels(provider: str | None, name: str) -> list[str]:
     return [level for level in levels if isinstance(level, str)]
 
 
+def _user_from_owner(owner: str) -> str | None:
+    if owner.startswith("user:"):
+        return owner[len("user:") :]
+    return None
+
+
 @router.get("/{provider}/efforts")
-async def efforts(provider: str, model: str = "") -> dict[str, list[str]]:
+async def efforts(provider: str, request: Request, model: str = "") -> dict[str, list[str]]:
     """Effort choices for the prompt menu. Empty when the model has no effort setting."""
-    return {"levels": effort_levels(provider, model)}
+    resolved = provider
+    if provider.startswith("prov_"):
+        principal = await require_principal(request, getattr(request.app.state, "store", None))
+        saved = get_provider(provider, user=principal.user)
+        resolved = saved.type if saved else ""
+    return {"levels": effort_levels(resolved, model)}
 
 
-@router.post("/{provider}/models")
-async def discover(provider: Literal["openai", "nim", "anthropic"], request: Request):
-    await require_principal(request, getattr(request.app.state, "store", None))
-    key = request.headers.get("x-orbit-key", "").strip()
-    check_key(provider, key)
+async def _discover_models(
+    provider: str, key: str, base_url: str, *, custom_base: bool = False
+) -> dict[str, str]:
+    check_key(provider, key, custom_base=custom_base)
     headers = (
         {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION}
         if provider == "anthropic"
@@ -97,15 +126,122 @@ async def discover(provider: Literal["openai", "nim", "anthropic"], request: Req
     params = {"limit": 1000} if provider == "anthropic" else None
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            result = await client.get(BASE[provider] + "/models", headers=headers, params=params)
+            result = await client.get(
+                base_url.rstrip("/") + "/models", headers=headers, params=params
+            )
             result.raise_for_status()
-            return {
-                m["id"]: m.get("display_name") or m["id"]
-                for m in result.json()["data"]
-                if selectable(provider, m["id"])
-            }
+            payload = result.json()
+            entries = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(entries, list):
+                raise ValueError("Unexpected models payload")
+            discovered: dict[str, str] = {}
+            for m in entries:
+                if not isinstance(m, dict) or not isinstance(m.get("id"), str):
+                    continue
+                model_id = _normalize_model_id(provider, m["id"])
+                if not selectable(provider, model_id, custom_base=custom_base):
+                    continue
+                display = m.get("display_name")
+                discovered[model_id] = display if isinstance(display, str) and display else model_id
+            return discovered
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(502, "Model discovery failed. Check your key and access.") from None
+
+
+class SavedProviderCreate(BaseModel):
+    type: ProviderType
+    name: str
+    api_key: str
+    base_url: str | None = None
+    enabled: bool = True
+
+
+class SavedProviderUpdate(BaseModel):
+    name: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+    enabled: bool | None = None
+
+
+@router.get("/saved")
+async def list_saved_providers(request: Request) -> list[dict[str, object]]:
+    principal = await require_principal(request, getattr(request.app.state, "store", None))
+    return [item.public() for item in load_providers(user=principal.user)]
+
+
+@router.post("/saved")
+async def create_saved_provider(
+    body: SavedProviderCreate, request: Request
+) -> dict[str, object]:
+    principal = await require_principal(request, getattr(request.app.state, "store", None))
+    custom_base = bool(
+        body.base_url and body.base_url.strip().rstrip("/") != DEFAULT_BASE_URLS[body.type]
+    )
+    check_key(body.type, body.api_key.strip(), custom_base=custom_base)
+    entry = create_provider(
+        provider_type=body.type,
+        name=body.name,
+        api_key=body.api_key,
+        base_url=body.base_url,
+        enabled=body.enabled,
+        user=principal.user,
+    )
+    return entry.public()
+
+
+@router.patch("/saved/{provider_id}")
+async def patch_saved_provider(
+    provider_id: str, body: SavedProviderUpdate, request: Request
+) -> dict[str, object]:
+    principal = await require_principal(request, getattr(request.app.state, "store", None))
+    existing = get_provider(provider_id, user=principal.user)
+    if existing is None:
+        raise HTTPException(404, "Provider not found.")
+    next_base = (
+        body.base_url.strip().rstrip("/")
+        if body.base_url is not None and body.base_url.strip()
+        else existing.base_url
+    )
+    custom_base = next_base != DEFAULT_BASE_URLS[existing.type]
+    if body.api_key is not None and body.api_key.strip():
+        check_key(existing.type, body.api_key.strip(), custom_base=custom_base)
+    entry = update_provider(
+        provider_id,
+        name=body.name,
+        base_url=body.base_url,
+        api_key=body.api_key,
+        enabled=body.enabled,
+        user=principal.user,
+    )
+    return entry.public()
+
+
+@router.delete("/saved/{provider_id}")
+async def remove_saved_provider(provider_id: str, request: Request) -> dict[str, bool]:
+    principal = await require_principal(request, getattr(request.app.state, "store", None))
+    delete_provider(provider_id, user=principal.user)
+    return {"ok": True}
+
+
+@router.post("/saved/{provider_id}/models")
+async def discover_saved_provider(provider_id: str, request: Request) -> dict[str, str]:
+    principal = await require_principal(request, getattr(request.app.state, "store", None))
+    saved = get_provider(provider_id, user=principal.user)
+    if saved is None:
+        raise HTTPException(404, "Provider not found.")
+    custom_base = saved.base_url.rstrip("/") != DEFAULT_BASE_URLS[saved.type]
+    return await _discover_models(
+        saved.type, saved.api_key, saved.base_url, custom_base=custom_base
+    )
+
+
+@router.post("/{provider}/models")
+async def discover(
+    provider: Literal["openai", "nim", "anthropic", "gemini"], request: Request
+):
+    await require_principal(request, getattr(request.app.state, "store", None))
+    key = request.headers.get("x-orbit-key", "").strip()
+    return await _discover_models(provider, key, BASE[provider])
 
 
 @dataclass
@@ -326,19 +462,32 @@ def selected_model(
         ):
             raise HTTPException(403, "Reconnect the selected account in Settings.")
         return DeviceModel(backend=grant.backend, model_name=name)
-    if provider not in BASE:
+    resolved_provider = provider
+    base_url = BASE.get(provider or "", "")
+    custom_base = False
+    if provider and provider.startswith("prov_"):
+        saved = get_provider(provider, user=_user_from_owner(owner))
+        if saved is None:
+            raise HTTPException(403, "Reconnect the selected account in Settings.")
+        resolved_provider = saved.type
+        key = saved.api_key
+        base_url = saved.base_url
+        custom_base = base_url.rstrip("/") != DEFAULT_BASE_URLS[saved.type]
+    if resolved_provider not in BASE:
         raise HTTPException(422, "Unknown provider")
-    check_key(provider, key)
-    name = name or (OPENAI_MODEL if provider == "openai" else "")
-    if not selectable(provider, name):
+    check_key(resolved_provider, key, custom_base=custom_base)
+    name = name or (OPENAI_MODEL if resolved_provider == "openai" else "")
+    if not selectable(resolved_provider, name, custom_base=custom_base):
         raise HTTPException(422, "Select a chat model.")
     effort = request.headers.get("x-orbit-effort", "").strip()
-    if effort and effort not in effort_levels(provider, name):
+    if effort and effort not in effort_levels(resolved_provider, name):
         raise HTTPException(422, "This model does not support that reasoning effort.")
-    if provider == "anthropic":
+    if resolved_provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
-        options = {"reasoning_effort": effort} if effort else {}
+        options: dict[str, object] = {"reasoning_effort": effort} if effort else {}
+        if custom_base:
+            options["anthropic_api_url"] = base_url
         return ChatAnthropic(
             model=name, api_key=key, max_retries=1, timeout=90, max_tokens=8192, **options
         )
@@ -347,16 +496,18 @@ def selected_model(
     options = (
         {"reasoning_effort": effort}
         if effort
-        else {"reasoning_effort": "minimal"} if name == OPENAI_MODEL else {}
+        else {"reasoning_effort": "minimal"}
+        if resolved_provider == "openai" and not custom_base and name == OPENAI_MODEL
+        else {}
     )
     return ChatOpenAI(
         model=name,
         api_key=key,
-        base_url=BASE[provider],
+        base_url=base_url,
         **options,
         max_retries=1,
         timeout=90,
-        use_responses_api=provider == "openai" and "codex" in name,
+        use_responses_api=resolved_provider == "openai" and not custom_base and "codex" in name,
     )
 
 

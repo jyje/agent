@@ -101,7 +101,7 @@ export async function readAttachments(files: Iterable<File>, current: readonly P
 }
 
 
-export type ModelChoice = "fake" | "none" | "server" | "openai" | "anthropic" | "nim" | "copilot" | "codex";
+export type ModelChoice = "fake" | "none" | "server" | "openai" | "anthropic" | "gemini" | "nim" | "copilot" | "codex" | `prov_${string}`;
 // This is a browser preference, never authority to read the server's saved logins.
 export function privateHttpOrigin() {
   if (typeof location === "undefined" || location.protocol !== "http:") return "";

@@ -104,12 +104,12 @@ test("a finished inference nests under its parent when that span arrives", () =>
     [["parent", 0], ["child", 1]]);
 });
 
-test("private HTTP addresses are always trusted and use only temporary device grants", async () => {
+test("private HTTP addresses are always trusted and can save device grants locally", async () => {
   const f = fixture();
   Object.assign(window, { isSecureContext: false });
   Object.assign(location, { protocol: "http:", hostname: "10.0.10.13", origin: "http://10.0.10.13:1420" });
   const api = f.open();
-  assert.equal(api.localDevices, false);
+  assert.equal(api.localDevices, true);
   assert.equal(f.state().trustPrivateHttp, true);
   await api.connect("codex");
   assert.equal(f.paths.at(-1), "/api/providers/codex/device");

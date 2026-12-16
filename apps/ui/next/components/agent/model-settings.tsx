@@ -1,16 +1,24 @@
 "use client";
 
-import { Activity, Copy as CopyIcon, Check, ChevronDown, CircleOff, FlaskConical, Gauge, Search, Server, Settings, ThumbsDown, ThumbsUp } from "lucide-react";
+import {
+  Activity, Check, ChevronDown, CircleOff, Copy as CopyIcon, FlaskConical, Gauge, Pencil, Plus,
+  Search, Server, Settings, ThumbsDown, ThumbsUp, Trash2,
+} from "lucide-react";
 import { Popover } from "radix-ui";
 import { useState } from "react";
 import Image from "next/image";
 import openai from "@lobehub/icons-static-svg/icons/openai.svg";
+import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg";
+import gemini from "@lobehub/icons-static-svg/icons/gemini-color.svg";
 import codex from "@lobehub/icons-static-svg/icons/codex-color.svg";
 import nim from "@lobehub/icons-static-svg/icons/nvidia-color.svg";
-import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg";
-import copilot from "@lobehub/icons-static-svg/icons/copilot-color.svg";
-import { canEnterKey, isTerminal, type Kind, type ModelChoice, type Run } from "@workbench/api-client";
-import { authLocked, copyDeviceCode, inference, choices, external, names, type Personal, type PersonalState } from "@workbench/api-client/personal";
+import copilot from "@lobehub/icons-static-svg/icons/githubcopilot.svg";
+import { canEnterKey, isTerminal, type Kind, type Run } from "@workbench/api-client";
+import {
+  apiGroups, authLocked, choices, copyDeviceCode, defaultBaseUrls, inference, names,
+  providerLabel, providerMark, runModelMeta, standaloneProviders,
+  type External, type Model, type Personal, type PersonalState, type ProviderType, type SavedProvider,
+} from "@workbench/api-client/personal";
 import { modeText, type Copy } from "@workbench/design-tokens/locale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,9 +27,9 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 export type Panel = "settings" | "observe" | null;
 export type Controls = { ui: PersonalState; api?: Personal; t: Copy; disabled: boolean; show: (panel: Panel, run?: Run) => void };
 
-const marks = { openai, anthropic, codex, nim, copilot };
+const marks: Record<External, typeof openai> = { openai, anthropic, gemini, codex, nim, copilot };
 
-function Mark({ id }: { id: ModelChoice }) {
+function Mark({ id }: { id: External | "fake" | "none" | "server" }) {
   if (id === "fake") return <FlaskConical />;
   if (id === "server") return <Server />;
   if (id === "none") return <CircleOff />;
@@ -39,19 +47,19 @@ export function ModelPicker({ ui, api, t, disabled, show, kind }: Controls & {ki
       <Popover.Trigger asChild>
         <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={t.choose}
           title={selected.provider === "none" ? label : `${label} · ${modeText(inference(ui, kind), t)}`}>
-          <Mark id={selected.provider} /><span>{label}</span><ChevronDown />
+          <Mark id={providerMark(selected)} /><span>{label}</span><ChevronDown />
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content align="end" sideOffset={8} className="orbit-menu" aria-label={t.choose}>
           <label><Search /><Input placeholder={t.search} value={search} onChange={e => setSearch(e.target.value)} /></label>
           <div className="model-list">
-            {options.map(m => <Button key={m.provider + m.id} variant="ghost" type="button"
+            {options.map(m => <Button key={`${m.provider}:${m.id}`} variant="ghost" type="button"
               aria-pressed={selected.provider === m.provider && selected.id === m.id}
               onClick={() => { if (api?.choose(m)) setOpen(false); }}>
-              <Mark id={m.provider} />
+              <Mark id={providerMark(m)} />
               <span>{m.provider === "none" ? t.none : m.provider === "server" ? t.server : m.label}
-                <small>{m.id ? names[m.provider] + (m.id !== m.label ? " · " + m.id : "") : m.provider === "fake" ? t.fake : ""}</small>
+                <small>{m.id ? providerLabel(m) + (m.id !== m.label ? " · " + m.id : "") : m.provider === "fake" ? t.fake : ""}</small>
               </span>
               {selected.provider === m.provider && selected.id === m.id && <Check />}
             </Button>)}
@@ -94,11 +102,13 @@ export function EffortPicker({ ui, api, t, disabled }: Controls) {
 export function Feedback({ run, controls }: { run: Run; controls: Controls }) {
   const { t, ui, api, show } = controls;
   const rating = ui.ratings[run.id];
+  const meta = runModelMeta(run, ui.savedProviders);
   return <div className="orbit-actions">
     {isTerminal(run.status) && [1, 0].map(v => <Button key={v} variant="ghost" size="icon-sm" aria-pressed={rating?.value === v}
       disabled={!!ui.pending} aria-label={v ? t.good : t.bad} title={v ? t.good : t.bad}
       onClick={() => api?.rate(run.id, v)}>{v ? <ThumbsUp /> : <ThumbsDown />}</Button>)}
     <Button variant="ghost" size="icon-sm" title={t.inspect} aria-label={t.inspect} onClick={() => show("observe", run)}><Activity /></Button>
+    {meta && <small className="orbit-model-meta">{meta}</small>}
     {rating && (rating.sync === "retry" ? <Button variant="ghost" size="sm" onClick={() => api?.rate(run.id, rating.value)}>{t.retry}</Button>
       : <small>{rating.sync === "sent" ? t.sent : t.saved}</small>)}
   </div>;
@@ -115,7 +125,97 @@ function DeviceCode({ code, t }: { code: string; t: Copy }) {
   </>;
 }
 
+function suggestedName(savedProviders: readonly SavedProvider[], type: ProviderType) {
+  const base = names[type];
+  const existing = new Set(savedProviders.map(item => item.name.toLowerCase()));
+  if (!existing.has(base.toLowerCase())) return base;
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${base} ${i}`;
+    if (!existing.has(candidate.toLowerCase())) return candidate;
+  }
+  return base;
+}
+
 export function ModelSettings({ ui, api, t, disabled, show, open }: Controls & { open: boolean }) {
+  const [addOpen, setAddOpen] = useState(false);
+  const [addType, setAddType] = useState<ProviderType>("openai");
+  const [addName, setAddName] = useState("");
+  const [addBaseUrl, setAddBaseUrl] = useState("");
+  const [addKey, setAddKey] = useState("");
+  const [addBusy, setAddBusy] = useState(false);
+  const [addError, setAddError] = useState("");
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editBaseUrl, setEditBaseUrl] = useState("");
+  const [editKey, setEditKey] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState("");
+
+  const openAdd = (type: ProviderType = "openai") => {
+    setAddType(type);
+    setAddName(suggestedName(ui.savedProviders, type));
+    setAddBaseUrl("");
+    setAddKey("");
+    setAddError("");
+    setAddOpen(true);
+  };
+
+  const onTypeChange = (next: ProviderType) => {
+    const prevDefault = suggestedName(ui.savedProviders, addType);
+    setAddType(next);
+    if (!addName.trim() || addName === prevDefault) {
+      setAddName(suggestedName(ui.savedProviders, next));
+    }
+  };
+
+  const submitAdd = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!api) return;
+    setAddBusy(true);
+    setAddError("");
+    const result = await api.addProvider({
+      type: addType,
+      name: addName,
+      api_key: addKey,
+      base_url: addBaseUrl || undefined,
+    });
+    setAddBusy(false);
+    if (result.ok) {
+      setAddOpen(false);
+      setAddKey("");
+    } else {
+      setAddError(result.error || "Failed to add provider.");
+    }
+  };
+
+  const startEdit = (item: SavedProvider) => {
+    setEditingId(item.id);
+    setEditName(item.name);
+    setEditBaseUrl(item.base_url === defaultBaseUrls[item.type] ? "" : item.base_url);
+    setEditKey("");
+    setEditError("");
+  };
+
+  const submitEdit = async (event: React.FormEvent, item: SavedProvider) => {
+    event.preventDefault();
+    if (!api) return;
+    setEditBusy(true);
+    setEditError("");
+    const result = await api.updateProvider(item.id, {
+      name: editName,
+      base_url: editBaseUrl,
+      ...(editKey.trim() ? { api_key: editKey } : {}),
+    });
+    setEditBusy(false);
+    if (result.ok) {
+      setEditingId(null);
+      setEditKey("");
+    } else {
+      setEditError(result.error || "Failed to update provider.");
+    }
+  };
+
   return <Sheet open={open} onOpenChange={next => { if (!next) show(null); }}>
     <SheetContent className="orbit-sheet">
       <SheetHeader>
@@ -143,26 +243,119 @@ export function ModelSettings({ ui, api, t, disabled, show, open }: Controls & {
               </form>}
           {ui.auth.error && <p role="alert">{ui.auth.error}</p>}
         </div>}
-        <h3>{t.providers}</h3>
-        {ui.server?.managed ? <p>{t.managed}</p> : external.map(p => {
-          const status = ui.connections[p];
-          const count = ui.models.filter(m => m.provider === p).length;
-          return <div key={p} className="orbit-provider">
-            <label><Mark id={p} />{names[p]}{count > 0 && <small>{count} {t.models}</small>}
-              <input type="checkbox" checked={!!status?.enabled} disabled={authLocked(ui) || (disabled && !ui.reconnect && ui.model.provider === p)}
-                onChange={e => api?.toggle(p, e.target.checked)} /></label>
-            {status?.enabled && (!canEnterKey(ui.trustPrivateHttp) ? <p>{t.secure}</p> : !count && <>
-              {status.code ? <p><a href={status.url} target="_blank" rel="noreferrer">{status.url}</a> <DeviceCode code={status.code} t={t} /></p>
-                : <form onSubmit={e => { e.preventDefault(); const form = e.currentTarget;
-                  void api?.connect(p, String(new FormData(form).get("secret") || "")); form.reset(); }}>
-                  {(p === "openai" || p === "anthropic" || p === "nim") && <Input name="secret" type="password" autoComplete="off" placeholder={t.temporary} required />}
-                  <Button disabled={status.busy} size="sm">{status.busy ? t.pending : p === "codex" || p === "copilot" ? t.login : t.connect}</Button>
-                </form>}
-              {status.error && <p role="alert">{status.error}</p>}
-            </>)}
-          </div>;
-        })}
-        <p>{t.safety}</p>{api?.localDevices && <p>{t.deviceStore}</p>}
+
+        <div className="orbit-providers-head">
+          <h3>{t.providers}</h3>
+          {!ui.server?.managed && (
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={t.addProvider} title={t.addProvider}
+              disabled={authLocked(ui)} onClick={() => addOpen ? setAddOpen(false) : openAdd()}>
+              <Plus />
+            </Button>
+          )}
+        </div>
+        {ui.server?.managed ? <p>{t.managed}</p> : <>
+          {addOpen && (
+            <form className="orbit-provider-form" onSubmit={submitAdd}>
+              <select aria-label={t.providerType} value={addType}
+                onChange={e => onTypeChange(e.target.value as ProviderType)}>
+                {apiGroups.map(group => <option key={group} value={group}>{names[group]}</option>)}
+              </select>
+              <Input value={addName} onChange={e => setAddName(e.target.value)}
+                placeholder={t.providerNameHint} aria-label={t.providerName} required />
+              <Input type="password" autoComplete="off" value={addKey} onChange={e => setAddKey(e.target.value)}
+                placeholder={t.apiKey} aria-label={t.apiKey} required />
+              <Input value={addBaseUrl} onChange={e => setAddBaseUrl(e.target.value)}
+                placeholder={defaultBaseUrls[addType]} aria-label={t.baseUrl} />
+              {addError && <p role="alert">{addError}</p>}
+              <div className="orbit-provider-form-actions">
+                <Button type="button" variant="ghost" size="sm" onClick={() => setAddOpen(false)}>{t.cancelEdit}</Button>
+                <Button type="submit" size="sm" disabled={addBusy}>{addBusy ? t.pending : t.save}</Button>
+              </div>
+            </form>
+          )}
+
+          {apiGroups.map(group => {
+            const items = ui.savedProviders.filter(item => item.type === group);
+            return <div key={group} className="orbit-provider-group">
+              <div className="orbit-provider-group-head">
+                <Mark id={group} />
+                <span>{names[group]}</span>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label={`${t.addProvider} (${names[group]})`}
+                  title={t.addProvider} disabled={authLocked(ui)} onClick={() => openAdd(group)}>
+                  <Plus />
+                </Button>
+              </div>
+              {!items.length ? <p className="orbit-provider-empty">{t.noGroupProviders}</p> : (
+                <div className="orbit-provider-items">
+                  {items.map(item => {
+                    const count = ui.models.filter(m => m.provider === item.id).length;
+                    const status = ui.connections[item.id];
+                    return <div key={item.id} className="orbit-provider-item">
+                      <div className="orbit-provider-item-row">
+                        <label>
+                          <input type="checkbox" checked={item.enabled}
+                            disabled={authLocked(ui) || (disabled && !ui.reconnect && ui.model.provider === item.id)}
+                            onChange={e => void api?.toggleSaved(item.id, e.target.checked)} />
+                          <span className="orbit-provider-item-name">{item.name}</span>
+                          {status?.busy ? <small>{t.pending}</small> : count > 0 && <small>{count} {t.models}</small>}
+                        </label>
+                        <div className="orbit-provider-item-actions">
+                          <Button type="button" variant="ghost" size="icon-sm" aria-label={t.editProvider}
+                            title={t.editProvider} disabled={authLocked(ui)}
+                            onClick={() => editingId === item.id ? setEditingId(null) : startEdit(item)}>
+                            <Pencil />
+                          </Button>
+                          <Button type="button" variant="ghost" size="icon-sm" aria-label={t.deleteProvider}
+                            title={t.deleteProvider}
+                            disabled={authLocked(ui) || (disabled && !ui.reconnect && ui.model.provider === item.id)}
+                            onClick={() => void api?.deleteProvider(item.id)}>
+                            <Trash2 />
+                          </Button>
+                        </div>
+                      </div>
+                      {status?.error && <p role="alert">{status.error}</p>}
+                      {editingId === item.id && (
+                        <form className="orbit-provider-form" onSubmit={e => void submitEdit(e, item)}>
+                          <Input value={editName} onChange={e => setEditName(e.target.value)}
+                            placeholder={t.providerName} aria-label={t.providerName} required />
+                          <Input type="password" autoComplete="off" value={editKey} onChange={e => setEditKey(e.target.value)}
+                            placeholder={t.apiKeyOptional} aria-label={t.apiKey} />
+                          <Input value={editBaseUrl} onChange={e => setEditBaseUrl(e.target.value)}
+                            placeholder={defaultBaseUrls[item.type]} aria-label={t.baseUrl} />
+                          {editError && <p role="alert">{editError}</p>}
+                          <div className="orbit-provider-form-actions">
+                            <Button type="button" variant="ghost" size="sm" onClick={() => setEditingId(null)}>{t.cancelEdit}</Button>
+                            <Button type="submit" size="sm" disabled={editBusy}>{editBusy ? t.pending : t.save}</Button>
+                          </div>
+                        </form>
+                      )}
+                    </div>;
+                  })}
+                </div>
+              )}
+            </div>;
+          })}
+
+          {standaloneProviders.map(p => {
+            const status = ui.connections[p];
+            const count = ui.models.filter(m => m.provider === p).length;
+            return <div key={p} className="orbit-provider">
+              <label><Mark id={p} />{names[p]}{count > 0 && <small>{count} {t.models}</small>}
+                <input type="checkbox" checked={!!status?.enabled} disabled={authLocked(ui) || (disabled && !ui.reconnect && ui.model.provider === p)}
+                  onChange={e => api?.toggle(p, e.target.checked)} /></label>
+              {status?.enabled && (!canEnterKey(ui.trustPrivateHttp) ? <p>{t.secure}</p> : !count && <>
+                {status.code ? <p><a href={status.url} target="_blank" rel="noreferrer">{status.url}</a> <DeviceCode code={status.code} t={t} /></p>
+                  : <form onSubmit={e => { e.preventDefault(); const form = e.currentTarget;
+                    void api?.connect(p, String(new FormData(form).get("secret") || "")); form.reset(); }}>
+                    {p === "nim" && <Input name="secret" type="password" autoComplete="off" placeholder={t.temporary} required />}
+                    <Button disabled={status.busy} size="sm">{status.busy ? t.pending : p === "codex" || p === "copilot" ? t.login : t.connect}</Button>
+                  </form>}
+                {status.error && <p role="alert">{status.error}</p>}
+              </>)}
+            </div>;
+          })}
+        </>}
+        <p>{t.savedStoreHint}</p><p>{t.safety}</p>{api?.localDevices && <p>{t.deviceStore}</p>}
       </>}
       {ui.error && <p role="alert">{ui.error}</p>}
     </SheetContent>

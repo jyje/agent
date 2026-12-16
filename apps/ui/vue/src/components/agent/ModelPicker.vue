@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from "reka-ui";
 import { Check, CircleOff, ChevronDown, FlaskConical, Search, Server, Settings } from "@lucide/vue";
-import { inference, choices, names, type Personal, type PersonalState, type Model } from "@workbench/api-client/personal";
+import { inference, choices, providerLabel, providerMark, type Personal, type PersonalState, type Model } from "@workbench/api-client/personal";
 import type { Kind } from "@workbench/api-client";
 import { modeText, type Copy } from "@workbench/design-tokens/locale";
 import { Input } from "@/components/ui/input";
@@ -21,7 +21,7 @@ const icon = (m: Model) => m.provider === "none" ? CircleOff : m.provider === "s
       <PopoverTrigger as-child>
         <Button type="button" variant="outline" size="sm" :disabled="disabled" :aria-label="t.choose"
           :title="ui.model.provider === 'none' ? label(ui.model) : `${label(ui.model)} · ${modeText(inference(ui, kind), t)}`">
-          <component v-if="icon(ui.model)" :is="icon(ui.model)" /><i v-else class="provider-mark" :data-provider="ui.model.provider" />
+          <component v-if="icon(ui.model)" :is="icon(ui.model)" /><i v-else class="provider-mark" :data-provider="providerMark(ui.model)" />
           <span>{{ label(ui.model) }}</span><ChevronDown />
         </Button>
       </PopoverTrigger>
@@ -29,10 +29,10 @@ const icon = (m: Model) => m.provider === "none" ? CircleOff : m.provider === "s
         <PopoverContent align="end" :side-offset="8" class="orbit-menu" :aria-label="t.choose">
           <label><Search /><Input v-model="query" :placeholder="t.search" /></label>
           <div class="model-list">
-            <Button v-for="m in options" :key="m.provider + m.id" type="button" variant="ghost"
+            <Button v-for="m in options" :key="m.provider + ':' + m.id" type="button" variant="ghost"
               :aria-pressed="ui.model.id === m.id && ui.model.provider === m.provider" @click="api?.choose(m) && (open = false)">
-              <component v-if="icon(m)" :is="icon(m)" /><i v-else class="provider-mark" :data-provider="m.provider" />
-              <span>{{ label(m) }}<small>{{ m.id ? names[m.provider] + (m.id !== m.label ? ' · ' + m.id : '') : m.provider === 'fake' ? t.fake : '' }}</small></span>
+              <component v-if="icon(m)" :is="icon(m)" /><i v-else class="provider-mark" :data-provider="providerMark(m)" />
+              <span>{{ label(m) }}<small>{{ m.id ? providerLabel(m) + (m.id !== m.label ? ' · ' + m.id : '') : m.provider === 'fake' ? t.fake : '' }}</small></span>
               <Check v-if="ui.model.provider === m.provider && ui.model.id === m.id" />
             </Button>
             <p v-if="!options.length">{{ t.empty }}</p>

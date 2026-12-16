@@ -14,10 +14,7 @@ export default defineConfig({
     strictPort: true,
     proxy: { "/api": {
       target: process.env.AGENT_API_URL || "http://127.0.0.1:8000",
-      // Only a direct loopback request may access the desktop credential store.
-      configure(proxy) {
-        proxy.on("proxyReq", req => req.removeHeader("x-orbit-local"));
-      },
+      changeOrigin: true,
       rewrite: path => path.slice(4),
     } },
   },

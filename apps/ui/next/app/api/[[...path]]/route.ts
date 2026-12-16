@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
 const forwardedHeaders = [
-  "accept", "authorization", "cookie", "x-orbit-key", "x-orbit-model", "x-orbit-provider", "content-type", "last-event-id", "traceparent", "tracestate", "baggage",
+  "accept", "authorization", "cookie", "origin", "x-orbit-effort", "x-orbit-key", "x-orbit-local", "x-orbit-model", "x-orbit-provider", "content-type", "last-event-id", "traceparent", "tracestate", "baggage",
 ];
 
 async function proxy(request: NextRequest) {
@@ -17,7 +17,7 @@ async function proxy(request: NextRequest) {
     if (value !== null) headers.set(name, value);
   }
 
-  const body = request.method === "POST" ? await request.arrayBuffer() : undefined;
+  const body = request.method === "POST" || request.method === "PATCH" ? await request.arrayBuffer() : undefined;
   let upstream: Response;
   try {
     upstream = await fetch(target, {
@@ -42,4 +42,4 @@ async function proxy(request: NextRequest) {
   });
 }
 
-export { proxy as GET, proxy as POST };
+export { proxy as GET, proxy as POST, proxy as PATCH, proxy as DELETE };

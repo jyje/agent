@@ -5,12 +5,28 @@ import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from urllib.parse import urlparse
+
 from fastapi import HTTPException, Request
 
 LOCAL_ORIGINS = {
     f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (3000, 1420)
 }
+_PRIVATE_IPV4 = re.compile(r"^(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+$")
 _SAFE_USER = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _trusted_origin(origin: str | None) -> bool:
+    if not origin:
+        return False
+    if origin in LOCAL_ORIGINS:
+        return True
+    parsed = urlparse(origin)
+    return (
+        parsed.scheme == "http"
+        and parsed.port in {3000, 1420}
+        and bool(parsed.hostname and _PRIVATE_IPV4.fullmatch(parsed.hostname))
+    )
 
 
 def device_directory(request: Request, provider: str, user: str | None = None) -> Path | None:
@@ -22,7 +38,7 @@ def device_directory(request: Request, provider: str, user: str | None = None) -
         and request.client.host == "127.0.0.1"
         and request.scope.get("server", (None,))[0] == "127.0.0.1"
         and request.headers.get("host") == "127.0.0.1:8000"
-        and request.headers.get("origin") in LOCAL_ORIGINS
+        and _trusted_origin(request.headers.get("origin"))
     ):
         raise HTTPException(403, "Saved device credentials are local only.")
     parts: tuple[str, ...]
