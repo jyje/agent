@@ -6,11 +6,7 @@ type Schemas = components["schemas"];
 type Filled<T> = { [K in keyof T]-?: Exclude<T[K], undefined> };
 type Usage = Filled<Schemas["UsageSummary"]>;
 export type SessionRow = Filled<Omit<Schemas["SessionRow"], "usage">> & { usage: Usage };
-export type TraceRow = Filled<Omit<Schemas["TraceRow"], "usage">> & {
-  usage: Usage;
-  ttft_ms?: number | null;
-  tps?: number | null;
-};
+export type TraceRow = Filled<Omit<Schemas["TraceRow"], "usage">> & { usage: Usage };
 export type SpanRow = Filled<Schemas["SpanRow"]>;
 export type Overview = { sessions: SessionRow[]; traces: TraceRow[]; spans: SpanRow[] };
 export type ObserveTab = "sessions" | "traces" | "spans";

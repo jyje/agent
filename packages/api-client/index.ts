@@ -1,25 +1,11 @@
 import { EventSource } from "eventsource";
 import type { components } from "./schema.js";
 
-export type RunMetrics = {
-  latency_ms?: number | null;
-  ttft_ms?: number | null;
-  tps?: number | null;
-  input_tokens?: number;
-  output_tokens?: number;
-  total_tokens?: number;
-  calls?: number;
-  tool_calls?: number;
-  effort?: string | null;
-};
+export type RunMetrics = components["schemas"]["RunMetrics"];
 
 type Snapshot = components["schemas"]["Snapshot"];
-type OptionalDetails = "trace_id" | "provider" | "model_label" | "model_activity" | "workflow_brief" | "workflow_execution" | "workflow_results" | "workflow_tasks" | "workflow_plan" | "todos" | "tool_results" | "workflow_logs" | "workflow_draft" | "workflow_nodes" | "workflow_artifacts";
-export type Run = Required<Omit<Snapshot, OptionalDetails>> & Pick<Snapshot, OptionalDetails> & {
-  effort?: string | null;
-  metrics?: RunMetrics | null;
-  checkpoint_id?: string | null;
-};
+type OptionalDetails = "trace_id" | "provider" | "model_label" | "model_activity" | "workflow_brief" | "workflow_execution" | "workflow_results" | "workflow_tasks" | "workflow_plan" | "todos" | "tool_results" | "workflow_logs" | "workflow_draft" | "workflow_nodes" | "workflow_artifacts" | "effort" | "metrics" | "checkpoint_id";
+export type Run = Required<Omit<Snapshot, OptionalDetails>> & Pick<Snapshot, OptionalDetails>;
 export type Kind = Run["kind"];
 export type WorkflowExecution = components["schemas"]["WorkflowExecution"];
 export type WorkflowPlanUpdate = components["schemas"]["WorkflowPlanUpdate"];
