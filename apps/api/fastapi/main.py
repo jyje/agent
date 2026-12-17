@@ -78,6 +78,7 @@ from apps.api.fastapi.run_state import (
     RatingState,
     RunConflict,
     RunMetrics,
+    SessionDetail,
     SessionList,
     Snapshot,
     SpanRecord,
@@ -88,6 +89,7 @@ from apps.api.fastapi.run_state import (
     WorkbenchTodo,
     WorkflowLog,
     _aggregate_sessions,
+    _build_session_detail,
     default_state_path,
     todo_dag_changes,
     tool_result_text,
@@ -591,6 +593,26 @@ async def list_sessions(request: Request, response: Response) -> SessionList:
         for span in recent.read(snap.trace_id, str(snap.id))
     ]
     return _aggregate_sessions(owned, spans, principal.user)
+
+
+@app.get("/sessions/{thread_id}")
+async def get_session_detail(
+    thread_id: UUID, request: Request, response: Response
+) -> SessionDetail:
+    principal = await require_principal(request, store)
+    response.headers["Cache-Control"] = "no-store"
+    if store is not None:
+        detail = await store.get_session(thread_id, owner=principal.owner)
+    else:
+        snapshots = [
+            run.snapshot
+            for run in runs.values()
+            if run.owner == principal.owner and run.snapshot.thread_id == thread_id
+        ]
+        detail = _build_session_detail(thread_id, snapshots)
+    if detail is None:
+        raise HTTPException(404, "Session not found.")
+    return detail
 
 
 class SessionUpdate(BaseModel):

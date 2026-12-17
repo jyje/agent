@@ -534,3 +534,73 @@ def test_run_metrics_and_checkpoint_session_fork(isolated_direct_store):
             assert sessions[fork_thread]["forked_from"] == turn1["thread_id"]
 
     asyncio.run(verify())
+
+
+def test_get_session_detail_returns_state_messages_and_enforces_access(
+    isolated_direct_store, monkeypatch
+):
+    monkeypatch.setenv("AGENT_USER_TOKENS", "alice=token-alice,bob=token-bob")
+
+    async def verify():
+        async with (
+            app.router.lifespan_context(app),
+            make_client(headers={"Authorization": "Bearer token-alice"}) as alice,
+            make_client(headers={"Authorization": "Bearer token-bob"}) as bob,
+            make_client() as unauth,
+        ):
+            first = (
+                await alice.post(
+                    "/runs",
+                    headers={"x-orbit-provider": "fake"},
+                    json={"kind": "chat", "prompt": "Count words in alpha beta"},
+                )
+            ).raise_for_status().json()
+            await alice.get(f"/runs/{first['id']}/events")
+            thread_id = first["thread_id"]
+
+            second = (
+                await alice.post(
+                    "/runs",
+                    headers={"x-orbit-provider": "fake"},
+                    json={
+                        "kind": "chat",
+                        "thread_id": thread_id,
+                        "prompt": "Count words in gamma delta epsilon",
+                    },
+                )
+            ).raise_for_status().json()
+            await alice.get(f"/runs/{second['id']}/events")
+
+            # Authorized owner gets full session detail with state.messages from checkpoint
+            detail = (await alice.get(f"/sessions/{thread_id}")).raise_for_status().json()
+            assert detail["session"]["id"] == thread_id
+            assert len(detail["runs"]) == 2
+            assert detail["state"]["checkpoint_id"]
+            messages = detail["state"]["messages"]
+            roles = [m["role"] for m in messages]
+            assert "human" in roles and "ai" in roles
+            assert any("alpha beta" in str(m["content"]) for m in messages if m["role"] == "human")
+            assert any(
+                "gamma delta epsilon" in str(m["content"])
+                for m in messages
+                if m["role"] == "human"
+            )
+
+            # Unauthenticated user is rejected; another user or unknown ID gets 404
+            assert (await unauth.get(f"/sessions/{thread_id}")).status_code == 401
+            assert (await bob.get(f"/sessions/{thread_id}")).status_code == 404
+            assert (
+                await alice.get("/sessions/00000000-0000-0000-0000-000000000000")
+            ).status_code == 404
+
+        # State messages survive a direct-mode restart
+        simulate_direct_restart(isolated_direct_store)
+        async with (
+            app.router.lifespan_context(app),
+            make_client(headers={"Authorization": "Bearer token-alice"}) as alice,
+        ):
+            restored = (await alice.get(f"/sessions/{thread_id}")).raise_for_status().json()
+            assert len(restored["runs"]) == 2
+            assert len(restored["state"]["messages"]) >= 4
+
+    asyncio.run(verify())

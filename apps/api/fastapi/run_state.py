@@ -311,6 +311,27 @@ class SessionList(BaseModel):
     user: str | None = None
 
 
+class SessionMessage(BaseModel):
+    id: str | None = None
+    role: str
+    content: JsonValue = ""
+    name: str | None = None
+    tool_calls: list[dict[str, JsonValue]] | None = None
+    tool_call_id: str | None = None
+
+
+class SessionState(BaseModel):
+    checkpoint_id: str | None = None
+    messages: list[SessionMessage] = Field(default_factory=list)
+    todos: list[WorkbenchTodo] = Field(default_factory=list)
+
+
+class SessionDetail(BaseModel):
+    session: SessionSummary
+    runs: list[Snapshot] = Field(default_factory=list)
+    state: SessionState = Field(default_factory=SessionState)
+
+
 class SpanInference(BaseModel):
     provider: str | None = None
     model: str | None = None
@@ -543,6 +564,106 @@ def default_state_path() -> str | Path | None:
         fallback = Path(tempfile.gettempdir()) / f"agent-orbit-{uid}"
         fallback.mkdir(mode=0o700, parents=True, exist_ok=True)
         return fallback / "state.sqlite3"
+
+
+def _json_safe(value: object) -> JsonValue:
+    try:
+        return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _serialize_message(raw: object) -> SessionMessage:
+    if isinstance(raw, dict):
+        role = str(raw.get("role") or raw.get("type") or "unknown")
+        raw_calls = raw.get("tool_calls")
+        tool_calls = (
+            [_json_safe(call) for call in raw_calls if isinstance(call, dict)]
+            if isinstance(raw_calls, list) and raw_calls
+            else None
+        )
+        return SessionMessage(
+            id=str(raw["id"]) if raw.get("id") is not None else None,
+            role=role,
+            content=_json_safe(raw.get("content", "")),
+            name=str(raw["name"]) if raw.get("name") is not None else None,
+            tool_calls=tool_calls,  # type: ignore[arg-type]
+            tool_call_id=str(raw["tool_call_id"]) if raw.get("tool_call_id") is not None else None,
+        )
+    role = str(getattr(raw, "type", None) or getattr(raw, "role", None) or "unknown")
+    raw_id = getattr(raw, "id", None)
+    raw_name = getattr(raw, "name", None)
+    raw_calls = getattr(raw, "tool_calls", None)
+    raw_call_id = getattr(raw, "tool_call_id", None)
+    tool_calls = (
+        [_json_safe(call) for call in raw_calls if isinstance(call, dict)]
+        if isinstance(raw_calls, list) and raw_calls
+        else None
+    )
+    return SessionMessage(
+        id=str(raw_id) if raw_id is not None else None,
+        role=role,
+        content=_json_safe(getattr(raw, "content", "")),
+        name=str(raw_name) if raw_name is not None else None,
+        tool_calls=tool_calls,  # type: ignore[arg-type]
+        tool_call_id=str(raw_call_id) if raw_call_id is not None else None,
+    )
+
+
+def _build_session_detail(
+    thread_id: UUID,
+    snapshots: list[Snapshot],
+    meta: tuple[str | None, bool, str | None] | None = None,
+    *,
+    checkpoint_id: str | None = None,
+    channel_values: dict | None = None,
+) -> SessionDetail | None:
+    if not snapshots:
+        return None
+    title_override, pinned, forked_from = meta or (None, False, None)
+    first = snapshots[0]
+    latest = snapshots[-1]
+    summary = SessionSummary(
+        id=thread_id,
+        title=(title_override or first.prompt[:64]).strip() or first.prompt[:64],
+        kind=latest.kind,
+        status=latest.status,
+        runs=[snap.id for snap in snapshots],
+        pinned=pinned,
+        forked_from=UUID(forked_from) if forked_from else None,
+    )
+
+    messages: list[SessionMessage] = []
+    todos: list[WorkbenchTodo] = []
+    if isinstance(channel_values, dict):
+        raw_messages = channel_values.get("messages")
+        if isinstance(raw_messages, list):
+            messages = [_serialize_message(msg) for msg in raw_messages]
+        raw_todos = channel_values.get("todos")
+        if isinstance(raw_todos, list):
+            todos = [WorkbenchTodo.model_validate(item) for item in raw_todos if isinstance(item, dict)]
+
+    if not messages:
+        for snap in snapshots:
+            messages.append(SessionMessage(id=f"{snap.id}:prompt", role="human", content=snap.prompt))
+            if snap.output is not None:
+                messages.append(SessionMessage(id=f"{snap.id}:output", role="ai", content=snap.output))
+
+    if not todos:
+        for snap in reversed(snapshots):
+            if snap.todos:
+                todos = list(snap.todos)
+                break
+
+    resolved_checkpoint = checkpoint_id or next(
+        (snap.checkpoint_id for snap in reversed(snapshots) if snap.checkpoint_id),
+        None,
+    )
+    return SessionDetail(
+        session=summary,
+        runs=snapshots,
+        state=SessionState(checkpoint_id=resolved_checkpoint, messages=messages, todos=todos),
+    )
 
 
 def _aggregate_sessions(
@@ -997,6 +1118,41 @@ class SqliteRuns:
 
     async def list_sessions(self, owner: str, *, user: str | None = None) -> SessionList:
         return await asyncio.to_thread(self._list_sessions_sync, owner, user)
+
+    def _get_session_sync(self, thread_id: UUID, *, owner: str) -> SessionDetail | None:
+        with self.lock:
+            raw_runs = self.conn.execute(
+                """
+                SELECT snapshot FROM runs
+                WHERE thread_id = ? AND owner = ?
+                ORDER BY position ASC
+                """,
+                (str(thread_id), owner),
+            ).fetchall()
+            if not raw_runs:
+                return None
+            meta_row = self.conn.execute(
+                "SELECT title, pinned, forked_from FROM session_meta WHERE thread_id = ? AND owner = ?",
+                (str(thread_id), owner),
+            ).fetchone()
+            cp_tuple = self.checkpointer.get_tuple({"configurable": {"thread_id": str(thread_id)}})
+        snapshots = [Snapshot.model_validate_json(row[0]) for row in raw_runs]
+        meta = (meta_row[0], bool(meta_row[1]), meta_row[2]) if meta_row else None
+        cp_id = None
+        channel_values = None
+        if cp_tuple is not None:
+            cp_id = cp_tuple.config.get("configurable", {}).get("checkpoint_id")
+            channel_values = cp_tuple.checkpoint.get("channel_values")
+        return _build_session_detail(
+            thread_id,
+            snapshots,
+            meta,
+            checkpoint_id=cp_id,
+            channel_values=channel_values,
+        )
+
+    async def get_session(self, thread_id: UUID, *, owner: str) -> SessionDetail | None:
+        return await asyncio.to_thread(self._get_session_sync, thread_id, owner=owner)
 
     def _update_session_sync(
         self, thread_id: UUID, *, owner: str, title: str | None = None, pinned: bool | None = None
@@ -1628,6 +1784,32 @@ class PostgresRuns:
             for tid, title, pinned, forked_from in meta_rows
         }
         return _aggregate_sessions(parsed_runs, parsed_spans, user, meta)
+
+    async def get_session(self, thread_id: UUID, *, owner: str) -> SessionDetail | None:
+        async with self.pool.connection() as conn:
+            run_cur = await conn.execute(
+                """
+                SELECT snapshot FROM workbench.runs
+                WHERE thread_id = %s AND owner = %s
+                ORDER BY position ASC
+                """,
+                (thread_id, owner),
+            )
+            raw_runs = await run_cur.fetchall()
+            if not raw_runs:
+                return None
+            meta_cur = await conn.execute(
+                """
+                SELECT title, pinned, forked_from::text
+                FROM workbench.session_meta
+                WHERE thread_id = %s AND owner = %s
+                """,
+                (thread_id, owner),
+            )
+            meta_row = await meta_cur.fetchone()
+        snapshots = [Snapshot.model_validate(row[0]) for row in raw_runs]
+        meta = (meta_row[0], bool(meta_row[1]), meta_row[2]) if meta_row else None
+        return _build_session_detail(thread_id, snapshots, meta)
 
     async def update_session(
         self, thread_id: UUID, *, owner: str, title: str | None = None, pinned: bool | None = None
