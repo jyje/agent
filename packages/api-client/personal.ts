@@ -89,7 +89,7 @@ export function runMetaDetails(
   };
 }
 type Connection = { enabled: boolean; busy?: boolean; error?: string; code?: string; url?: string };
-export type Session = { id: string; title: string; runs: string[]; kind?: Kind; status?: Run["status"]; pinned?: boolean };
+export type Session = { id: string; title: string; runs: string[]; kind?: Kind; status?: Run["status"]; pinned?: boolean; forked_from?: string | null };
 export type Rating = { value: number; sync: "local" | "sent" | "retry" };
 export type UsageSummary = {
   calls: number; input_tokens: number; output_tokens: number; total_tokens: number; characters?: number;

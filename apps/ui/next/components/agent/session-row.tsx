@@ -62,6 +62,7 @@ export function SessionRow({ session, active, disabled, t, onOpen, onRename, onP
             aria-current={active || undefined} disabled={disabled}
             onClick={() => onOpen(session.id)}>
             {session.pinned && <Pin className="orbit-session-pin" aria-hidden="true" />}
+            {session.forked_from && <GitFork className="orbit-session-fork" aria-hidden="true" />}
             <span>{session.title}</span>
           </Button>
           <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
@@ -83,6 +84,11 @@ export function SessionRow({ session, active, disabled, t, onOpen, onRename, onP
                 <Button type="button" variant="ghost" onClick={() => { setMenuOpen(false); onFork(session.id); }}>
                   <GitFork /><span>{t.forkSession}</span>
                 </Button>
+                {session.forked_from && (
+                  <Button type="button" variant="ghost" onClick={() => { setMenuOpen(false); onOpen(session.forked_from!); }}>
+                    <GitFork /><span>{t.openParentSession}</span>
+                  </Button>
+                )}
                 <Button type="button" variant="ghost" onClick={() => { setMenuOpen(false); onInspect(session); }}>
                   <Activity /><span>{t.inspect}</span>
                 </Button>

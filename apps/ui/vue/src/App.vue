@@ -3,7 +3,7 @@ import { workbenchCopy } from "@/components/agent/copy";
 import { computed, provide, onMounted, onUnmounted, ref, shallowRef, watch, type VNode } from "vue";
 import { type Run, executedTasks, isTerminal, promptParts, latestTaskRun, workflowProgress, workflowApprovalText, type Kind, type WorkbenchState } from "@workbench/api-client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, FileTextIcon, GitBranchIcon, GitFork, LayoutGridIcon, PlusIcon, SparklesIcon } from "@lucide/vue";
+import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, FileTextIcon, GitBranchIcon, GitFork, LayoutGridIcon, PlusIcon, SearchIcon, SparklesIcon } from "@lucide/vue";
 import { chatSuggestions, pushWorkbenchView, workbenchView, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
 import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, runMetaDetails, runModelMeta, type Personal } from "@workbench/api-client/personal";
@@ -83,6 +83,12 @@ async function connect() {
 
 const kind = ref<Kind>("chat");
 const prompt = ref("");
+const sessionQuery = ref("");
+const filteredSessions = computed(() => {
+  const needle = sessionQuery.value.trim().toLowerCase();
+  if (!needle) return ui.value.sessions;
+  return ui.value.sessions.filter(s => s.title.toLowerCase().includes(needle));
+});
 
 const composer = ref<HTMLElement>();
 const active = computed(() => !!state.value.run && !isTerminal(state.value.run.status));
@@ -154,8 +160,12 @@ function useExample(text: string) {
           </Button>
         </div>
         <div v-if="ui.sessions.length" class="orbit-tree" role="group" :aria-label="t.recent">
+          <label v-if="ui.sessions.length >= 3" class="orbit-session-search">
+            <SearchIcon aria-hidden="true" />
+            <input v-model="sessionQuery" type="search" :placeholder="t.searchSessions" :aria-label="t.searchSessions" />
+          </label>
           <div class="orbit-history">
-            <SessionRow v-for="session in ui.sessions" :key="session.id" :session="session"
+            <SessionRow v-for="session in filteredSessions" :key="session.id" :session="session"
               :active="view === 'sessions' && session.id === currentRun?.thread_id"
               :disabled="state.busy || active" :t="t"
               @open="openSession"

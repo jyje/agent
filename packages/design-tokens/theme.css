@@ -501,7 +501,31 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
   border-radius: 50%;
   background: #e5a64e;
 }
-.orbit-session-pin { width: .78rem; height: .78rem; flex: none; opacity: .75; }
+.orbit-session-pin, .orbit-session-fork { width: .78rem; height: .78rem; flex: none; opacity: .75; }
+.orbit-session-search {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  margin: .1rem .2rem .35rem;
+  padding: 0 .5rem;
+  height: 1.9rem;
+  border-radius: .5rem;
+  background: #ffffff0e;
+  border: 1px solid transparent;
+  color: #ceb7c6;
+}
+.orbit-session-search:focus-within { border-color: #ffffff30; background: #ffffff14; color: #fff; }
+.orbit-session-search svg { width: .82rem; height: .82rem; flex: none; opacity: .75; }
+.orbit-session-search input {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: #fff;
+  font-size: .78rem;
+}
+.orbit-session-search input::placeholder { color: #ceb7c699; }
 .orbit-session-more {
   flex: none;
   width: 1.7rem;

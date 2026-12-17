@@ -63,6 +63,7 @@ function cancelRename() {
         :aria-current="active || undefined" :disabled="disabled"
         @click="emit('open', session.id)">
         <Pin v-if="session.pinned" class="orbit-session-pin" aria-hidden="true" />
+        <GitFork v-if="session.forked_from" class="orbit-session-fork" :title="t.forkedFrom" aria-hidden="true" />
         <span>{{ session.title }}</span>
       </Button>
       <PopoverRoot :open="menuOpen" @update:open="v => { menuOpen = v }">
@@ -83,6 +84,10 @@ function cancelRename() {
             </Button>
             <Button type="button" variant="ghost" @click="menuOpen = false; emit('fork', session.id)">
               <GitFork /><span>{{ t.forkSession }}</span>
+            </Button>
+            <Button v-if="session.forked_from" type="button" variant="ghost"
+              @click="menuOpen = false; emit('open', session.forked_from)">
+              <GitFork /><span>{{ t.openParentSession }}</span>
             </Button>
             <Button type="button" variant="ghost" @click="menuOpen = false; emit('inspect', session)">
               <Activity /><span>{{ t.inspect }}</span>

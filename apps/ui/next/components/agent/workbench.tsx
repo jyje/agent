@@ -1,6 +1,6 @@
 "use client";
 
-import { PanelLeft, Keyboard, Settings, Activity, ListChecks, WholeWord, GitBranch, LayoutGrid, Plus, Sparkles } from "lucide-react";
+import { PanelLeft, Keyboard, Settings, Activity, ListChecks, WholeWord, GitBranch, LayoutGrid, Plus, Search, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type Run, isTerminal, latestTaskRun, type Kind, type WorkbenchState } from "@workbench/api-client";
 import { chatSuggestions, pushWorkbenchView, workbenchView, type WorkbenchView } from "@workbench/design-tokens/workspace";
@@ -28,7 +28,11 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
   const [rail, setRail] = useState(true);
   const [kind, setKind] = useState<Kind>("chat");
   const [prompt, setPrompt] = useState("");
+  const [sessionQuery, setSessionQuery] = useState("");
   const [ui, setUi] = useState(defaults);
+  const filteredSessions = sessionQuery.trim()
+    ? ui.sessions.filter(s => s.title.toLowerCase().includes(sessionQuery.trim().toLowerCase()))
+    : ui.sessions;
   const [settings, setSettings] = useState(false);
   const [view, setView] = useState<WorkbenchView>(initialView);
   const [inspectId, setInspectId] = useState("");
@@ -113,8 +117,15 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
           </div>
           {ui.sessions.length > 0 && (
             <div className="orbit-tree" role="group" aria-label={t.recent}>
+              {ui.sessions.length >= 3 && (
+                <label className="orbit-session-search">
+                  <Search aria-hidden="true" />
+                  <input type="search" value={sessionQuery} onChange={e => setSessionQuery(e.target.value)}
+                    placeholder={t.searchSessions} aria-label={t.searchSessions} />
+                </label>
+              )}
               <div className="orbit-history">
-                {ui.sessions.map(session => (
+                {filteredSessions.map(session => (
                   <SessionRow key={session.id} session={session}
                     active={view === "sessions" && session.id === currentRun?.thread_id}
                     disabled={busy || active} t={t}
