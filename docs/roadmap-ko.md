@@ -45,6 +45,9 @@
 - [ ] Windows 패키징을 검증하고 macOS·Windows 빌드 및 설치형 스모크 테스트를 자동화합니다.
 - [x] `apps/ui/tui/`에 공통 HTTP API를 사용하는 Ink TUI를 추가했습니다. Typer는 스크립트와 단건 실행을 위한 직접 SDK 진입점입니다.
 - [x] OpenAI 호환과 Anthropic 호환 게이트웨이 어댑터를 추가했습니다.
+- [x] 종속성 기반 DAG To-do 미들웨어(`DagTodoMiddleware`)를 도입하고, Next.js·Vue 워크벤치와 갤러리 전반에서 공통 `진행도(Progress)` 아티팩트(DAG·점선 꺾은 화살표 리스트 뷰)와 자동 재생 제어를 재사용하도록 통합했습니다.
+- [x] OpenAI·Anthropic·Google AI(Gemini) 다중 API 공급자를 고유한 수정 가능 이름으로 앱 폴더에 영구 저장하고, 신뢰된 사설 LAN 기기 로그인 저장 및 세션 열기 시 자동 재연결을 지원합니다.
+- [x] 영구 세션 제어(인라인 이름 변경·고정·검색·삭제), SQLite·PostgreSQL 체크포인트 기반 세션 포크(원본 세션 연결 포함), 3단 응답 메타데이터(응답시간·TTFT·TPS·토큰·추론 강도)를 추가했습니다. [설계 문서](telemetry-and-checkpoints-ko.md)
 
 ## 기본 명령
 

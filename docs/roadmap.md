@@ -45,6 +45,9 @@ Cover each behavior where it originates. SDK tests exercise the behavior itself.
 - [ ] Verify Windows packaging and add automated build and smoke checks for macOS and Windows.
 - [x] Add an Ink TUI under `apps/ui/tui/` as an interactive client of the shared HTTP API. Typer remains the direct SDK interface for scripting and one-shot commands.
 - [x] Add OpenAI-compatible and Anthropic-compatible gateway adapters.
+- [x] Override the to-do middleware with a dependency-aware DAG (`DagTodoMiddleware`), render the shared `Progress` artifact in DAG and dashed-elbow list views across Next.js, Vue, and Gallery, and add shared Gallery auto-play controls.
+- [x] Persist grouped OpenAI, Anthropic, and Google AI (Gemini) API providers with unique editable names in the local app folder, allow trusted private LAN origins to persist device logins, and auto-reconnect saved accounts on session open.
+- [x] Add durable session controls (inline rename, pin, search, delete), LangGraph SQLite/PostgreSQL checkpoint forking with parent lineage, and three-tier run-end response telemetry (latency, TTFT, TPS, tokens, effort). [Design doc](telemetry-and-checkpoints.md)
 
 ## Basic commands
 
