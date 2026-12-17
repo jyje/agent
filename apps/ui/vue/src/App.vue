@@ -3,8 +3,8 @@ import { workbenchCopy } from "@/components/agent/copy";
 import { computed, provide, onMounted, onUnmounted, ref, shallowRef, watch, type VNode } from "vue";
 import { type Run, executedTasks, isTerminal, promptParts, latestTaskRun, workflowProgress, workflowApprovalText, type Kind, type WorkbenchState } from "@workbench/api-client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, FileTextIcon, GitBranchIcon, GitFork, LayoutGridIcon, PlusIcon, SearchIcon, SparklesIcon } from "@lucide/vue";
-import { chatSuggestions, pushWorkbenchView, workbenchView, type WorkbenchView } from "@workbench/design-tokens/workspace";
+import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, FileTextIcon, GitBranchIcon, GitFork, HomeIcon, LayoutGridIcon, PlusIcon, SearchIcon, SparklesIcon } from "@lucide/vue";
+import { chatSuggestions, pushWorkbenchView, workbenchRoute, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
 import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, runMetaDetails, runModelMeta, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
@@ -12,6 +12,7 @@ import PromptInput from "@/components/agent/PromptInput.vue";
 import ModelSettings from "@/components/agent/ModelSettings.vue";
 import Observability from "@/components/agent/Observability.vue";
 import Gallery from "@/components/agent/Gallery.vue";
+import HomeDashboard from "@/components/agent/HomeDashboard.vue";
 import SessionRow from "@/components/agent/SessionRow.vue";
 import TodoArtifact from "@/components/agent/TodoArtifact.vue";
 import ToolTrace from "@/components/agent/ToolTrace.vue";
@@ -27,27 +28,38 @@ import {
 const rail = ref(!matchMedia("(max-width: 760px)").matches);
 const suggestionIcons = [SparklesIcon, GitBranchIcon, ListChecks, WholeWord];
 
-const viewIcons = { sessions: SparklesIcon, observe: Activity, gallery: LayoutGridIcon } as const;
+const viewIcons = {
+  home: HomeIcon, sessions: SparklesIcon, observe: Activity, gallery: LayoutGridIcon, settings: Settings,
+} as const;
 
+const initialRoute = workbenchRoute(new URL(location.href));
 const state = ref<WorkbenchState>({ history: [], busy: false, connected: true, error: "" });
 let workbench: Personal | undefined;
 const ui = shallowRef(defaults);
-const settings = ref(false);
-const view = ref<WorkbenchView>(workbenchView(new URL(location.href)) ?? "sessions");
-const inspectId = ref("");
+const view = ref<WorkbenchView>(initialRoute.view);
+const inspectId = ref(initialRoute.traceId ?? "");
+const pendingSessionId = ref(initialRoute.sessionId ?? "");
 const t = computed(() => copy(ui.value.locale, isTauri() ? "tauri" : "vue"));
 provide(workbenchCopy, t);
 watch(() => ui.value.locale, locale => { document.documentElement.lang = locale; }, { immediate: true });
 // Every sidebar view renders in the main column, so the sidebar stays in place.
-function show(target: WorkbenchView) {
+function show(target: WorkbenchView, options?: { sessionId?: string; traceId?: string; replace?: boolean }) {
   view.value = target;
-  pushWorkbenchView(target, isTauri());
+  pushWorkbenchView(target, isTauri(), options);
 }
 function observe(run?: Pick<Run, "id">) {
   inspectId.value = run?.id ?? "";
-  show("observe");
+  show("observe", { traceId: run?.id });
 }
-function syncView() { view.value = workbenchView(new URL(location.href)) ?? (view.value === "gallery" ? "sessions" : view.value); }
+function syncView() {
+  const next = workbenchRoute(new URL(location.href));
+  view.value = next.view;
+  if (next.view === "observe") inspectId.value = next.traceId ?? "";
+  if (next.view === "sessions" && next.sessionId && next.sessionId !== currentRun.value?.thread_id) {
+    if (workbench) void workbench.open(next.sessionId);
+    else pendingSessionId.value = next.sessionId;
+  }
+}
 const ready = ref(false);
 const startupError = ref("");
 const starting = ref(false);
@@ -69,6 +81,11 @@ async function connect() {
       if (response?.ok) {
         workbench = createPersonal(url, value => { state.value = value; }, value => { ui.value = value; }, connection?.token);
         ready.value = true;
+        if (pendingSessionId.value) {
+          const id = pendingSessionId.value;
+          pendingSessionId.value = "";
+          void workbench.open(id);
+        }
         return;
       }
       await new Promise(resolve => setTimeout(resolve, 250));
@@ -121,6 +138,12 @@ async function send(message: string) {
   return started;
 }
 
+watch(() => currentRun.value?.thread_id, id => {
+  if (id && view.value === "sessions") {
+    pushWorkbenchView("sessions", isTauri(), { sessionId: id, replace: true });
+  }
+});
+
 function newSession() {
   workbench?.reset();
   prompt.value = "";
@@ -131,7 +154,7 @@ function newSession() {
 
 function openSession(id: string) {
   prompt.value = "";
-  show("sessions");
+  show("sessions", { sessionId: id });
   void workbench?.open(id);
 }
 
@@ -146,7 +169,10 @@ function useExample(text: string) {
   <main class="workbench" :data-rail="rail">
     <aside id="navigation" :inert="!rail" class="workbench-rail flex flex-col gap-3 px-4 py-3 min-[761px]:gap-5 min-[761px]:px-5 min-[761px]:py-6">
       <h1 class="workbench-brand">
-        <span class="workbench-logo" aria-hidden="true" /> jyje/agent
+        <button type="button" class="workbench-brand-link" :aria-current="view === 'home' ? 'page' : undefined"
+          @click="show('home')">
+          <span class="workbench-logo" aria-hidden="true" /> jyje/agent
+        </button>
       </h1>
       <nav class="workbench-nav" :aria-label="t.views">
         <div class="orbit-sessions-row">
@@ -183,11 +209,10 @@ function useExample(text: string) {
         </Button>
       </nav>
       <div class="orbit-bottom">
-        <Button variant="ghost" class="workbench-mode" @click="settings = true"><Settings />{{ t.settings }}</Button>
+        <Button variant="ghost" class="workbench-mode" :aria-current="view === 'settings' ? 'page' : undefined"
+          @click="show('settings')"><Settings />{{ t.settings }}</Button>
       </div>
     </aside>
-    <ModelSettings :ui="ui" :api="workbench" :t="t" :open="settings"
-      :disabled="!ready || state.busy || active" @close="settings = false" />
 
     <section class="workbench-column">
       <header class="workbench-top">
@@ -202,7 +227,13 @@ function useExample(text: string) {
           <p>{{ t.newline }} <kbd>Shift + Enter</kbd></p>
         </div>
       </header>
-      <div v-if="view === 'observe'" class="workbench-page">
+      <div v-if="view === 'home'" class="workbench-page">
+        <HomeDashboard :ui="ui" :t="t" :ready="ready" @navigate="show" @new-session="newSession" @open-session="openSession" />
+      </div>
+      <div v-else-if="view === 'settings'" class="workbench-page">
+        <ModelSettings :ui="ui" :api="workbench" :t="t" :disabled="!ready || state.busy || active" />
+      </div>
+      <div v-else-if="view === 'observe'" class="workbench-page">
         <Observability :ui="ui" :api="workbench" :t="t" :focus="inspectId" @open="openSession" />
       </div>
       <div v-else-if="view === 'gallery'" class="workbench-page">
@@ -326,7 +357,7 @@ function useExample(text: string) {
                 :title="kind === 'chat' ? t.todos : t.workflowSteps" :run="kind === 'chat' ? taskRun : currentRun" />
               <div ref="composer">
                 <PromptInput v-model="prompt" :ui="ui" :api="workbench" :t="t" :kind="kind" :ready="ready"
-                  :busy="state.busy" :active="active" :submit="send" @settings="settings = true" />
+                  :busy="state.busy" :active="active" :submit="send" @settings="show('settings')" />
               </div>
               <div v-if="ready && !timeline.length" class="workbench-suggestions">
                 <Button v-for="(suggestion, index) in chatSuggestions" :key="suggestion.label"

@@ -22,7 +22,6 @@ import {
 import { modeText, type Copy } from "@workbench/design-tokens/locale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
 export type Panel = "settings" | "observe" | null;
 export type Controls = { ui: PersonalState; api?: Personal; t: Copy; disabled: boolean; show: (panel: Panel, run?: Run) => void };
@@ -155,7 +154,7 @@ function suggestedName(savedProviders: readonly SavedProvider[], type: ProviderT
   return base;
 }
 
-export function ModelSettings({ ui, api, t, disabled, show, open }: Controls & { open: boolean }) {
+export function ModelSettings({ ui, api, t, disabled }: Controls) {
   const [addOpen, setAddOpen] = useState(false);
   const [addType, setAddType] = useState<ProviderType>("openai");
   const [addName, setAddName] = useState("");
@@ -235,14 +234,12 @@ export function ModelSettings({ ui, api, t, disabled, show, open }: Controls & {
     }
   };
 
-  return <Sheet open={open} onOpenChange={next => { if (!next) show(null); }}>
-    <SheetContent className="orbit-sheet">
-      <SheetHeader>
-        <SheetTitle>{t.settings}</SheetTitle>
-        <SheetDescription>{t.settingsHint}</SheetDescription>
-      </SheetHeader>
-      {open && <>
-        <label className="orbit-language">{t.language}
+  return <div className="orbit-settings-page">
+      <header className="orbit-settings-head">
+        <h2>{t.settings}</h2>
+        <p>{t.settingsHint}</p>
+      </header>
+      <label className="orbit-language">{t.language}
           <select value={ui.locale} onChange={e => api?.setLocale(e.target.value === "ko" ? "ko" : "en")}>
             <option value="en">English</option><option value="ko">한국어</option>
           </select>
@@ -375,8 +372,6 @@ export function ModelSettings({ ui, api, t, disabled, show, open }: Controls & {
           })}
         </>}
         <p>{t.savedStoreHint}</p><p>{t.safety}</p>{api?.localDevices && <p>{t.deviceStore}</p>}
-      </>}
       {ui.error && <p role="alert">{ui.error}</p>}
-    </SheetContent>
-  </Sheet>;
+  </div>;
 }

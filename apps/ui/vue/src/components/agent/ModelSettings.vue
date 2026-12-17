@@ -9,10 +9,8 @@ import {
 import type { Copy } from "@workbench/design-tokens/locale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
-const props = defineProps<{ ui: PersonalState; api?: Personal; t: Copy; disabled: boolean; open: boolean }>();
-const emit = defineEmits<{ close: [] }>();
+const props = defineProps<{ ui: PersonalState; api?: Personal; t: Copy; disabled: boolean }>();
 const copied = ref<Partial<Record<StandaloneProvider, boolean>>>({});
 
 const addOpen = ref(false);
@@ -130,14 +128,12 @@ function connect(event: Event, provider: StandaloneProvider) {
 </script>
 
 <template>
-  <Sheet :open="open" @update:open="v => { if (!v) emit('close') }">
-    <SheetContent class="orbit-sheet">
-      <SheetHeader>
-        <SheetTitle>{{ t.settings }}</SheetTitle>
-        <SheetDescription>{{ t.settingsHint }}</SheetDescription>
-      </SheetHeader>
-      <template v-if="open">
-        <label class="orbit-language">{{ t.language }}
+  <div class="orbit-settings-page">
+    <header class="orbit-settings-head">
+      <h2>{{ t.settings }}</h2>
+      <p>{{ t.settingsHint }}</p>
+    </header>
+    <label class="orbit-language">{{ t.language }}
           <select :value="ui.locale" @change="api?.setLocale(($event.target as HTMLSelectElement).value === 'ko' ? 'ko' : 'en')">
             <option value="en">English</option><option value="ko">한국어</option>
           </select>
@@ -257,8 +253,6 @@ function connect(event: Event, provider: StandaloneProvider) {
           </div>
         </template>
         <p>{{ t.savedStoreHint }}</p><p>{{ t.safety }}</p><p v-if="api?.localDevices">{{ t.deviceStore }}</p>
-      </template>
       <p v-if="ui.error" role="alert">{{ ui.error }}</p>
-    </SheetContent>
-  </Sheet>
+  </div>
 </template>

@@ -83,29 +83,77 @@ export const chatSuggestions = [
   { label: workspaceModes.chat.sampleLabel, prompt: workspaceModes.chat.sample },
 ];
 
-// Sidebar views. Each view renders inside the workbench so the sidebar stays in place.
-export const workbenchViews = ["sessions", "observe", "gallery"] as const;
+// Workbench views. Each view renders inside the main column so the sidebar stays in place.
+export const workbenchViews = ["home", "sessions", "observe", "gallery", "settings"] as const;
 export type WorkbenchView = typeof workbenchViews[number];
 
-export function workbenchView(url: URL): WorkbenchView | undefined {
-  const view = url.searchParams.get("view");
-  if (/^\/gallery\/?$/.test(url.pathname) || view === "gallery" || view === "workflow-gallery") return "gallery";
-  return undefined;
+export type WorkbenchRoute = {
+  view: WorkbenchView;
+  sessionId?: string;
+  traceId?: string;
+};
+
+export function workbenchRoute(url: URL): WorkbenchRoute {
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const viewParam = url.searchParams.get("view");
+  const traceId = url.searchParams.get("trace") || undefined;
+  const sessionParam = url.searchParams.get("session") || undefined;
+
+  if (path === "/gallery" || viewParam === "gallery" || viewParam === "workflow-gallery") {
+    return { view: "gallery" };
+  }
+  if (path === "/observability" || viewParam === "observability" || viewParam === "observe") {
+    return { view: "observe", traceId };
+  }
+  if (path === "/settings" || viewParam === "settings") {
+    return { view: "settings" };
+  }
+  if (path === "/sessions" || viewParam === "sessions") {
+    return { view: "sessions", sessionId: sessionParam };
+  }
+  const sessionMatch = path.match(/^\/sessions\/([^/]+)$/);
+  if (sessionMatch) {
+    return { view: "sessions", sessionId: decodeURIComponent(sessionMatch[1]) };
+  }
+  return { view: "home" };
 }
 
-// Only the Gallery has its own address so its scenario links keep working.
-// Desktop builds serve one document, so they use ?view=gallery instead of /gallery.
-export function pushWorkbenchView(view: WorkbenchView, useQuery = false) {
+export function workbenchView(url: URL): WorkbenchView {
+  return workbenchRoute(url).view;
+}
+
+export function pushWorkbenchView(
+  view: WorkbenchView,
+  useQuery = false,
+  options?: { sessionId?: string; traceId?: string; replace?: boolean },
+) {
   const url = new URL(location.href);
-  const gallery = workbenchView(url) === "gallery";
-  if (view === "gallery" ? gallery : !gallery) return;
-  if (view === "gallery") {
-    if (useQuery) url.searchParams.set("view", "gallery");
-    else url.pathname = "/gallery";
-  } else {
-    for (const key of ["view", "tab", "scenario"]) url.searchParams.delete(key);
+  const preserveGallery = view === "gallery" && workbenchRoute(url).view === "gallery";
+  if (!preserveGallery) {
+    for (const key of ["view", "tab", "scenario", "session", "trace"]) {
+      url.searchParams.delete(key);
+    }
     url.hash = "";
-    if (url.pathname.startsWith("/gallery")) url.pathname = "/";
   }
-  history.pushState(null, "", url);
+  if (useQuery) {
+    url.pathname = "/";
+    if (view !== "home") url.searchParams.set("view", view === "observe" ? "observability" : view);
+    if (view === "sessions" && options?.sessionId) url.searchParams.set("session", options.sessionId);
+    if (view === "observe" && options?.traceId) url.searchParams.set("trace", options.traceId);
+  } else {
+    if (view === "home") url.pathname = "/";
+    else if (view === "gallery") url.pathname = "/gallery";
+    else if (view === "observe") {
+      url.pathname = "/observability";
+      if (options?.traceId) url.searchParams.set("trace", options.traceId);
+    } else if (view === "settings") url.pathname = "/settings";
+    else if (view === "sessions") {
+      url.pathname = options?.sessionId
+        ? `/sessions/${encodeURIComponent(options.sessionId)}`
+        : "/sessions";
+    }
+  }
+  if (url.href === location.href) return;
+  if (options?.replace) history.replaceState(null, "", url);
+  else history.pushState(null, "", url);
 }

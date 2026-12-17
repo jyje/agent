@@ -1,13 +1,14 @@
 "use client";
 
-import { PanelLeft, Keyboard, Settings, Activity, ListChecks, WholeWord, GitBranch, LayoutGrid, Plus, Search, Sparkles } from "lucide-react";
+import { PanelLeft, Keyboard, Settings, Activity, ListChecks, WholeWord, GitBranch, Home, LayoutGrid, Plus, Search, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type Run, isTerminal, latestTaskRun, type Kind, type WorkbenchState } from "@workbench/api-client";
-import { chatSuggestions, pushWorkbenchView, workbenchView, type WorkbenchView } from "@workbench/design-tokens/workspace";
+import { chatSuggestions, pushWorkbenchView, workbenchRoute, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { RunConversation, RunFeedback, RunStatus } from "@/components/agent/run-presentation";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
 import { reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
+import { HomeDashboard } from "@/components/agent/home-dashboard";
 import { ModelSettings, type Panel } from "@/components/agent/model-settings";
 import { Observability } from "@/components/agent/observability";
 import { SessionRow } from "@/components/agent/session-row";
@@ -19,10 +20,10 @@ import { Button } from "@/components/ui/button";
 
 const suggestionIcons = [Sparkles, GitBranch, ListChecks, WholeWord];
 
-const viewIcons = { sessions: Sparkles, observe: Activity, gallery: LayoutGrid } as const;
+const viewIcons = { home: Home, sessions: Sparkles, observe: Activity, gallery: LayoutGrid, settings: Settings } as const;
 
 // Every sidebar view renders in the main column, so the sidebar stays in place.
-export function Workbench({ initialView = "sessions" }: { initialView?: WorkbenchView }) {
+export function Workbench({ initialView = "home", initialSessionId }: { initialView?: WorkbenchView; initialSessionId?: string }) {
   const [state, setState] = useState<WorkbenchState>({ history: [], busy: false, connected: true, error: "" });
   const controller = useRef<Personal | undefined>(undefined);
   const [rail, setRail] = useState(true);
@@ -33,7 +34,6 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
   const filteredSessions = sessionQuery.trim()
     ? ui.sessions.filter(s => s.title.toLowerCase().includes(sessionQuery.trim().toLowerCase()))
     : ui.sessions;
-  const [settings, setSettings] = useState(false);
   const [view, setView] = useState<WorkbenchView>(initialView);
   const [inspectId, setInspectId] = useState("");
   const t = copy(ui.locale, "next");
@@ -50,18 +50,29 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
     setRail(!matchMedia("(max-width: 760px)").matches);
     const workbench = createPersonal("/api", setState, setUi);
     controller.current = workbench;
+    const routed = workbenchRoute(new URL(location.href));
+    if (routed.traceId) setInspectId(routed.traceId);
+    const targetSession = initialSessionId ?? routed.sessionId;
+    if (targetSession) void workbench.open(targetSession);
     return () => workbench.close();
-  }, []);
+  }, [initialSessionId]);
 
   useEffect(() => {
     if (!run) return;
     setKind(run.kind);
-  }, [run?.id, run?.kind]);
+    if (view === "sessions") {
+      pushWorkbenchView("sessions", false, { sessionId: run.thread_id, replace: true });
+    }
+  }, [run?.id, run?.kind, run?.thread_id, view]);
 
   useEffect(() => {
     function sync() {
-      const routed = workbenchView(new URL(location.href));
-      setView(current => routed ?? (current === "gallery" ? "sessions" : current));
+      const routed = workbenchRoute(new URL(location.href));
+      setView(routed.view);
+      if (routed.view === "observe") setInspectId(routed.traceId ?? "");
+      if (routed.view === "sessions" && routed.sessionId) {
+        void controller.current?.open(routed.sessionId);
+      }
     }
     window.addEventListener("popstate", sync);
     return () => window.removeEventListener("popstate", sync);
@@ -71,16 +82,32 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
     document.title = view === "gallery" ? "Gallery | jyje/agent" : "jyje/agent";
   }, [view]);
 
-  function open(target: WorkbenchView) {
+  function open(target: WorkbenchView, options?: { sessionId?: string; traceId?: string; replace?: boolean }) {
     setView(target);
-    pushWorkbenchView(target);
+    pushWorkbenchView(target, false, options);
+  }
+
+  function newSession() {
+    controller.current?.reset();
+    setPrompt("");
+    if (ui.model.provider === "none") controller.current?.choose(defaults.model);
+    setKind("chat");
+    open("sessions");
+  }
+
+  function openSession(id: string) {
+    setPrompt("");
+    open("sessions", { sessionId: id });
+    void controller.current?.open(id);
   }
 
   function show(next: Panel, item?: Run) {
     if (next === "observe") {
       setInspectId(item?.id ?? "");
-      open("observe");
-    } else setSettings(next === "settings");
+      open("observe", { traceId: item?.id });
+    } else if (next === "settings") {
+      open("settings");
+    }
   }
   const controls = { ui, api: controller.current, t, disabled: busy || active, show };
 
@@ -95,7 +122,10 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
     <main className="workbench" data-rail={rail}>
       <aside id="navigation" inert={!rail} className="workbench-rail flex flex-col gap-3 px-4 py-3 min-[761px]:gap-5 min-[761px]:px-5 min-[761px]:py-6">
         <h1 className="workbench-brand">
-          <span className="workbench-logo" aria-hidden="true" /> jyje/agent
+          <button type="button" className="workbench-brand-link" aria-current={view === "home" ? "page" : undefined}
+            onClick={() => open("home")}>
+            <span className="workbench-logo" aria-hidden="true" /> jyje/agent
+          </button>
         </h1>
         <nav className="workbench-nav" aria-label={t.views}>
           <div className="orbit-sessions-row">
@@ -105,13 +135,7 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
             </Button>
             <Button variant="ghost" size="icon" className="orbit-session-add"
               aria-label={t.newSession} title={t.newSession} disabled={busy || active}
-              onClick={() => {
-                controller.current?.reset();
-                setPrompt("");
-                if (ui.model.provider === "none") controller.current?.choose(defaults.model);
-                setKind("chat");
-                open("sessions");
-              }}>
+              onClick={newSession}>
               <Plus />
             </Button>
           </div>
@@ -129,7 +153,7 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
                   <SessionRow key={session.id} session={session}
                     active={view === "sessions" && session.id === currentRun?.thread_id}
                     disabled={busy || active} t={t}
-                    onOpen={id => { setPrompt(""); open("sessions"); void controller.current?.open(id); }}
+                    onOpen={openSession}
                     onRename={(id, title) => { void controller.current?.renameSession(id, title); }}
                     onPin={(id, pinned) => { void controller.current?.pinSession(id, pinned); }}
                     onFork={id => { setPrompt(""); open("sessions"); void controller.current?.forkSession(id); }}
@@ -149,10 +173,10 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
           })}
         </nav>
         <div className="orbit-bottom">
-          <Button variant="ghost" className="workbench-mode" onClick={() => show("settings")}><Settings />{t.settings}</Button>
+          <Button variant="ghost" className="workbench-mode" aria-current={view === "settings" ? "page" : undefined}
+            onClick={() => open("settings")}><Settings />{t.settings}</Button>
         </div>
       </aside>
-      <ModelSettings {...controls} open={settings} />
 
       <section className="workbench-column">
         <header className="workbench-top">
@@ -167,9 +191,12 @@ export function Workbench({ initialView = "sessions" }: { initialView?: Workbenc
             <p>{t.newline} <kbd>Shift + Enter</kbd></p>
           </div>
         </header>
-        {view === "observe" ? <div className="workbench-page">
-          <Observability ui={ui} api={controller.current} t={t} focus={inspectId}
-            onOpen={id => { setPrompt(""); open("sessions"); void controller.current?.open(id); }} />
+        {view === "home" ? <div className="workbench-page">
+          <HomeDashboard ui={ui} t={t} ready={connected} onNavigate={open} onNewSession={newSession} onOpenSession={openSession} />
+        </div> : view === "settings" ? <div className="workbench-page">
+          <ModelSettings {...controls} />
+        </div> : view === "observe" ? <div className="workbench-page">
+          <Observability ui={ui} api={controller.current} t={t} focus={inspectId} onOpen={openSession} />
         </div> : view === "gallery" ? <div className="workbench-page">
           <Gallery />
         </div> : <div className="workbench-body" data-mode={kind}>
