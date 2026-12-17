@@ -188,6 +188,55 @@ test("persistent direct server hydrates sessions, stats, and active pending appr
   api.close();
 });
 
+test("opening a session by thread_id on startup waits for session hydration and overrides stale activeSession", async () => {
+  const tab = new Map<string, string>([["orbit:active-session:v1", "thread-stale"]]);
+  const paths: string[] = [];
+  Object.assign(globalThis, {
+    window: Object.assign(new EventTarget(), { isSecureContext: true }),
+    location: { origin: "http://localhost:1420", protocol: "http:", hostname: "localhost" },
+    sessionStorage: {
+      getItem: (k: string) => tab.get(k) ?? null,
+      setItem: (k: string, v: string) => { tab.set(k, v); },
+      removeItem: (k: string) => { tab.delete(k); },
+    },
+    fetch: async (path: string) => {
+      paths.push(path);
+      if (path.endsWith("/providers/default")) {
+        return Response.json({ chat: "fake", pipeline: "none", managed: false, persistent: true, auth_required: false, authenticated: true });
+      }
+      if (path.endsWith("/providers/saved")) return Response.json({ providers: [] });
+      if (path.endsWith("/sessions")) {
+        await wait(20);
+        return Response.json({
+          sessions: [
+            { id: "thread-stale", title: "Stale", kind: "chat", status: "completed", runs: ["run-stale"] },
+            { id: "thread-target", title: "Target", kind: "chat", status: "completed", runs: ["run-target-1", "run-target-2"] },
+          ],
+          ratings: {},
+          stats: { runs: 3, waiting: 0, calls: 0, input_tokens: 0, output_tokens: 0, total_tokens: 0, helpful: 0, unhelpful: 0 },
+        });
+      }
+      if (path.endsWith("/runs/run-target-1")) {
+        return Response.json({ id: "run-target-1", thread_id: "thread-target", kind: "chat", status: "completed", prompt: "First", output: "One", provider: "fake" });
+      }
+      if (path.endsWith("/runs/run-target-2")) {
+        return Response.json({ id: "run-target-2", thread_id: "thread-target", kind: "chat", status: "completed", prompt: "Second", output: "Two", provider: "fake" });
+      }
+      throw Error("Unexpected request: " + path);
+    },
+  });
+  let runState: any;
+  const api = createPersonal("/api", next => { runState = next; }, () => {});
+  const loaded = await api.open("thread-target");
+  assert.equal(loaded, true);
+  assert.equal(runState?.run?.id, "run-target-2");
+  assert.equal(runState?.run?.thread_id, "thread-target");
+  assert.equal(runState?.history?.length, 1);
+  assert.equal(paths.some(p => p.endsWith("/runs/thread-target")), false);
+  assert.equal(paths.some(p => p.endsWith("/runs/run-stale")), false);
+  api.close();
+});
+
 test("required access token blocks execution until sign-in and clears state on sign-out", async () => {
   let authed = false;
   Object.assign(globalThis, {

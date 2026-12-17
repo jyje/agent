@@ -90,6 +90,24 @@ export function runMetaDetails(
 }
 type Connection = { enabled: boolean; busy?: boolean; error?: string; code?: string; url?: string };
 export type Session = { id: string; title: string; runs: string[]; kind?: Kind; status?: Run["status"]; pinned?: boolean; forked_from?: string | null };
+export type SessionMessage = {
+  id?: string | null;
+  role: string;
+  content: unknown;
+  name?: string | null;
+  tool_calls?: Array<Record<string, unknown>> | null;
+  tool_call_id?: string | null;
+};
+export type SessionState = {
+  checkpoint_id?: string | null;
+  messages: SessionMessage[];
+  todos: Run["todos"];
+};
+export type SessionDetail = {
+  session: Session;
+  runs: Run[];
+  state: SessionState;
+};
 export type Rating = { value: number; sync: "local" | "sent" | "retry" };
 export type UsageSummary = {
   calls: number; input_tokens: number; output_tokens: number; total_tokens: number; characters?: number;
@@ -251,6 +269,16 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   let current: Run | undefined;
   let lastStatus: Run["status"] | undefined;
   let closed = false;
+  let bootstrapped = false;
+  let requestedSessionId = "";
+  let resolveBootstrap!: () => void;
+  const bootstrapReady = new Promise<void>(resolve => { resolveBootstrap = resolve; });
+  const finishBootstrap = () => {
+    if (!bootstrapped) {
+      bootstrapped = true;
+      resolveBootstrap();
+    }
+  };
   const privateOrigin = privateHttpOrigin();
   const localDevices = token ? base : ["http://localhost:1420", "http://127.0.0.1:1420",
     "http://localhost:3000", "http://127.0.0.1:3000"].includes(location.origin) ? "http://127.0.0.1:8000" : privateOrigin ? base : "";
@@ -325,7 +353,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
         stats: data.stats,
         auth: ui.auth ? { ...ui.auth, authenticated: true, user: data.user ?? ui.auth.user } : undefined,
       });
-      if (restoreActive && !current) {
+      if (restoreActive && !current && !requestedSessionId) {
         let savedSession: string | null | undefined;
         try { savedSession = sessionStorage.getItem(activeSession); } catch {}
         if (savedSession && data.sessions.some(s => s.id === savedSession)) {
@@ -361,8 +389,11 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }, token, "fake");
 
   const restoreSelection = ui.reconnect;
-  void request<NonNullable<PersonalState["server"]>>("/providers/default").then(server => {
-    if (closed) return;
+  void request<NonNullable<PersonalState["server"]>>("/providers/default").then(async server => {
+    if (closed) {
+      finishBootstrap();
+      return;
+    }
     const auth: AuthStatus = {
       required: !!server.auth_required,
       authenticated: server.authenticated !== false,
@@ -373,8 +404,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       update({ server, auth, models: [model], connections: {} });
       choose(model);
       if (server.persistent && auth.authenticated) {
-        void syncSessions(true);
         void syncSavedProviders();
+        await syncSessions(true);
       }
     } else {
       update({
@@ -383,8 +414,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
         ...(auth.required && !auth.authenticated ? { sessions: [], ratings: {}, stats: undefined } : {}),
       });
       if (server.persistent && auth.authenticated) {
-        void syncSessions(true);
         void syncSavedProviders();
+        await syncSessions(true);
       }
       if (restoreSelection && !attempts.has("codex")) {
         if (!auth.authenticated) connection("codex", { enabled: false });
@@ -392,8 +423,10 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
         else connection("codex", { enabled: false });
       }
     }
+    finishBootstrap();
   }).catch(() => {
     if (restoreSelection && !attempts.has("codex")) connection("codex", { enabled: false });
+    finishBootstrap();
   });
 
   function choose(model: Model) {
@@ -642,11 +675,27 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }
 
   async function open(id: string) {
-    if (authLocked(ui)) return false;
-    const session = ui.sessions.find(s => s.id === id);
-    const ids = session?.runs || [id];
+    requestedSessionId = id;
+    if (!bootstrapped && !ui.sessions.some(s => s.id === id)) {
+      await bootstrapReady;
+    }
+    if (closed || authLocked(ui)) return false;
+    if (requestedSessionId !== id) return false;
+    let session = ui.sessions.find(s => s.id === id);
+    if (!session && ui.server?.persistent) {
+      await syncSessions(false);
+      if (closed || requestedSessionId !== id) return false;
+      session = ui.sessions.find(s => s.id === id);
+    }
+    if (!session) {
+      const detail = await request<SessionDetail>("/sessions/" + encodeURIComponent(id)).catch(() => undefined);
+      if (closed || requestedSessionId !== id) return false;
+      if (detail?.session) session = detail.session;
+    }
+    const ids = session?.runs?.length ? session.runs : [id];
     const loaded = await client.load(ids[ids.length - 1], ids.slice(0, -1));
     if (loaded && current) {
+      requestedSessionId = current.thread_id;
       if (ui.server?.persistent) {
         try { sessionStorage.setItem(activeSession, current.thread_id); } catch {}
       }
@@ -793,8 +842,10 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     addProvider, updateProvider, deleteProvider, toggleSaved, connectSaved, syncSavedProviders,
     overview: () => request<Overview>("/observability"),
     runDetail: (id: string) => request<Run>("/runs/" + id),
+    sessionDetail: (id: string) => request<SessionDetail>("/sessions/" + encodeURIComponent(id)),
     privateOrigin, localDevices: !!localDevices,
     reset() {
+      requestedSessionId = "";
       client.reset();
       if (ui.server?.persistent) {
         try { sessionStorage.removeItem(activeSession); } catch {}
@@ -837,6 +888,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     close() {
       window.removeEventListener("pagehide", release);
       closed = true;
+      finishBootstrap();
       for (const provider of external) disconnect(provider);
       client.close();
     },
