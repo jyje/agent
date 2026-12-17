@@ -290,6 +290,7 @@ class SessionSummary(BaseModel):
     status: Status
     runs: list[UUID]
     pinned: bool = False
+    forked_from: UUID | None = None
 
 
 class WorkspaceStats(BaseModel):
@@ -548,7 +549,7 @@ def _aggregate_sessions(
     run_rows: list[tuple[str, str, Snapshot, int | None, str | None]],
     span_payloads: list[dict],
     user: str | None,
-    meta: dict[str, tuple[str | None, bool]] | None = None,
+    meta: dict[str, tuple[str | None, bool, str | None]] | None = None,
 ) -> SessionList:
     threads: dict[UUID, dict] = {}
     ratings: dict[str, RatingState] = {}
@@ -568,7 +569,9 @@ def _aggregate_sessions(
                 unhelpful += 1
         entry = threads.get(snapshot.thread_id)
         if entry is None:
-            custom_title, is_pinned = meta_map.get(str(snapshot.thread_id), (None, False))
+            custom_title, is_pinned, forked_from = meta_map.get(
+                str(snapshot.thread_id), (None, False, None)
+            )
             threads[snapshot.thread_id] = {
                 "id": snapshot.thread_id,
                 "title": custom_title or snapshot.prompt[:64],
@@ -576,6 +579,7 @@ def _aggregate_sessions(
                 "status": snapshot.status,
                 "runs": [snapshot.id],
                 "pinned": bool(is_pinned),
+                "forked_from": UUID(forked_from) if forked_from else None,
                 "last_pos": position,
             }
         else:
@@ -595,6 +599,7 @@ def _aggregate_sessions(
             status=item["status"],
             runs=item["runs"],
             pinned=item["pinned"],
+            forked_from=item["forked_from"],
         )
         for item in ordered
     ]
@@ -675,6 +680,7 @@ class SqliteRuns:
                     owner TEXT NOT NULL DEFAULT 'default',
                     title TEXT,
                     pinned INTEGER NOT NULL DEFAULT 0,
+                    forked_from TEXT,
                     updated_at REAL NOT NULL,
                     PRIMARY KEY (thread_id, owner)
                 );
@@ -698,6 +704,10 @@ class SqliteRuns:
                 );
                 """
             )
+            try:
+                self.conn.execute("ALTER TABLE session_meta ADD COLUMN forked_from TEXT")
+            except sqlite3.OperationalError:
+                pass
 
     async def setup(self, active_ids: set[UUID] | None = None) -> int:
         return await asyncio.to_thread(self.recover_interrupted, active_ids or set())
@@ -974,7 +984,7 @@ class SqliteRuns:
                 (owner,),
             ).fetchall()
             meta_rows = self.conn.execute(
-                "SELECT thread_id, title, pinned FROM session_meta WHERE owner = ?",
+                "SELECT thread_id, title, pinned, forked_from FROM session_meta WHERE owner = ?",
                 (owner,),
             ).fetchall()
         parsed_runs = [
@@ -982,7 +992,7 @@ class SqliteRuns:
             for rid, tid, snap, rating, sync in raw_runs
         ]
         parsed_spans = [json.loads(row[0]) for row in span_rows]
-        meta = {tid: (title, bool(pinned)) for tid, title, pinned in meta_rows}
+        meta = {tid: (title, bool(pinned), forked_from) for tid, title, pinned, forked_from in meta_rows}
         return _aggregate_sessions(parsed_runs, parsed_spans, user, meta)
 
     async def list_sessions(self, owner: str, *, user: str | None = None) -> SessionList:
@@ -1125,16 +1135,17 @@ class SqliteRuns:
             fork_title = (title.strip() if title and title.strip() else f"{base_title} (fork)")[:64]
             self.conn.execute(
                 """
-                INSERT INTO session_meta (thread_id, owner, title, pinned, updated_at)
-                VALUES (?, ?, ?, 0, ?)
+                INSERT INTO session_meta (thread_id, owner, title, pinned, forked_from, updated_at)
+                VALUES (?, ?, ?, 0, ?, ?)
                 """,
-                (str(new_thread_id), owner, fork_title, now),
+                (str(new_thread_id), owner, fork_title, str(source_thread_id), now),
             )
             return {
                 "session_id": str(new_thread_id),
                 "title": fork_title,
                 "runs": new_run_ids,
                 "checkpoint_id": forked_checkpoint,
+                "forked_from": str(source_thread_id),
             }
 
     async def fork_session(
@@ -1287,6 +1298,19 @@ class PostgresRuns:
                     start_ns bigint NOT NULL,
                     payload jsonb NOT NULL,
                     PRIMARY KEY (trace_id, span_id)
+                )
+                """
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS workbench.session_meta (
+                    thread_id uuid NOT NULL,
+                    owner text NOT NULL DEFAULT 'default',
+                    title text,
+                    pinned boolean NOT NULL DEFAULT false,
+                    forked_from uuid,
+                    updated_at timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (thread_id, owner)
                 )
                 """
             )
@@ -1586,25 +1610,147 @@ class PostgresRuns:
                 (owner,),
             )
             span_rows = await span_cur.fetchall()
+            meta_cur = await conn.execute(
+                """
+                SELECT thread_id::text, title, pinned, forked_from::text
+                FROM workbench.session_meta WHERE owner = %s
+                """,
+                (owner,),
+            )
+            meta_rows = await meta_cur.fetchall()
         parsed_runs = [
             (rid, tid, Snapshot.model_validate(snap), rating, sync)
             for rid, tid, snap, rating, sync in raw_runs
         ]
         parsed_spans = [row[0] for row in span_rows]
-        return _aggregate_sessions(parsed_runs, parsed_spans, user)
+        meta = {
+            tid: (title, bool(pinned), forked_from)
+            for tid, title, pinned, forked_from in meta_rows
+        }
+        return _aggregate_sessions(parsed_runs, parsed_spans, user, meta)
 
     async def update_session(
         self, thread_id: UUID, *, owner: str, title: str | None = None, pinned: bool | None = None
     ) -> bool:
-        return False
+        async with self.pool.connection() as conn:
+            exists = await (
+                await conn.execute(
+                    "SELECT 1 FROM workbench.runs WHERE thread_id = %s AND owner = %s LIMIT 1",
+                    (thread_id, owner),
+                )
+            ).fetchone()
+            if not exists:
+                return False
+            current = await (
+                await conn.execute(
+                    "SELECT title, pinned FROM workbench.session_meta WHERE thread_id = %s AND owner = %s",
+                    (thread_id, owner),
+                )
+            ).fetchone()
+            next_title = title if title is not None else (current[0] if current else None)
+            next_pinned = (
+                bool(pinned) if pinned is not None else (bool(current[1]) if current else False)
+            )
+            await conn.execute(
+                """
+                INSERT INTO workbench.session_meta (thread_id, owner, title, pinned, updated_at)
+                VALUES (%s, %s, %s, %s, now())
+                ON CONFLICT (thread_id, owner) DO UPDATE SET
+                    title = EXCLUDED.title,
+                    pinned = EXCLUDED.pinned,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                (thread_id, owner, next_title, next_pinned),
+            )
+            return True
 
     async def delete_session(self, thread_id: UUID, *, owner: str) -> bool:
         async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                DELETE FROM workbench.run_spans s
+                USING workbench.runs r
+                WHERE s.run_id = r.id::text AND r.thread_id = %s AND r.owner = %s
+                """,
+                (thread_id, owner),
+            )
             cur = await conn.execute(
                 "DELETE FROM workbench.runs WHERE thread_id = %s AND owner = %s",
                 (thread_id, owner),
             )
+            await conn.execute(
+                "DELETE FROM workbench.session_meta WHERE thread_id = %s AND owner = %s",
+                (thread_id, owner),
+            )
             return cur.rowcount > 0
+
+    async def fork_session(
+        self,
+        source_thread_id: UUID,
+        *,
+        owner: str,
+        up_to_run_id: UUID | None = None,
+        title: str | None = None,
+    ) -> dict[str, object] | None:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT id::text, snapshot FROM workbench.runs
+                WHERE thread_id = %s AND owner = %s
+                ORDER BY position ASC
+                """,
+                (source_thread_id, owner),
+            )
+            raw_runs = await cur.fetchall()
+            if not raw_runs:
+                return None
+
+            selected: list[tuple[str, Snapshot]] = []
+            for rid, snap_data in raw_runs:
+                selected.append((rid, Snapshot.model_validate(snap_data)))
+                if up_to_run_id is not None and rid == str(up_to_run_id):
+                    break
+            if up_to_run_id is not None and selected[-1][0] != str(up_to_run_id):
+                return None
+
+            new_thread_id = uuid4()
+            new_run_ids: list[str] = []
+            for _, snap in selected:
+                new_id = uuid4()
+                cloned = snap.model_copy(update={"id": new_id, "thread_id": new_thread_id})
+                await conn.execute(
+                    """
+                    INSERT INTO workbench.runs (id, thread_id, owner, revision, snapshot)
+                    VALUES (%s, %s, %s, %s, %s::jsonb)
+                    """,
+                    (new_id, new_thread_id, owner, cloned.revision, cloned.model_dump_json()),
+                )
+                new_run_ids.append(str(new_id))
+
+            meta_row = await (
+                await conn.execute(
+                    "SELECT title FROM workbench.session_meta WHERE thread_id = %s AND owner = %s",
+                    (source_thread_id, owner),
+                )
+            ).fetchone()
+            base_title = (
+                meta_row[0] if meta_row and meta_row[0] else selected[0][1].prompt[:56]
+            ).strip()
+            fork_title = (title.strip() if title and title.strip() else f"{base_title} (fork)")[:64]
+            await conn.execute(
+                """
+                INSERT INTO workbench.session_meta (thread_id, owner, title, pinned, forked_from, updated_at)
+                VALUES (%s, %s, %s, false, %s, now())
+                """,
+                (new_thread_id, owner, fork_title, source_thread_id),
+            )
+            return {
+                "session_id": str(new_thread_id),
+                "title": fork_title,
+                "runs": new_run_ids,
+                "checkpoint_id": None,
+                "forked_from": str(source_thread_id),
+            }
 
     async def overview_rows(self, owner: str) -> OverviewRows:
         async with self.pool.connection() as conn:

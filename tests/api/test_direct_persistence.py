@@ -531,5 +531,6 @@ def test_run_metrics_and_checkpoint_session_fork(isolated_direct_store):
             assert len(sessions[turn1["thread_id"]]["runs"]) == 2
             assert len(sessions[fork_thread]["runs"]) == 2
             assert sessions[fork_thread]["title"] == "Branched from turn 1"
+            assert sessions[fork_thread]["forked_from"] == turn1["thread_id"]
 
     asyncio.run(verify())
