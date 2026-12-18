@@ -6,7 +6,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, FileTextIcon, GitBranchIcon, GitFork, HomeIcon, LayoutGridIcon, PlusIcon, SearchIcon, SparklesIcon } from "@lucide/vue";
 import { chatSuggestions, pushWorkbenchView, workbenchRoute, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
-import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, runMetaDetails, runModelMeta, type Personal } from "@workbench/api-client/personal";
+import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, runMetaDetails, runModelMeta, runProviderMark, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
 import PromptInput from "@/components/agent/PromptInput.vue";
 import ModelSettings from "@/components/agent/ModelSettings.vue";
@@ -17,6 +17,7 @@ import SessionRow from "@/components/agent/SessionRow.vue";
 import TodoArtifact from "@/components/agent/TodoArtifact.vue";
 import ToolTrace from "@/components/agent/ToolTrace.vue";
 import ReplyMarkdown from "@/components/agent/ReplyMarkdown.vue";
+import ReasoningBlock from "@/components/agent/ReasoningBlock.vue";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Message, MessageContent } from "@/components/ui/message";
@@ -275,6 +276,9 @@ function useExample(text: string) {
                       <MessageScrollerItem :message-id="`${item.id}-assistant`">
                         <Message>
                           <MessageContent class="w-full gap-3">
+                            <ReasoningBlock v-if="item.reasoning || item.reasoning_active" :reasoning="item.reasoning"
+                              :streaming="!!item.reasoning_active && item.status === 'running'"
+                              :duration-ms="item.reasoning_duration_ms" :t="t" />
                             <ToolTrace :prefix="t.tools" v-if="item.tools.length" :tools="item.tools" :results="item.tool_results" />
                             <ReplyMarkdown v-if="item.output && item.kind === 'chat'" :text="item.output" />
                             <p v-else-if="item.output" class="workbench-result whitespace-pre-wrap break-words">{{ item.output }}</p>
@@ -294,20 +298,20 @@ function useExample(text: string) {
                                 <Button size="sm" variant="outline" :disabled="state.busy" @click="workbench?.decide(false)">{{ t.reject }}</Button>
                               </div>
                             </section>
-                            <div class="orbit-actions">
-                              <template v-if="isTerminal(item.status)">
-                                <Button v-for="v in [1, 0]" :key="v" variant="ghost" size="icon-sm" :disabled="!!ui.pending"
-                                  :aria-pressed="ui.ratings[item.id]?.value === v" :aria-label="v ? t.good : t.bad"
-                                  :title="v ? t.good : t.bad" @click="workbench?.rate(item.id, v)">
-                                  <ThumbsUp v-if="v" /><ThumbsDown v-else />
-                                </Button>
-                              </template>
+                            <div v-if="isTerminal(item.status)" class="orbit-actions orbit-action-enter">
+                              <Button v-for="v in [1, 0]" :key="v" variant="ghost" size="icon-sm" :disabled="!!ui.pending"
+                                :aria-pressed="ui.ratings[item.id]?.value === v" :aria-label="v ? t.good : t.bad"
+                                :title="v ? t.good : t.bad" @click="workbench?.rate(item.id, v)">
+                                <ThumbsUp v-if="v" /><ThumbsDown v-else />
+                              </Button>
                               <Button variant="ghost" size="icon-sm" :title="t.inspect" :aria-label="t.inspect" @click="observe(item)"><Activity /></Button>
-                              <Button v-if="isTerminal(item.status) && ui.server?.persistent" variant="ghost" size="icon-sm"
+                              <Button v-if="ui.server?.persistent" variant="ghost" size="icon-sm"
                                 :title="t.forkFromHere" :aria-label="t.forkFromHere" :disabled="state.busy || active"
                                 @click="workbench?.forkSession(item.thread_id, item.id)"><GitFork /></Button>
                               <button v-if="runModelMeta(item, ui.savedProviders)" type="button" class="orbit-meta-trigger"
                                 @click="observe(item)">
+                                <i v-if="runProviderMark(item, ui.savedProviders)" class="provider-mark"
+                                  :data-provider="runProviderMark(item, ui.savedProviders)" aria-hidden="true" />
                                 <span>{{ runModelMeta(item, ui.savedProviders) }}</span>
                                 <dl class="orbit-meta-tip" role="tooltip">
                                   <template v-if="runMetaDetails(item, ui.savedProviders).provider">

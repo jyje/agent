@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from "reka-ui";
 import { Check, CircleOff, ChevronDown, FlaskConical, Search, Server, Settings } from "@lucide/vue";
-import { inference, choices, providerLabel, providerMark, type Personal, type PersonalState, type Model } from "@workbench/api-client/personal";
+import { inference, groupedChoices, providerMark, type Personal, type PersonalState, type Model } from "@workbench/api-client/personal";
 import type { Kind } from "@workbench/api-client";
 import { modeText, type Copy } from "@workbench/design-tokens/locale";
 import { Input } from "@/components/ui/input";
@@ -11,7 +11,8 @@ const props = defineProps<{ ui: PersonalState; api?: Personal; t: Copy; kind: Ki
 defineEmits<{ settings: [] }>();
 const open = ref(false);
 const query = ref("");
-const options = computed(() => choices(props.ui, props.kind, query.value));
+const grouped = computed(() => groupedChoices(props.ui, props.kind, query.value));
+const hasOptions = computed(() => grouped.value.standalone.length > 0 || grouped.value.groups.length > 0);
 const label = (m: Model) => m.provider === "none" ? props.t.none : m.provider === "server" ? props.t.server : m.label;
 const icon = (m: Model) => m.provider === "none" ? CircleOff : m.provider === "server" ? Server : m.provider === "fake" ? FlaskConical : undefined;
 </script>
@@ -29,13 +30,27 @@ const icon = (m: Model) => m.provider === "none" ? CircleOff : m.provider === "s
         <PopoverContent align="end" :side-offset="8" class="orbit-menu" :aria-label="t.choose">
           <label><Search /><Input v-model="query" :placeholder="t.search" /></label>
           <div class="model-list">
-            <Button v-for="m in options" :key="m.provider + ':' + m.id" type="button" variant="ghost"
+            <Button v-for="m in grouped.standalone" :key="m.provider + ':' + m.id" type="button" variant="ghost"
               :aria-pressed="ui.model.id === m.id && ui.model.provider === m.provider" @click="api?.choose(m) && (open = false)">
               <component v-if="icon(m)" :is="icon(m)" /><i v-else class="provider-mark" :data-provider="providerMark(m)" />
-              <span>{{ label(m) }}<small>{{ m.id ? providerLabel(m) + (m.id !== m.label ? ' · ' + m.id : '') : m.provider === 'fake' ? t.fake : '' }}</small></span>
+              <span>{{ label(m) }}<small v-if="m.provider === 'fake'">{{ t.fake }}</small></span>
               <Check v-if="ui.model.provider === m.provider && ui.model.id === m.id" />
             </Button>
-            <p v-if="!options.length">{{ t.empty }}</p>
+            <div v-for="group in grouped.groups" :key="group.provider" class="model-group">
+              <div class="model-group-head">
+                <i class="provider-mark" :data-provider="group.mark" aria-hidden="true" />
+                <span>{{ group.label }}</span>
+              </div>
+              <Button v-for="m in group.models" :key="m.provider + ':' + m.id" type="button" variant="ghost"
+                :aria-pressed="ui.model.id === m.id && ui.model.provider === m.provider" @click="api?.choose(m) && (open = false)">
+                <span class="model-option-row">
+                  <span class="model-option-name">{{ label(m) }}</span>
+                  <small v-if="m.id" class="model-slug">{{ m.id }}</small>
+                </span>
+                <Check v-if="ui.model.provider === m.provider && ui.model.id === m.id" />
+              </Button>
+            </div>
+            <p v-if="!hasOptions">{{ t.empty }}</p>
           </div>
           <Button variant="ghost" @click="open = false; $emit('settings')"><Settings />{{ t.settings }}</Button>
           <small><template v-if="ui.model.provider !== 'none'">{{ modeText(inference(ui, kind), t) }} · </template>{{ t.newThread }}</small>

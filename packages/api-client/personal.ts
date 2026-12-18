@@ -39,24 +39,45 @@ export function providerMark(model: Pick<Model, "provider" | "providerType">): E
 export function providerLabel(model: Pick<Model, "provider" | "providerName">) {
   return model.providerName || names[model.provider] || model.provider;
 }
+export function runProviderMark(
+  run: Pick<Run, "provider">,
+  savedProviders: readonly SavedProvider[] = [],
+): External | "" {
+  const providerId = run.provider || "";
+  if (!providerId) return "";
+  const saved = savedProviders.find(item => item.id === providerId);
+  if (saved) return saved.type;
+  return (external as readonly string[]).includes(providerId) ? (providerId as External) : "";
+}
+export function formatTokens(count: number) {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`;
+  return count.toLocaleString();
+}
 export function runModelMeta(
   run: Pick<Run, "provider" | "model_label" | "metrics" | "effort">,
   savedProviders: readonly SavedProvider[] = [],
 ) {
   const providerId = run.provider || "";
   const saved = savedProviders.find(item => item.id === providerId);
+  const hasIcon = !!runProviderMark(run, savedProviders);
   const providerName = saved?.name || (providerId ? names[providerId] : "");
   const model = run.model_label || "";
-  const head = providerName && model && providerName !== model
-    ? `${providerName} · ${model}`
-    : (model || providerName || "");
+  const head = hasIcon
+    ? (model || providerName || "")
+    : (providerName && model && providerName !== model
+      ? `${providerName} · ${model}`
+      : (model || providerName || ""));
   const parts = head ? [head] : [];
   const metrics = run.metrics;
   if (metrics?.latency_ms != null) {
     parts.push(metrics.latency_ms < 1000 ? `${Math.round(metrics.latency_ms)}ms` : `${(metrics.latency_ms / 1000).toFixed(1)}s`);
   }
+  if (metrics?.tps != null) {
+    parts.push(`${metrics.tps.toFixed(1)} tok/s`);
+  }
   if (metrics?.total_tokens) {
-    parts.push(`${metrics.total_tokens.toLocaleString()} tok`);
+    parts.push(`${formatTokens(metrics.total_tokens)} tok`);
   }
   return parts.join(" · ");
 }
@@ -94,6 +115,7 @@ export type SessionMessage = {
   id?: string | null;
   role: string;
   content: unknown;
+  reasoning?: string | null;
   name?: string | null;
   tool_calls?: Array<Record<string, unknown>> | null;
   tool_call_id?: string | null;
@@ -270,6 +292,41 @@ export function choices(state: PersonalState, kind: Kind, search: string) {
     [providerLabel(m), names[providerMark(m)], m.id, m.label].join(" ").toLowerCase().includes(needle));
 }
 
+export type ModelChoiceGroup = {
+  provider: ModelChoice;
+  mark: External | "fake" | "none" | "server";
+  label: string;
+  models: Model[];
+};
+
+export function groupedChoices(state: PersonalState, kind: Kind, search: string): {
+  standalone: Model[];
+  groups: ModelChoiceGroup[];
+} {
+  const standalone: Model[] = [];
+  const groups: ModelChoiceGroup[] = [];
+  const byProvider = new Map<ModelChoice, ModelChoiceGroup>();
+  for (const model of choices(state, kind, search)) {
+    if (model.provider === "fake" || model.provider === "none" || model.provider === "server") {
+      standalone.push(model);
+      continue;
+    }
+    let group = byProvider.get(model.provider);
+    if (!group) {
+      group = {
+        provider: model.provider,
+        mark: providerMark(model),
+        label: providerLabel(model),
+        models: [],
+      };
+      byProvider.set(model.provider, group);
+      groups.push(group);
+    }
+    group.models.push(model);
+  }
+  return { standalone, groups };
+}
+
 export function createPersonal(base: string, onRun: (state: WorkbenchState) => void,
   onChange: (state: PersonalState) => void, token?: string) {
   let ui = { ...defaults };
@@ -387,6 +444,9 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
         try { sessionStorage.setItem(activeSession, r.thread_id); } catch {}
         if ((current?.id !== r.id || lastStatus !== r.status) && (r.status === "waiting" || isTerminal(r.status))) {
           void syncSessions(false);
+          if (isTerminal(r.status) && runs.length === 1) {
+            setTimeout(() => { if (!closed) void syncSessions(false); }, 2500);
+          }
         }
       }
     }

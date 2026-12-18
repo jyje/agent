@@ -10,13 +10,13 @@ import Image from "next/image";
 import openai from "@lobehub/icons-static-svg/icons/openai.svg";
 import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg";
 import gemini from "@lobehub/icons-static-svg/icons/gemini-color.svg";
-import codex from "@lobehub/icons-static-svg/icons/codex-color.svg";
+import codex from "@workbench/design-tokens/icons/codex-color.svg";
 import nim from "@lobehub/icons-static-svg/icons/nvidia-color.svg";
 import copilot from "@lobehub/icons-static-svg/icons/githubcopilot.svg";
 import { canEnterKey, isTerminal, type Kind, type Run } from "@workbench/api-client";
 import {
-  apiGroups, authLocked, choices, copyDeviceCode, defaultBaseUrls, inference, names,
-  providerLabel, providerMark, runMetaDetails, runModelMeta, standaloneProviders,
+  apiGroups, authLocked, copyDeviceCode, defaultBaseUrls, groupedChoices, inference, names,
+  providerMark, runMetaDetails, runModelMeta, runProviderMark, standaloneProviders,
   type External, type Model, type Personal, type PersonalState, type ProviderType, type SavedProvider,
 } from "@workbench/api-client/personal";
 import { modeText, type Copy } from "@workbench/design-tokens/locale";
@@ -38,7 +38,8 @@ function Mark({ id }: { id: External | "fake" | "none" | "server" }) {
 export function ModelPicker({ ui, api, t, disabled, show, kind }: Controls & {kind: Kind}) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const options = choices(ui, kind, search);
+  const grouped = groupedChoices(ui, kind, search);
+  const hasOptions = grouped.standalone.length > 0 || grouped.groups.length > 0;
   const selected = ui.model;
   const label = selected.provider === "none" ? t.none : selected.provider === "server" ? t.server : selected.label;
   return <div className="model-picker">
@@ -53,16 +54,31 @@ export function ModelPicker({ ui, api, t, disabled, show, kind }: Controls & {ki
         <Popover.Content align="end" sideOffset={8} className="orbit-menu" aria-label={t.choose}>
           <label><Search /><Input placeholder={t.search} value={search} onChange={e => setSearch(e.target.value)} /></label>
           <div className="model-list">
-            {options.map(m => <Button key={`${m.provider}:${m.id}`} variant="ghost" type="button"
+            {grouped.standalone.map(m => <Button key={`${m.provider}:${m.id}`} variant="ghost" type="button"
               aria-pressed={selected.provider === m.provider && selected.id === m.id}
               onClick={() => { if (api?.choose(m)) setOpen(false); }}>
               <Mark id={providerMark(m)} />
               <span>{m.provider === "none" ? t.none : m.provider === "server" ? t.server : m.label}
-                <small>{m.id ? providerLabel(m) + (m.id !== m.label ? " · " + m.id : "") : m.provider === "fake" ? t.fake : ""}</small>
+                {m.provider === "fake" && <small>{t.fake}</small>}
               </span>
               {selected.provider === m.provider && selected.id === m.id && <Check />}
             </Button>)}
-            {!options.length && <p>{t.empty}</p>}
+            {grouped.groups.map(group => <div key={group.provider} className="model-group">
+              <div className="model-group-head">
+                <Mark id={group.mark} />
+                <span>{group.label}</span>
+              </div>
+              {group.models.map(m => <Button key={`${m.provider}:${m.id}`} variant="ghost" type="button"
+                aria-pressed={selected.provider === m.provider && selected.id === m.id}
+                onClick={() => { if (api?.choose(m)) setOpen(false); }}>
+                <span className="model-option-row">
+                  <span className="model-option-name">{m.label}</span>
+                  {m.id && <small className="model-slug">{m.id}</small>}
+                </span>
+                {selected.provider === m.provider && selected.id === m.id && <Check />}
+              </Button>)}
+            </div>)}
+            {!hasOptions && <p>{t.empty}</p>}
           </div>
           <Button variant="ghost" onClick={() => { setOpen(false); show("settings"); }}><Settings />{t.settings}</Button>
           <small>{selected.provider !== "none" && <>{modeText(inference(ui, kind), t)} · </>}{t.newThread}</small>
@@ -101,19 +117,22 @@ export function EffortPicker({ ui, api, t, disabled }: Controls) {
 export function Feedback({ run, controls }: { run: Run; controls: Controls }) {
   const { t, ui, api, disabled, show } = controls;
   const rating = ui.ratings[run.id];
+  const providerIcon = runProviderMark(run, ui.savedProviders);
   const meta = runModelMeta(run, ui.savedProviders);
   const details = runMetaDetails(run, ui.savedProviders);
-  return <div className="orbit-actions">
-    {isTerminal(run.status) && [1, 0].map(v => <Button key={v} variant="ghost" size="icon-sm" aria-pressed={rating?.value === v}
+  if (!isTerminal(run.status)) return null;
+  return <div className="orbit-actions orbit-action-enter">
+    {[1, 0].map(v => <Button key={v} variant="ghost" size="icon-sm" aria-pressed={rating?.value === v}
       disabled={!!ui.pending} aria-label={v ? t.good : t.bad} title={v ? t.good : t.bad}
       onClick={() => api?.rate(run.id, v)}>{v ? <ThumbsUp /> : <ThumbsDown />}</Button>)}
     <Button variant="ghost" size="icon-sm" title={t.inspect} aria-label={t.inspect} onClick={() => show("observe", run)}><Activity /></Button>
-    {isTerminal(run.status) && ui.server?.persistent && (
+    {ui.server?.persistent && (
       <Button variant="ghost" size="icon-sm" title={t.forkFromHere} aria-label={t.forkFromHere} disabled={disabled}
         onClick={() => { void api?.forkSession(run.thread_id, run.id); }}><GitFork /></Button>
     )}
     {meta && (
       <button type="button" className="orbit-meta-trigger" onClick={() => show("observe", run)}>
+        {providerIcon && <Mark id={providerIcon} />}
         <span>{meta}</span>
         <dl className="orbit-meta-tip" role="tooltip">
           {details.provider && <><dt>{t.providers}</dt><dd>{details.provider}</dd></>}

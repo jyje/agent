@@ -4,7 +4,7 @@ import type { components } from "./schema.js";
 export type RunMetrics = components["schemas"]["RunMetrics"];
 
 type Snapshot = components["schemas"]["Snapshot"];
-type OptionalDetails = "trace_id" | "provider" | "model_label" | "model_activity" | "workflow_brief" | "workflow_execution" | "workflow_results" | "workflow_tasks" | "workflow_plan" | "todos" | "tool_results" | "workflow_logs" | "workflow_draft" | "workflow_nodes" | "workflow_artifacts" | "effort" | "metrics" | "checkpoint_id";
+type OptionalDetails = "trace_id" | "provider" | "model_label" | "model_activity" | "workflow_brief" | "workflow_execution" | "workflow_results" | "workflow_tasks" | "workflow_plan" | "todos" | "tool_results" | "workflow_logs" | "workflow_draft" | "workflow_nodes" | "workflow_artifacts" | "effort" | "metrics" | "checkpoint_id" | "reasoning" | "reasoning_active" | "reasoning_duration_ms";
 export type Run = Required<Omit<Snapshot, OptionalDetails>> & Pick<Snapshot, OptionalDetails>;
 export type Kind = Run["kind"];
 export type WorkflowExecution = components["schemas"]["WorkflowExecution"];

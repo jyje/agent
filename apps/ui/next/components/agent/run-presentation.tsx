@@ -8,6 +8,7 @@ import Markdown from "react-markdown";
 import { executedTasks, promptParts, workflowProgress, workflowApprovalText, type Run } from "@workbench/api-client";
 import { copy, type Copy } from "@workbench/design-tokens/locale";
 import { Feedback, type Controls } from "./model-settings";
+import { ReasoningBlock } from "./reasoning-block";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -142,8 +143,13 @@ export function RunConversation({ controls, items, busy, onDecide, showRunId = t
                 </MessageScrollerItem>
                 <MessageScrollerItem messageId={`${item.id}-assistant`}>
                   <Message><MessageContent className="w-full gap-3">
+                    {(item.reasoning || item.reasoning_active) && (
+                      <ReasoningBlock reasoning={item.reasoning}
+                        streaming={!!item.reasoning_active && item.status === "running"}
+                        durationMs={item.reasoning_duration_ms} t={t} />
+                    )}
                     {!!item.tools.length && <ToolTrace prefix={t.tools} tools={item.tools} results={item.tool_results} />}
-                    {item.status === "running" && !item.output && (
+                    {item.status === "running" && !item.output && !item.reasoning && (
                       <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
                         <Spinner /> {item.kind === "chat" ? t.preparing : t.running}
                       </div>

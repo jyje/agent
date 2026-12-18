@@ -743,6 +743,12 @@ export interface components {
             metrics?: components["schemas"]["RunMetrics"] | null;
             /** Checkpoint Id */
             checkpoint_id?: string | null;
+            /** Reasoning */
+            reasoning?: string;
+            /** Reasoning Active */
+            reasoning_active?: boolean;
+            /** Reasoning Duration Ms */
+            reasoning_duration_ms?: number | null;
         };
         /** SpanInference */
         SpanInference: {

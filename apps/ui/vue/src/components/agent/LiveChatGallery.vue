@@ -11,7 +11,11 @@ import ScenarioDetails from "./ScenarioDetails.vue";
 import ScenarioControls from "./ScenarioControls.vue";
 import ChatWorkflow from "./ChatWorkflow.vue";
 import ReplyMarkdown from "./ReplyMarkdown.vue";
+import ReasoningBlock from "./ReasoningBlock.vue";
 import ToolTrace from "./ToolTrace.vue";
+import { useCopy } from "./copy";
+
+const t = useCopy();
 
 const props = defineProps<{ active: boolean; step?: number }>();
 const emit = defineEmits<{ select: [index: number] }>();
@@ -64,6 +68,9 @@ const taskRun = computed(() => latestTaskRun(state.value.items));
                   </MessageScrollerItem>
                   <MessageScrollerItem :message-id="`${run.id}-assistant`">
                     <Message><MessageContent class="gap-3">
+                      <ReasoningBlock v-if="run.reasoning || run.reasoning_active" :reasoning="run.reasoning"
+                        :streaming="!!run.reasoning_active && run.status === 'running'"
+                        :duration-ms="run.reasoning_duration_ms" :t="t" />
                       <ToolTrace v-if="run.tools.length" :tools="run.tools" :results="run.tool_results" />
                       <ReplyMarkdown v-if="run.output" :text="run.output" />
                     </MessageContent></Message>

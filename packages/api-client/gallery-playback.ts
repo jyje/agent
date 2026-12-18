@@ -18,13 +18,16 @@ export const galleryTurns: readonly Scenario[] = [
   { id: "chat.dependencies", title: "Map task dependencies", prompt: "Review the task dependencies for the deployment guide.", dependencies: diamond },
   { id: "chat.progress", title: "Update task progress", prompt: "Mark the first task in that list complete and start the second.",
     dependencies: [...diamond, [1, 2]] },
+  { id: "chat.reasoning", title: "Stream reasoning", prompt: "Think through the streaming rollout tradeoffs and summarize." },
 ];
 
 export const chatSources = [
   "packages/api-client/gallery-playback.ts",
   "apps/ui/next/app/gallery/live-chat-gallery.tsx",
   "apps/ui/next/components/agent/run-presentation.tsx",
+  "apps/ui/next/components/agent/reasoning-block.tsx",
   "apps/ui/vue/src/components/agent/LiveChatGallery.vue",
+  "apps/ui/vue/src/components/agent/ReasoningBlock.vue",
   "apps/ui/vue/src/components/agent/ToolTrace.vue",
   "core/src/agent_workbench_core/runtime.py",
 ];
@@ -32,7 +35,10 @@ export const chatSources = [
 export function galleryState(run?: Run, plan = run) {
   return JSON.stringify({
     thread_id: run?.thread_id, run_id: run?.id, status: run?.status ?? "idle",
-    revision: run?.revision, tools: run?.tools, todos: plan?.workflow_tasks ?? plan?.todos ?? [],
+    revision: run?.revision, reasoning: run?.reasoning || undefined,
+    reasoning_active: run?.reasoning_active || undefined,
+    reasoning_duration_ms: run?.reasoning_duration_ms,
+    tools: run?.tools, todos: plan?.workflow_tasks ?? plan?.todos ?? [],
     workflow_plan: plan?.workflow_plan, nodes: run?.workflow_nodes, results: run?.workflow_results,
   }, null, 2);
 }

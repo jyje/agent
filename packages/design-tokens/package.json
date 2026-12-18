@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "exports": {
+    "./icons/*": "./icons/*",
     "./locale": "./locale.ts",
     "./theme.css": "./theme.css",
     "./workspace": "./workspace.ts",
