@@ -571,20 +571,27 @@ def test_get_session_detail_returns_state_messages_and_enforces_access(
             ).raise_for_status().json()
             await alice.get(f"/runs/{second['id']}/events")
 
-            # Authorized owner gets full session detail with state.messages from checkpoint
+            # Authorized owner gets full session detail with OTel/Langfuse-compatible state.messages & tools
             detail = (await alice.get(f"/sessions/{thread_id}")).raise_for_status().json()
             assert detail["session"]["id"] == thread_id
             assert len(detail["runs"]) == 2
             assert detail["state"]["checkpoint_id"]
             messages = detail["state"]["messages"]
             roles = [m["role"] for m in messages]
-            assert "human" in roles and "ai" in roles
-            assert any("alpha beta" in str(m["content"]) for m in messages if m["role"] == "human")
+            assert "user" in roles and "assistant" in roles and "tool" in roles
+            assert any("alpha beta" in str(m["content"]) for m in messages if m["role"] == "user")
             assert any(
                 "gamma delta epsilon" in str(m["content"])
                 for m in messages
-                if m["role"] == "human"
+                if m["role"] == "user"
             )
+            tool_call_msgs = [m for m in messages if m["role"] == "assistant" and m.get("tool_calls")]
+            assert tool_call_msgs
+            first_call = tool_call_msgs[0]["tool_calls"][0]
+            assert first_call["type"] == "function"
+            assert first_call["function"]["name"] == "count_words"
+            assert isinstance(first_call["function"]["arguments"], str)
+            assert any(t["name"] == "count_words" and t["output"] is not None for t in detail["state"]["tools"])
 
             # Unauthenticated user is rejected; another user or unknown ID gets 404
             assert (await unauth.get(f"/sessions/{thread_id}")).status_code == 401

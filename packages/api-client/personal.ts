@@ -98,9 +98,16 @@ export type SessionMessage = {
   tool_calls?: Array<Record<string, unknown>> | null;
   tool_call_id?: string | null;
 };
+export type SessionToolExecution = {
+  id?: string | null;
+  name: string;
+  arguments?: unknown;
+  output?: unknown;
+};
 export type SessionState = {
   checkpoint_id?: string | null;
   messages: SessionMessage[];
+  tools: SessionToolExecution[];
   todos: Run["todos"];
 };
 export type SessionDetail = {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections import deque
 from contextlib import asynccontextmanager
@@ -22,8 +23,73 @@ class SpanSink(Protocol):
     ) -> None: ...
 
 
+_ROLE_MAP = {
+    "human": "user",
+    "user": "user",
+    "ai": "assistant",
+    "assistant": "assistant",
+    "tool": "tool",
+    "system": "system",
+    "developer": "system",
+}
+
+
+def _safe_json(value: object) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return json.dumps(str(value), ensure_ascii=False)
+
+
+def _otel_tool_call(call: dict) -> dict:
+    if isinstance(call.get("function"), dict):
+        fn = call["function"]
+        args = fn.get("arguments", "{}")
+        return {
+            "id": call.get("id"),
+            "type": call.get("type") or "function",
+            "function": {
+                "name": fn.get("name") or "",
+                "arguments": args if isinstance(args, str) else _safe_json(args),
+            },
+        }
+    args = call.get("args", {})
+    return {
+        "id": call.get("id"),
+        "type": "function",
+        "function": {
+            "name": call.get("name") or "",
+            "arguments": args if isinstance(args, str) else _safe_json(args),
+        },
+    }
+
+
+def _otel_message(msg: object) -> dict:
+    if isinstance(msg, dict):
+        role = _ROLE_MAP.get(str(msg.get("role") or msg.get("type") or "unknown").lower(), "unknown")
+        out: dict = {"role": role, "content": msg.get("content", "")}
+        if msg.get("name"):
+            out["name"] = msg["name"]
+        if msg.get("tool_call_id"):
+            out["tool_call_id"] = msg["tool_call_id"]
+        if msg.get("tool_calls"):
+            out["tool_calls"] = [_otel_tool_call(c) for c in msg["tool_calls"] if isinstance(c, dict)]
+        return out
+    raw_role = getattr(msg, "type", None) or getattr(msg, "role", None) or "unknown"
+    role = _ROLE_MAP.get(str(raw_role).lower(), str(raw_role).lower())
+    out = {"role": role, "content": getattr(msg, "content", "")}
+    if getattr(msg, "name", None):
+        out["name"] = getattr(msg, "name")
+    if getattr(msg, "tool_call_id", None):
+        out["tool_call_id"] = getattr(msg, "tool_call_id")
+    calls = getattr(msg, "tool_calls", None)
+    if isinstance(calls, list) and calls:
+        out["tool_calls"] = [_otel_tool_call(c) for c in calls if isinstance(c, dict)]
+    return out
+
+
 class ToolSpans(BaseCallbackHandler):
-    """Record actual LangChain tool execution without arguments or results."""
+    """Record LangChain model and tool spans with OTel GenAI & Langfuse attributes."""
 
     run_inline = True
 
@@ -45,29 +111,52 @@ class ToolSpans(BaseCallbackHandler):
             or params.get("_type")
             or "chat"
         )
-        self.active[run_id] = self.tracer.start_span(
-            "model.generate",
-            attributes={
-                "langfuse.observation.type": "generation",
-                "gen_ai.operation.name": "chat",
-                "gen_ai.provider.name": self.provider or os.getenv("LLM_PROVIDER", "server"),
-                "gen_ai.request.model": str(name),
-                "langfuse.observation.model.name": str(name),
-            },
-        )
+        attrs: dict[str, object] = {
+            "langfuse.observation.type": "generation",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.provider.name": self.provider or os.getenv("LLM_PROVIDER", "server"),
+            "gen_ai.request.model": str(name),
+            "langfuse.observation.model.name": str(name),
+        }
+        flat_messages = [
+            _otel_message(msg)
+            for batch in (messages or ())
+            for msg in (batch if isinstance(batch, list) else [batch])
+        ]
+        if flat_messages:
+            encoded_input = _safe_json(flat_messages)
+            attrs["langfuse.observation.input"] = encoded_input
+            attrs["gen_ai.input.messages"] = encoded_input
+        tools = params.get("tools") or params.get("functions")
+        if isinstance(tools, list) and tools:
+            attrs["gen_ai.tool.definitions"] = _safe_json(tools)
+        self.active[run_id] = self.tracer.start_span("model.generate", attributes=attrs)
 
     def on_llm_end(self, response, *, run_id, **kwargs):
         span = self.active.get(run_id)
         if span and response.generations and response.generations[0]:
             message = getattr(response.generations[0][-1], "message", None)
             usage = getattr(message, "usage_metadata", None) or {}
-            for key in ("input_tokens", "output_tokens"):
-                if key in usage and usage[key] is not None:
-                    span.set_attribute("gen_ai.usage." + key, int(usage[key]))
+            in_tok = usage.get("input_tokens")
+            out_tok = usage.get("output_tokens")
+            if in_tok is not None:
+                span.set_attribute("gen_ai.usage.input_tokens", int(in_tok))
+            if out_tok is not None:
+                span.set_attribute("gen_ai.usage.output_tokens", int(out_tok))
+            if in_tok is not None or out_tok is not None:
+                total = usage.get("total_tokens")
+                span.set_attribute(
+                    "gen_ai.usage.total_tokens",
+                    int(total) if total is not None else int(in_tok or 0) + int(out_tok or 0),
+                )
             span.set_attribute("agent.output.characters", len(getattr(message, "text", "")))
             calls = getattr(message, "tool_calls", [])
             if calls:
                 span.set_attribute("agent.requested.tools", [call["name"] for call in calls])
+            if message is not None:
+                encoded_output = _safe_json([_otel_message(message)])
+                span.set_attribute("langfuse.observation.output", encoded_output)
+                span.set_attribute("gen_ai.output.messages", encoded_output)
         self._end(run_id)
 
     def wrap_handler(self, name, handler):
@@ -90,12 +179,30 @@ class ToolSpans(BaseCallbackHandler):
 
     def on_tool_start(self, serialized, input_str, *, run_id, **kwargs):
         name = kwargs.get("name") or (serialized or {}).get("name") or "unknown"
+        raw_input = kwargs.get("inputs") if kwargs.get("inputs") is not None else input_str
+        encoded_input = _safe_json(raw_input)
         self.active[run_id] = self.tracer.start_span(
             f"tool.{name}",
-            attributes={"agent.tool.name": name, "langfuse.observation.type": "tool"},
+            attributes={
+                "agent.tool.name": name,
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": name,
+                "gen_ai.tool.call.arguments": encoded_input,
+                "langfuse.observation.type": "tool",
+                "langfuse.observation.input": encoded_input,
+            },
         )
 
     def on_tool_end(self, output, *, run_id, **kwargs):
+        span = self.active.get(run_id)
+        if span is not None:
+            call_id = getattr(output, "tool_call_id", None)
+            if call_id:
+                span.set_attribute("gen_ai.tool.call.id", str(call_id))
+            raw_output = getattr(output, "content", output)
+            encoded_output = _safe_json(raw_output)
+            span.set_attribute("gen_ai.tool.call.result", encoded_output)
+            span.set_attribute("langfuse.observation.output", encoded_output)
         self._end(run_id)
 
     def on_tool_error(self, error, *, run_id, **kwargs):
@@ -133,9 +240,11 @@ class RecentSpans(SpanProcessor):
         # Langfuse v4 indexes each observation independently.
         parent = trace.get_current_span(parent_context)
         attrs = getattr(parent, "attributes", None) or {}
-        for attr in ("session.id", "agent.run.id"):
+        for attr in ("session.id", "langfuse.session.id", "agent.run.id"):
             if attr in attrs and attr not in span.attributes:
                 span.set_attribute(attr, attrs[attr])
+        if "session.id" in span.attributes and "langfuse.session.id" not in span.attributes:
+            span.set_attribute("langfuse.session.id", span.attributes["session.id"])
 
     def on_end(self, span):
         row = {

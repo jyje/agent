@@ -320,9 +320,17 @@ class SessionMessage(BaseModel):
     tool_call_id: str | None = None
 
 
+class SessionToolExecution(BaseModel):
+    id: str | None = None
+    name: str
+    arguments: JsonValue = None
+    output: JsonValue = None
+
+
 class SessionState(BaseModel):
     checkpoint_id: str | None = None
     messages: list[SessionMessage] = Field(default_factory=list)
+    tools: list[SessionToolExecution] = Field(default_factory=list)
     todos: list[WorkbenchTodo] = Field(default_factory=list)
 
 
@@ -573,12 +581,60 @@ def _json_safe(value: object) -> JsonValue:
         return str(value)
 
 
+_ROLE_MAP = {
+    "human": "user",
+    "user": "user",
+    "ai": "assistant",
+    "assistant": "assistant",
+    "tool": "tool",
+    "system": "system",
+    "developer": "system",
+}
+
+
+def _normalize_role(raw_role: object) -> str:
+    value = str(raw_role or "unknown").strip().lower()
+    return _ROLE_MAP.get(value, value)
+
+
+def _normalize_tool_call(call: dict) -> dict[str, JsonValue]:
+    """Normalize LangChain or OpenAI tool_call dicts to OTel/Langfuse function-call format."""
+    if isinstance(call.get("function"), dict):
+        fn = call["function"]
+        args = fn.get("arguments", "{}")
+        if not isinstance(args, str):
+            args = json.dumps(_json_safe(args), ensure_ascii=False)
+        return {
+            "id": str(call["id"]) if call.get("id") is not None else None,
+            "type": str(call.get("type") or "function"),
+            "function": {
+                "name": str(fn.get("name") or ""),
+                "arguments": args,
+            },
+        }
+    name = str(call.get("name") or "")
+    raw_args = call.get("args", {})
+    args_str = (
+        raw_args
+        if isinstance(raw_args, str)
+        else json.dumps(_json_safe(raw_args), ensure_ascii=False)
+    )
+    return {
+        "id": str(call["id"]) if call.get("id") is not None else None,
+        "type": "function",
+        "function": {
+            "name": name,
+            "arguments": args_str,
+        },
+    }
+
+
 def _serialize_message(raw: object) -> SessionMessage:
     if isinstance(raw, dict):
-        role = str(raw.get("role") or raw.get("type") or "unknown")
+        role = _normalize_role(raw.get("role") or raw.get("type") or "unknown")
         raw_calls = raw.get("tool_calls")
         tool_calls = (
-            [_json_safe(call) for call in raw_calls if isinstance(call, dict)]
+            [_normalize_tool_call(call) for call in raw_calls if isinstance(call, dict)]
             if isinstance(raw_calls, list) and raw_calls
             else None
         )
@@ -587,16 +643,16 @@ def _serialize_message(raw: object) -> SessionMessage:
             role=role,
             content=_json_safe(raw.get("content", "")),
             name=str(raw["name"]) if raw.get("name") is not None else None,
-            tool_calls=tool_calls,  # type: ignore[arg-type]
+            tool_calls=tool_calls,
             tool_call_id=str(raw["tool_call_id"]) if raw.get("tool_call_id") is not None else None,
         )
-    role = str(getattr(raw, "type", None) or getattr(raw, "role", None) or "unknown")
+    role = _normalize_role(getattr(raw, "type", None) or getattr(raw, "role", None) or "unknown")
     raw_id = getattr(raw, "id", None)
     raw_name = getattr(raw, "name", None)
     raw_calls = getattr(raw, "tool_calls", None)
     raw_call_id = getattr(raw, "tool_call_id", None)
     tool_calls = (
-        [_json_safe(call) for call in raw_calls if isinstance(call, dict)]
+        [_normalize_tool_call(call) for call in raw_calls if isinstance(call, dict)]
         if isinstance(raw_calls, list) and raw_calls
         else None
     )
@@ -605,9 +661,53 @@ def _serialize_message(raw: object) -> SessionMessage:
         role=role,
         content=_json_safe(getattr(raw, "content", "")),
         name=str(raw_name) if raw_name is not None else None,
-        tool_calls=tool_calls,  # type: ignore[arg-type]
+        tool_calls=tool_calls,
         tool_call_id=str(raw_call_id) if raw_call_id is not None else None,
     )
+
+
+def _extract_tool_executions(
+    messages: list[SessionMessage], snapshots: list[Snapshot]
+) -> list[SessionToolExecution]:
+    executions: list[SessionToolExecution] = []
+    by_call_id: dict[str, SessionToolExecution] = {}
+    for msg in messages:
+        if msg.role == "assistant" and msg.tool_calls:
+            for call in msg.tool_calls:
+                fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+                name = str(fn.get("name") or "")
+                raw_args = fn.get("arguments")
+                parsed_args: JsonValue = raw_args
+                if isinstance(raw_args, str):
+                    try:
+                        parsed_args = json.loads(raw_args)
+                    except ValueError:
+                        parsed_args = raw_args
+                call_id = str(call["id"]) if call.get("id") is not None else None
+                item = SessionToolExecution(id=call_id, name=name, arguments=parsed_args)
+                executions.append(item)
+                if call_id:
+                    by_call_id[call_id] = item
+        elif msg.role == "tool":
+            if msg.tool_call_id and msg.tool_call_id in by_call_id:
+                by_call_id[msg.tool_call_id].output = msg.content
+            else:
+                executions.append(
+                    SessionToolExecution(
+                        id=msg.tool_call_id,
+                        name=msg.name or "tool",
+                        output=msg.content,
+                    )
+                )
+    if executions:
+        return executions
+    for snap in snapshots:
+        for idx, tool_name in enumerate(snap.tools):
+            out = snap.tool_results[idx] if idx < len(snap.tool_results) else None
+            executions.append(
+                SessionToolExecution(id=f"{snap.id}:tool:{idx}", name=tool_name, output=out)
+            )
+    return executions
 
 
 def _build_session_detail(
@@ -645,9 +745,37 @@ def _build_session_detail(
 
     if not messages:
         for snap in snapshots:
-            messages.append(SessionMessage(id=f"{snap.id}:prompt", role="human", content=snap.prompt))
+            messages.append(SessionMessage(id=f"{snap.id}:prompt", role="user", content=snap.prompt))
+            if snap.tools:
+                tool_calls = [
+                    {
+                        "id": f"{snap.id}:tool:{idx}",
+                        "type": "function",
+                        "function": {"name": name, "arguments": "{}"},
+                    }
+                    for idx, name in enumerate(snap.tools)
+                ]
+                messages.append(
+                    SessionMessage(
+                        id=f"{snap.id}:tool_calls",
+                        role="assistant",
+                        content="",
+                        tool_calls=tool_calls,
+                    )
+                )
+                for idx, name in enumerate(snap.tools):
+                    result = snap.tool_results[idx] if idx < len(snap.tool_results) else ""
+                    messages.append(
+                        SessionMessage(
+                            id=f"{snap.id}:tool_result:{idx}",
+                            role="tool",
+                            name=name,
+                            tool_call_id=f"{snap.id}:tool:{idx}",
+                            content=result,
+                        )
+                    )
             if snap.output is not None:
-                messages.append(SessionMessage(id=f"{snap.id}:output", role="ai", content=snap.output))
+                messages.append(SessionMessage(id=f"{snap.id}:output", role="assistant", content=snap.output))
 
     if not todos:
         for snap in reversed(snapshots):
@@ -655,6 +783,7 @@ def _build_session_detail(
                 todos = list(snap.todos)
                 break
 
+    tools = _extract_tool_executions(messages, snapshots)
     resolved_checkpoint = checkpoint_id or next(
         (snap.checkpoint_id for snap in reversed(snapshots) if snap.checkpoint_id),
         None,
@@ -662,7 +791,12 @@ def _build_session_detail(
     return SessionDetail(
         session=summary,
         runs=snapshots,
-        state=SessionState(checkpoint_id=resolved_checkpoint, messages=messages, todos=todos),
+        state=SessionState(
+            checkpoint_id=resolved_checkpoint,
+            messages=messages,
+            tools=tools,
+            todos=todos,
+        ),
     )
 
 
