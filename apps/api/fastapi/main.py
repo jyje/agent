@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import secrets
 import time
 from collections.abc import AsyncIterator
@@ -31,6 +32,7 @@ from agent_workbench_core import (
     make_chat_model,
     pipeline as default_pipeline,
 )
+from agent_workbench_core.fake_llm import FakeLLM
 from agent_workbench_core.workflow_execution import (
     BUILTIN_TASK_HANDLERS,
     WORKFLOW_RECURSION_LIMIT,
@@ -91,6 +93,7 @@ from apps.api.fastapi.run_state import (
     _aggregate_sessions,
     _build_session_detail,
     default_state_path,
+    extract_reasoning_text,
     todo_dag_changes,
     tool_result_text,
     updated_todos,
@@ -232,6 +235,7 @@ class Run(StoredRun):
                     proposal = message.artifact if message.artifact is not None else False
         changes = dict(
             output="".join(reversed(output)),
+            reasoning_active=False,
             tools=tools[::-1],
             tool_results=results[::-1],
             metrics=metrics,
@@ -864,6 +868,78 @@ async def _latest_checkpoint_id(thread_id: UUID) -> str | None:
     return None
 
 
+def _clean_session_title(raw: str) -> str:
+    text = raw.strip().splitlines()[0] if raw and raw.strip() else ""
+    text = re.sub(r"^[#>*\-\d.\s]+", "", text)
+    text = text.strip(" \t\"'“”‘’`")
+    text = re.sub(r"\s+", " ", text).rstrip(".,!?;:。！？")
+    return text[:48].strip()
+
+
+def _fallback_session_title(prompt: str) -> str:
+    cleaned = re.sub(r"\[Attached file:[^\]]*\]", "", prompt).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    if not cleaned:
+        return prompt.strip()[:40]
+    first_clause = re.split(r"(?<=[.!?。！？])\s+|\n", cleaned, maxsplit=1)[0].strip()
+    candidate = first_clause or cleaned
+    candidate = candidate.rstrip(".,!?;:。！？")
+    if len(candidate) <= 40:
+        return candidate
+    cut = candidate[:40].rsplit(" ", 1)[0].strip()
+    return (cut if len(cut) >= 16 else candidate[:39].strip()) + "…"
+
+
+_title_tasks: set[asyncio.Task] = set()
+
+
+async def _auto_title_session(run: Run) -> None:
+    if store is None or run.snapshot.id != run.snapshot.thread_id:
+        return
+    prompt = run.snapshot.prompt.strip()
+    if not prompt:
+        return
+    title = ""
+    if run.model is not None and not isinstance(run.model, FakeLLM):
+        try:
+            response = await asyncio.wait_for(
+                run.model.ainvoke(
+                    [
+                        (
+                            "system",
+                            "Summarize the user's first message into a concise session title "
+                            "(under 36 characters) in the same language as the user's message. "
+                            "Output only the title with no quotes, markdown, or trailing punctuation.",
+                        ),
+                        ("human", prompt[:1000]),
+                    ]
+                ),
+                timeout=12,
+            )
+            title = _clean_session_title(
+                getattr(response, "text", "") or str(getattr(response, "content", ""))
+            )
+        except Exception:
+            title = ""
+    if not title:
+        title = _fallback_session_title(prompt)
+    if title:
+        try:
+            await store.set_session_title_if_empty(
+                run.snapshot.thread_id, owner=run.owner, title=title
+            )
+        except Exception:
+            logger.debug("Auto-title save skipped for %s", run.snapshot.thread_id, exc_info=True)
+
+
+def _schedule_auto_title(run: Run) -> None:
+    if store is None or run.snapshot.id != run.snapshot.thread_id:
+        return
+    task = asyncio.create_task(_auto_title_session(run))
+    _title_tasks.add(task)
+    task.add_done_callback(_title_tasks.discard)
+
+
 async def execute_graph(
     run: Run, payload, tool_spans: ToolSpans | None, approved: bool | None
 ):
@@ -924,13 +1000,32 @@ async def execute_graph(
         if tool_spans:
             config["callbacks"] = [tool_spans]
         approval = None
+        reasoning_started: float | None = None
         async for mode, data in graph.astream(payload, config, stream_mode=modes):
             if mode == "messages":
                 message, _ = data
-                if isinstance(message, AIMessageChunk) and message.text:
-                    if first_token_at is None:
-                        first_token_at = time.perf_counter()
-                    await run.update(output=run.snapshot.output + message.text)
+                if isinstance(message, AIMessageChunk):
+                    r_delta = extract_reasoning_text(message)
+                    t_delta = message.text
+                    if r_delta:
+                        if reasoning_started is None:
+                            reasoning_started = time.perf_counter()
+                        await run.update(
+                            reasoning=run.snapshot.reasoning + r_delta,
+                            reasoning_active=True,
+                            reasoning_duration_ms=round((time.perf_counter() - reasoning_started) * 1000, 1),
+                        )
+                    if t_delta:
+                        if first_token_at is None:
+                            first_token_at = time.perf_counter()
+                        extra: dict[str, object] = {}
+                        if run.snapshot.reasoning_active:
+                            extra["reasoning_active"] = False
+                            if reasoning_started is not None:
+                                extra["reasoning_duration_ms"] = round(
+                                    (time.perf_counter() - reasoning_started) * 1000, 1
+                                )
+                        await run.update(output=run.snapshot.output + t_delta, **extra)
                 continue
             if state.kind == "pipeline":
                 await run.workflow_event(mode, data)
@@ -975,6 +1070,7 @@ async def execute_graph(
                     metrics=_collect_run_metrics(run, started, first_token_at),
                     checkpoint_id=await _latest_checkpoint_id(state.thread_id),
                 )
+                _schedule_auto_title(run)
             else:
                 values = (await graph.aget_state(config)).values
                 await run.complete_chat(
@@ -982,6 +1078,7 @@ async def execute_graph(
                     metrics=_collect_run_metrics(run, started, first_token_at),
                     checkpoint_id=await _latest_checkpoint_id(state.thread_id),
                 )
+                _schedule_auto_title(run)
     except asyncio.CancelledError:
         if not run.operation_id and run.snapshot.status != "cancelled":
             try:

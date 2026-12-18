@@ -611,3 +611,99 @@ def test_get_session_detail_returns_state_messages_and_enforces_access(
             assert len(restored["state"]["messages"]) >= 4
 
     asyncio.run(verify())
+
+
+def test_reasoning_streams_incrementally_and_persists_in_session_detail(isolated_direct_store):
+    from apps.api.fastapi.device_models import _extract_json_string_field
+
+    assert _extract_json_string_field('{"text": "Hello\\nwor', "text") == "Hello\nwor"
+    assert _extract_json_string_field('{"text": "Done", "tool": ""}', "text") == "Done"
+
+    async def verify():
+        async with app.router.lifespan_context(app), make_client() as api:
+            await api.get("/sessions")
+            started = (
+                await api.post(
+                    "/runs",
+                    headers={"x-orbit-provider": "fake"},
+                    json={"kind": "chat", "prompt": "Think through the streaming rollout tradeoffs"},
+                )
+            ).raise_for_status().json()
+            events_resp = await api.get(f"/runs/{started['id']}/events")
+            assert events_resp.status_code == 200
+            snapshots = [
+                json.loads(line.removeprefix("data: "))
+                for line in events_resp.text.splitlines()
+                if line.startswith("data: ")
+            ]
+            assert any(s.get("reasoning_active") is True and s.get("reasoning") for s in snapshots)
+            final = snapshots[-1]
+            assert final["status"] == "completed"
+            assert final["reasoning_active"] is False
+            assert final["reasoning"] and final["output"]
+            assert final["reasoning_duration_ms"] is not None
+
+            detail = (await api.get(f"/sessions/{started['thread_id']}")).raise_for_status().json()
+            assert any(
+                m["role"] == "assistant" and m.get("reasoning")
+                for m in detail["state"]["messages"]
+            )
+
+    asyncio.run(verify())
+
+
+def test_auto_session_title_summarizes_first_utterance_and_respects_manual_rename(
+    isolated_direct_store,
+):
+    assert main._clean_session_title('  "LAN 배포 가이드 정리." \nextra') == "LAN 배포 가이드 정리"
+    assert (
+        main._fallback_session_title(
+            "[Attached file: notes.md] 첫 번째 문장으로 요약됩니다. 두 번째 문장은 제외됩니다."
+        )
+        == "첫 번째 문장으로 요약됩니다"
+    )
+
+    async def verify():
+        async with app.router.lifespan_context(app), make_client() as api:
+            await api.get("/sessions")
+            started = (
+                await api.post(
+                    "/runs",
+                    headers={"x-orbit-provider": "fake"},
+                    json={
+                        "kind": "chat",
+                        "prompt": "Count words in alpha beta. And ignore the second sentence for the title.",
+                    },
+                )
+            ).raise_for_status().json()
+            await api.get(f"/runs/{started['id']}/events")
+            if main._title_tasks:
+                await asyncio.gather(*list(main._title_tasks))
+
+            sessions = {
+                s["id"]: s
+                for s in (await api.get("/sessions")).raise_for_status().json()["sessions"]
+            }
+            assert sessions[started["thread_id"]]["title"] == "Count words in alpha beta"
+
+            # Manual rename is preserved and never overwritten by set_session_title_if_empty
+            (
+                await api.patch(
+                    f"/sessions/{started['thread_id']}",
+                    json={"title": "Custom user title"},
+                )
+            ).raise_for_status()
+            assert main.store is not None
+            saved = await main.store.set_session_title_if_empty(
+                UUID(started["thread_id"]),
+                owner=main.runs[UUID(started["id"])].owner,
+                title="Should not overwrite",
+            )
+            assert saved is False
+            after = {
+                s["id"]: s
+                for s in (await api.get("/sessions")).raise_for_status().json()["sessions"]
+            }
+            assert after[started["thread_id"]]["title"] == "Custom user title"
+
+    asyncio.run(verify())

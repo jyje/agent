@@ -167,6 +167,21 @@ class FakeLLM(BaseChatModel):
             break
 
         end = min((pos for word in stop or [] if (pos := reply.find(word)) >= 0), default=len(reply))
+        if latest.type == "human" and any(token in latest.text.lower() for token in ("reason", "think", "생각", "추론")):
+            reasoning = (
+                "1. Parse the user's request and identify the key constraints.\n"
+                "2. Compare candidate approaches and verify edge cases before answering.\n"
+                "3. Synthesize a concise, actionable response."
+            )
+            answer = (
+                "Here is the structured answer after reviewing the constraints:\n\n"
+                "- **Streaming**: Emit reasoning and response tokens incrementally over SSE.\n"
+                "- **Reasoning block**: Auto-open while thinking, then summarize elapsed seconds and collapse once the answer starts."
+            )
+            return AIMessage(
+                content=answer,
+                additional_kwargs={"reasoning_content": reasoning},
+            )
         return AIMessage(content=reply[:end])
 
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
@@ -194,6 +209,15 @@ class FakeLLM(BaseChatModel):
 
     def _stream(self, messages, stop=None, run_manager=None, **kwargs: Any) -> Iterator[ChatGenerationChunk]:
         reply = self._reply(messages, stop)
+        reasoning = (reply.additional_kwargs or {}).get("reasoning_content")
+        if isinstance(reasoning, str) and reasoning:
+            for start in range(0, len(reasoning), self.chunk_size):
+                yield ChatGenerationChunk(
+                    message=AIMessageChunk(
+                        content="",
+                        additional_kwargs={"reasoning_content": reasoning[start:start + self.chunk_size]},
+                    )
+                )
         for start in range(0, len(reply.text), self.chunk_size):
             yield ChatGenerationChunk(message=AIMessageChunk(content=reply.text[start:start + self.chunk_size]))
         if reply.tool_calls or not reply.text:
@@ -212,7 +236,7 @@ class FakeLLM(BaseChatModel):
         deadline = clock.time()
         for chunk in self._stream(messages, stop, **kwargs):
             if self.latency:
-                text = chunk.message.text
+                text = chunk.message.text or str((chunk.message.additional_kwargs or {}).get("reasoning_content") or "")
                 tokens = sum(0.25 if char.isascii() else 1 for char in text)
                 deadline += tokens / self.tokens_per_second
                 await asyncio.sleep(max(0, deadline - clock.time()))

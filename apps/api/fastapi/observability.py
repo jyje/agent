@@ -68,6 +68,8 @@ def _otel_message(msg: object) -> dict:
     if isinstance(msg, dict):
         role = _ROLE_MAP.get(str(msg.get("role") or msg.get("type") or "unknown").lower(), "unknown")
         out: dict = {"role": role, "content": msg.get("content", "")}
+        if msg.get("reasoning"):
+            out["reasoning"] = msg["reasoning"]
         if msg.get("name"):
             out["name"] = msg["name"]
         if msg.get("tool_call_id"):
@@ -78,6 +80,9 @@ def _otel_message(msg: object) -> dict:
     raw_role = getattr(msg, "type", None) or getattr(msg, "role", None) or "unknown"
     role = _ROLE_MAP.get(str(raw_role).lower(), str(raw_role).lower())
     out = {"role": role, "content": getattr(msg, "content", "")}
+    add = getattr(msg, "additional_kwargs", None) or {}
+    if isinstance(add, dict) and add.get("reasoning_content"):
+        out["reasoning"] = add["reasoning_content"]
     if getattr(msg, "name", None):
         out["name"] = getattr(msg, "name")
     if getattr(msg, "tool_call_id", None):

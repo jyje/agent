@@ -138,6 +138,9 @@ class Snapshot(BaseModel):
     prompt: str
     status: Status = "running"
     output: str = ""
+    reasoning: str = ""
+    reasoning_active: bool = False
+    reasoning_duration_ms: float | None = None
     trace_id: str | None = None
     provider: str | None = None
     model_label: str | None = None
@@ -315,6 +318,7 @@ class SessionMessage(BaseModel):
     id: str | None = None
     role: str
     content: JsonValue = ""
+    reasoning: str | None = None
     name: str | None = None
     tool_calls: list[dict[str, JsonValue]] | None = None
     tool_call_id: str | None = None
@@ -629,7 +633,57 @@ def _normalize_tool_call(call: dict) -> dict[str, JsonValue]:
     }
 
 
+def extract_reasoning_text(raw: object) -> str:
+    """Extract incremental or complete reasoning/thinking text across providers."""
+    parts: list[str] = []
+    if isinstance(raw, dict):
+        add = raw.get("additional_kwargs") if isinstance(raw.get("additional_kwargs"), dict) else raw
+        content = raw.get("content")
+    else:
+        add = getattr(raw, "additional_kwargs", None) or {}
+        content = getattr(raw, "content", None)
+
+    if isinstance(add, dict):
+        rc = add.get("reasoning_content")
+        if isinstance(rc, str) and rc:
+            parts.append(rc)
+        r = add.get("reasoning")
+        if isinstance(r, str) and r:
+            parts.append(r)
+        elif isinstance(r, dict):
+            summary = r.get("summary")
+            if isinstance(summary, str) and summary:
+                parts.append(summary)
+            elif isinstance(summary, list):
+                for item in summary:
+                    if isinstance(item, dict) and isinstance(item.get("text"), str):
+                        parts.append(item["text"])
+                    elif isinstance(item, str):
+                        parts.append(item)
+            elif isinstance(r.get("text"), str) and r["text"]:
+                parts.append(r["text"])
+
+    if isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            btype = str(block.get("type") or "").lower()
+            if btype in {"thinking", "reasoning", "thought"}:
+                for key in ("thinking", "reasoning", "thought", "text"):
+                    val = block.get(key)
+                    if isinstance(val, str) and val:
+                        parts.append(val)
+                        break
+                summary = block.get("summary")
+                if isinstance(summary, list):
+                    for item in summary:
+                        if isinstance(item, dict) and isinstance(item.get("text"), str):
+                            parts.append(item["text"])
+    return "".join(parts)
+
+
 def _serialize_message(raw: object) -> SessionMessage:
+    reasoning = extract_reasoning_text(raw) or None
     if isinstance(raw, dict):
         role = _normalize_role(raw.get("role") or raw.get("type") or "unknown")
         raw_calls = raw.get("tool_calls")
@@ -642,6 +696,7 @@ def _serialize_message(raw: object) -> SessionMessage:
             id=str(raw["id"]) if raw.get("id") is not None else None,
             role=role,
             content=_json_safe(raw.get("content", "")),
+            reasoning=reasoning,
             name=str(raw["name"]) if raw.get("name") is not None else None,
             tool_calls=tool_calls,
             tool_call_id=str(raw["tool_call_id"]) if raw.get("tool_call_id") is not None else None,
@@ -660,6 +715,7 @@ def _serialize_message(raw: object) -> SessionMessage:
         id=str(raw_id) if raw_id is not None else None,
         role=role,
         content=_json_safe(getattr(raw, "content", "")),
+        reasoning=reasoning,
         name=str(raw_name) if raw_name is not None else None,
         tool_calls=tool_calls,
         tool_call_id=str(raw_call_id) if raw_call_id is not None else None,
@@ -775,7 +831,14 @@ def _build_session_detail(
                         )
                     )
             if snap.output is not None:
-                messages.append(SessionMessage(id=f"{snap.id}:output", role="assistant", content=snap.output))
+                messages.append(
+                    SessionMessage(
+                        id=f"{snap.id}:output",
+                        role="assistant",
+                        content=snap.output,
+                        reasoning=snap.reasoning or None,
+                    )
+                )
 
     if not todos:
         for snap in reversed(snapshots):
@@ -1324,6 +1387,38 @@ class SqliteRuns:
     ) -> bool:
         return await asyncio.to_thread(
             self._update_session_sync, thread_id, owner=owner, title=title, pinned=pinned
+        )
+
+    def _set_session_title_if_empty_sync(self, thread_id: UUID, *, owner: str, title: str) -> bool:
+        with self.lock, self.conn:
+            exists = self.conn.execute(
+                "SELECT 1 FROM runs WHERE thread_id = ? AND owner = ? LIMIT 1",
+                (str(thread_id), owner),
+            ).fetchone()
+            if not exists:
+                return False
+            current = self.conn.execute(
+                "SELECT title, pinned FROM session_meta WHERE thread_id = ? AND owner = ?",
+                (str(thread_id), owner),
+            ).fetchone()
+            if current and current[0] and str(current[0]).strip():
+                return False
+            pinned = int(current[1]) if current else 0
+            self.conn.execute(
+                """
+                INSERT INTO session_meta (thread_id, owner, title, pinned, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(thread_id, owner) DO UPDATE SET
+                    title = CASE WHEN title IS NULL OR trim(title) = '' THEN excluded.title ELSE title END,
+                    updated_at = excluded.updated_at
+                """,
+                (str(thread_id), owner, title, pinned, time.time()),
+            )
+            return True
+
+    async def set_session_title_if_empty(self, thread_id: UUID, *, owner: str, title: str) -> bool:
+        return await asyncio.to_thread(
+            self._set_session_title_if_empty_sync, thread_id, owner=owner, title=title
         )
 
     def _delete_session_sync(self, thread_id: UUID, *, owner: str) -> bool:
@@ -1977,6 +2072,38 @@ class PostgresRuns:
                     updated_at = EXCLUDED.updated_at
                 """,
                 (thread_id, owner, next_title, next_pinned),
+            )
+            return True
+
+    async def set_session_title_if_empty(self, thread_id: UUID, *, owner: str, title: str) -> bool:
+        async with self.pool.connection() as conn:
+            exists = await (
+                await conn.execute(
+                    "SELECT 1 FROM workbench.runs WHERE thread_id = %s AND owner = %s LIMIT 1",
+                    (thread_id, owner),
+                )
+            ).fetchone()
+            if not exists:
+                return False
+            current = await (
+                await conn.execute(
+                    "SELECT title, pinned FROM workbench.session_meta WHERE thread_id = %s AND owner = %s",
+                    (thread_id, owner),
+                )
+            ).fetchone()
+            if current and current[0] and str(current[0]).strip():
+                return False
+            pinned = bool(current[1]) if current else False
+            await conn.execute(
+                """
+                INSERT INTO workbench.session_meta (thread_id, owner, title, pinned, updated_at)
+                VALUES (%s, %s, %s, %s, now())
+                ON CONFLICT (thread_id, owner) DO UPDATE SET
+                    title = CASE WHEN workbench.session_meta.title IS NULL OR btrim(workbench.session_meta.title) = ''
+                        THEN EXCLUDED.title ELSE workbench.session_meta.title END,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                (thread_id, owner, title, pinned),
             )
             return True
 

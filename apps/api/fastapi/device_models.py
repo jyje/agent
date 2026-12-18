@@ -12,10 +12,54 @@ from .device_store import write_private
 from uuid import uuid4
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+
+
+def _extract_json_string_field(buf: str, key: str) -> str:
+    """Incrementally decode a JSON string field value from a partial JSON object buffer."""
+    marker = f'"{key}"'
+    pos = buf.find(marker)
+    if pos < 0:
+        return ""
+    idx = pos + len(marker)
+    length = len(buf)
+    while idx < length and buf[idx] in " \t\r\n":
+        idx += 1
+    if idx >= length or buf[idx] != ":":
+        return ""
+    idx += 1
+    while idx < length and buf[idx] in " \t\r\n":
+        idx += 1
+    if idx >= length or buf[idx] != '"':
+        return ""
+    idx += 1
+    out: list[str] = []
+    while idx < length:
+        ch = buf[idx]
+        if ch == '"':
+            break
+        if ch == "\\":
+            if idx + 1 >= length:
+                break
+            nxt = buf[idx + 1]
+            if nxt == "u":
+                if idx + 6 > length:
+                    break
+                try:
+                    out.append(chr(int(buf[idx + 2 : idx + 6], 16)))
+                except ValueError:
+                    break
+                idx += 6
+                continue
+            out.append({"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f"}.get(nxt, nxt))
+            idx += 2
+            continue
+        out.append(ch)
+        idx += 1
+    return "".join(out)
 
 
 class Reply(BaseModel):
@@ -50,23 +94,76 @@ class DeviceModel(BaseChatModel):
     def _generate(self, *args, **kwargs):
         raise NotImplementedError("Device inference requires async execution.")
 
-    async def _agenerate(self, messages, **kwargs):
+    def _format_prompt(self, messages):
         transcript = [{"role": m.type, "content": m.text, "name": m.name,
                        "calls": getattr(m, "tool_calls", [])} for m in messages]
-        prompt = (
+        return (
             "Answer the conversation in JSON. Return text with tool='' and arguments_json='{}' for a final "
             "answer, or request exactly one listed function with arguments_json encoded as a JSON string. "
             "Do not run tools yourself. The application executes them.\n"
             + json.dumps({"functions": self.functions, "conversation": transcript}, ensure_ascii=False)
         )
-        async with asyncio.timeout(120):
-            reply = await self.backend.complete(self.model_name, prompt)
+
+    def _validated_calls(self, reply: Reply):
         calls = []
         if reply.tool:
             if reply.tool not in {fn["name"] for fn in self.functions}:
                 raise ValueError("Unregistered function")
             calls.append({"name": reply.tool, "args": json.loads(reply.arguments_json), "id": str(uuid4())})
+        return calls
+
+    async def _agenerate(self, messages, **kwargs):
+        prompt = self._format_prompt(messages)
+        async with asyncio.timeout(120):
+            reply = await self.backend.complete(self.model_name, prompt)
+        calls = self._validated_calls(reply)
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=reply.text, tool_calls=calls, usage_metadata=reply._usage))])
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        if not hasattr(self.backend, "stream_complete"):
+            result = await self._agenerate(messages, **kwargs)
+            msg = result.generations[0].message
+            yield ChatGenerationChunk(
+                message=AIMessageChunk(
+                    content=msg.content,
+                    tool_call_chunks=[
+                        {"name": c["name"], "args": json.dumps(c["args"]), "id": c["id"], "index": i}
+                        for i, c in enumerate(getattr(msg, "tool_calls", []))
+                    ],
+                    usage_metadata=getattr(msg, "usage_metadata", None),
+                )
+            )
+            return
+
+        prompt = self._format_prompt(messages)
+        streamed_text = ""
+        async with asyncio.timeout(120):
+            async for kind, payload in self.backend.stream_complete(self.model_name, prompt):
+                if kind == "reasoning" and payload:
+                    yield ChatGenerationChunk(
+                        message=AIMessageChunk(content="", additional_kwargs={"reasoning_content": payload})
+                    )
+                elif kind == "text" and payload:
+                    streamed_text += payload
+                    yield ChatGenerationChunk(message=AIMessageChunk(content=payload))
+                elif kind == "done":
+                    reply = payload
+                    calls = self._validated_calls(reply)
+                    remainder = ""
+                    if reply.text and not streamed_text:
+                        remainder = reply.text
+                    elif reply.text and reply.text.startswith(streamed_text):
+                        remainder = reply.text[len(streamed_text):]
+                    yield ChatGenerationChunk(
+                        message=AIMessageChunk(
+                            content=remainder,
+                            tool_call_chunks=[
+                                {"name": c["name"], "args": json.dumps(c["args"]), "id": c["id"], "index": i}
+                                for i, c in enumerate(calls)
+                            ],
+                            usage_metadata=reply._usage,
+                        )
+                    )
 
 
 class Codex:
@@ -148,6 +245,15 @@ class Codex:
                     return items
 
     async def complete(self, model, prompt):
+        reply = None
+        async for kind, payload in self.stream_complete(model, prompt):
+            if kind == "done":
+                reply = payload
+        if reply is None:
+            raise RuntimeError("Codex turn did not complete")
+        return reply
+
+    async def stream_complete(self, model, prompt):
         async with self.lock:
             result = await self.rpc("thread/start", {
                 "model": model, "ephemeral": True, "sandbox": "read-only", "approvalPolicy": "never",
@@ -159,21 +265,37 @@ class Codex:
                 "outputSchema": Reply.model_json_schema(),
             })
             answer = ""
+            raw_delta_buf = ""
+            emitted_text_len = 0
             usage = None
             while True:
                 event = await self.receive()
                 data = event.get("params", {})
                 if data.get("threadId") != thread:
                     continue
-                if event.get("method") == "thread/tokenUsage/updated":
+                method = event.get("method")
+                if method == "thread/tokenUsage/updated":
                     usage = data.get("tokenUsage", {}).get("total")
-                if event.get("method") == "item/completed" and data["item"]["type"] == "agentMessage":
+                elif method in ("item/reasoning/summaryTextDelta", "item/reasoning/textDelta"):
+                    delta = data.get("delta") or ""
+                    if isinstance(delta, str) and delta:
+                        yield ("reasoning", delta)
+                elif method == "item/agentMessage/delta":
+                    delta = data.get("delta") or ""
+                    if isinstance(delta, str) and delta:
+                        raw_delta_buf += delta
+                        extracted = _extract_json_string_field(raw_delta_buf, "text")
+                        if len(extracted) > emitted_text_len:
+                            yield ("text", extracted[emitted_text_len:])
+                            emitted_text_len = len(extracted)
+                elif method == "item/completed" and data["item"]["type"] == "agentMessage":
                     answer = data["item"]["text"]
-                if event.get("method") == "turn/completed" and data["turn"]["id"] == turn["turn"]["id"]:
+                elif method == "turn/completed" and data["turn"]["id"] == turn["turn"]["id"]:
                     if data["turn"]["status"] != "completed":
                         raise RuntimeError("Codex turn failed")
                     self.save()
-                    return Reply.parse_reply(answer, usage)
+                    yield ("done", Reply.parse_reply(answer, usage))
+                    return
 
     async def close(self):
         if self.process and self.process.returncode is None:
