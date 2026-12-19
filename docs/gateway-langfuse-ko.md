@@ -91,7 +91,7 @@ sequenceDiagram
 
 ## 자체 호스팅
 
-`langfuse/ai-gateway` 컨테이너는 키 확인과 모델 관측 수집을 위해 Langfuse Web에 연결합니다. 자체 호스팅은 Langfuse v4 데이터 모델과 동일 버전의 Web·Gateway가 필요하며, 공식 최소 버전은 v4.75.0입니다. 지원하는 Helm 차트 또는 Compose 구성을 사용하고 인그레스에서 TLS를 설정합니다. 이 템플릿의 Helm 배포는 별도로 구축한 Langfuse를 연결할 수 있게 설계합니다. 차트 연동과 고가용성 검증은 로드맵에 기록했습니다. [자체 호스팅 가이드](https://langfuse.com/self-hosting/configuration/ai-gateway) · [Langfuse Helm 배포](https://langfuse.com/self-hosting/deployment/kubernetes-helm#ai-gateway)
+`langfuse/ai-gateway` 컨테이너는 키 확인과 모델 관측 수집을 위해 Langfuse Web에 연결합니다. 자체 호스팅은 Langfuse v4 데이터 모델과 동일 버전의 Web·Gateway가 필요하며, 공식 최소 버전은 v4.75.0입니다. 지원하는 Helm 차트 또는 Compose 구성을 사용하고 인그레스에서 TLS를 설정합니다. [외부 Langfuse를 연결한 kind 실험](#kind에서-외부-langfuse-연동)에서 실제 추론과 서비스별 장애 복구를 검증했습니다. [자체 호스팅 가이드](https://langfuse.com/self-hosting/configuration/ai-gateway) · [Langfuse Helm 배포](https://langfuse.com/self-hosting/deployment/kubernetes-helm#ai-gateway)
 
 ## 격리된 Compose 랩
 
@@ -133,3 +133,45 @@ uv run --group observability python -m scripts.check_langfuse_gateway \
 ```
 
 일반 FastAPI 프로세스에 적용하려면 uv의 `observability` 그룹을 설치하고 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`와 `OTEL_EXPORTER_OTLP_TRACES_HEADERS`를 설정합니다. 호환 모델 요청의 트레이스 전달은 `AGENT_FORWARD_TRACE_CONTEXT=1`로 켭니다. 위 스모크 스크립트가 이 설정을 구성합니다. [Langfuse OTLP 헤더 형식](https://langfuse.com/integrations/native/opentelemetry)
+
+## kind에서 외부 Langfuse 연동
+
+[차트](../charts/agent/values.yaml)의 기본값은 `langfuse.enabled: false`입니다. 기존 설치에 연결하려면 이 값을 `true`로 바꾸고 `langfuse` 아래에 `webUrl`, `gatewayUrl`, `projectId`, `model`(연결 이름 포함), `existingSecret`을 지정하세요. 두 URL은 Pod에서 접근 가능한 HTTPS 주소로 설정하고 API 경로는 생략합니다. 차트가 Web에는 `/api/public/otel/v1/traces`, Gateway에는 `/openai/v1`을 붙입니다. `api`는 `chat-completions`와 `responses`를 지원하며 이번 kind 실측에는 전자를 사용했습니다.
+
+릴리스와 같은 네임스페이스에 Secret을 만듭니다. FastAPI와 Aegra 모두 OTLP 전송에 `LANGFUSE_SECRET_KEY`를 사용합니다. FastAPI는 점수 연동에 `LANGFUSE_PUBLIC_KEY`를 사용하고, 추론용 `LANGFUSE_GATEWAY_KEY`는 Aegra만 받습니다. 같은 프로젝트에서 해당 모델 호출을 허용한 키를 사용하세요. 키는 values 파일에 넣지 않고, 교체 후 두 Deployment를 재시작합니다.
+
+### 로컬 실험 재현
+
+1. [kind에서 Helm 검증](../README-ko.md#kind에서-helm-검증)의 설치 단계까지 진행하고 전용 클러스터와 `KUBECONFIG`를 유지합니다. Aegra 워커 추적 코드를 포함한 현재 소스의 이미지가 필요합니다. 실측에서는 기존 이미지의 Python 소스 레이어만 갱신했습니다. Langfuse 4.97.0은 같은 Mac에서 별도 Compose 프로젝트로 실행합니다. kind Pod와 Compose 컨테이너 모두 `host.docker.internal`로 호스트 루프백에 접근할 수 있어야 합니다. 실측 환경은 OrbStack입니다.
+2. 별도 터미널에서 `llama-server`로 [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)를 실행합니다. 처음에는 Docker 이미지와 별도로 모델 가중치를 다운로드합니다. 아래 명령은 실측에 사용한 파일의 체크섬을 확인합니다.
+
+```sh
+model=/tmp/jyje-agent-qwen-0.5b-q4km.gguf
+test -s "$model" || curl -fL -o "$model" https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
+echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  $model" | shasum -a 256 -c - &&
+llama-server -m "$model" --host 127.0.0.1 --port 18368 --alias qwen2.5-0.5b-instruct -c 8192 -np 1 --temp 0 -n 96
+```
+
+3. 저장소 루트에서 [검증 스크립트](../scripts/check_kind_langfuse.py)를 실행합니다. `setup`은 `--pull never`를 사용하므로 [공식 Compose 파일](https://github.com/langfuse/langfuse/blob/v4.97.0/docker-compose.yml)의 이미지 7개를 미리 준비하세요. Web·Worker·Gateway 태그는 `4.97.0`입니다. Compose 파일은 캐시가 없으면 한 번 다운로드합니다. 스크립트는 `agent-kind-langfuse` 프로젝트, 18368 포트로 연결하는 OpenAI 호환 모델, 사용량만 수집하는 Gateway 키, Kubernetes Secret `agent-langfuse`를 구성합니다. 모의 응답 서버는 실행하지 않습니다. [추가 설정](../charts/agent/values-kind-langfuse.yaml)은 Web 18360, Gateway 18361 포트를 사용합니다. 오브젝트 스토리지는 18362 포트를 사용합니다.
+
+```sh
+kubectl --context kind-jyje-agent-lab -n agent-lab get pods
+docker tag jyje-agent-api:kind jyje-agent-api:kind-lf
+docker tag agent-replica-test-aegra:local jyje-agent-aegra:kind-lf
+kind load docker-image --name jyje-agent-lab jyje-agent-api:kind-lf jyje-agent-aegra:kind-lf
+uv run python -m scripts.check_kind_langfuse setup
+helm upgrade --install agent charts/agent --kube-context kind-jyje-agent-lab -n agent-lab \
+  -f charts/agent/values-kind.yaml -f charts/agent/values-kind-langfuse.yaml --wait --timeout 4m
+uv run python -m scripts.check_kind_langfuse check
+uv run python -m scripts.check_kind_langfuse recover
+```
+
+`check`는 SSE로 실행 결과를 읽고 트레이스 ID로 Langfuse 관측을 조회합니다. 부모 ID와 세션, Gateway 서비스 이름, 실제 출력 토큰 사용량을 검사합니다. 승인 예제는 최초 추적 헤더를 다시 보내지 않고 재개합니다. `recover`는 실험용 컨테이너를 하나씩 일시정지하거나 종료하고 각 실험이 끝날 때 복구합니다. [장애별 실측 결과](../README-ko.md#kind에서-외부-langfuse-연동)를 참고하세요. 짧은 중단은 OTLP 메모리 큐가 흡수할 수 있지만 장기 장애나 프로세스 종료 시 스팬이 유실될 수 있습니다.
+
+[Langfuse Web](http://localhost:18360)의 Agent Traces에서 출력된 트레이스 ID를 검색하세요. 로그인 정보는 `.langfuse-lab/agent-kind-langfuse/.env`의 `LANGFUSE_INIT_USER_EMAIL`, `LANGFUSE_INIT_USER_PASSWORD`에 있습니다. 이 디렉터리는 비공개로 유지하세요. FakeLLM으로 복귀하려면 클러스터를 삭제하기 전에 아래 명령을 실행하고 `llama-server`를 Ctrl+C로 중지하세요. Compose 볼륨과 실험용 키는 유지됩니다.
+
+```sh
+helm upgrade agent charts/agent --kube-context kind-jyje-agent-lab -n agent-lab \
+  --reset-values -f charts/agent/values-kind.yaml --wait --timeout 4m
+uv run python -m scripts.check_kind_langfuse stop
+```

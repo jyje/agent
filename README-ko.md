@@ -47,7 +47,7 @@ Kubernetes 배포, 로컬 개발, 설치형 데스크톱 앱을 위한 풀스택
 
 ## 개요
 
-대화형 Deep Agents와 사용자 승인형 LangGraph 파이프라인을 한 템플릿에 담습니다. 배포 목표는 Helm을 통한 고가용성 Kubernetes 운영, 로컬 개발, 설치형 데스크톱 앱입니다. 로컬 실행과 macOS ARM64 패키징을 검증했습니다. Helm 차트, 다중 인스턴스 장애 복구, Windows 패키징은 후속 범위입니다.
+대화형 Deep Agents와 사용자 승인형 LangGraph 파이프라인을 한 템플릿에 담습니다. 배포 목표는 Helm을 통한 고가용성 Kubernetes 운영, 로컬 개발, 설치형 데스크톱 앱입니다. 로컬 실행과 macOS ARM64 패키징을 검증했습니다. Helm 차트로 kind에서 API와 워커 Pod 장애 복구를 검증했습니다. Windows 패키징은 후속 범위입니다.
 
 **Chat**에서 질문을 보내고 도구 사용 내역을 확인하며 대화를 이어갈 수 있습니다. **Workflow**에서 텍스트를 보내면 초안을 검토한 뒤 승인, 거절 또는 취소할 수 있습니다. Next.js, Vue, macOS·Windows용 Tauri 앱은 같은 FastAPI 계약을 사용합니다. Tauri에는 Vue 화면을 번들링합니다.
 
@@ -74,7 +74,8 @@ flowchart TB
     Gateway --> Upstream["연결된 모델 공급자"]
     Gateway --> Traces["Langfuse Web · 모델 관측과 앱 트레이스"]
     API -->|"OpenTelemetry · OTLP/HTTP"| Traces
-    Cluster["Helm · Kubernetes HA"] -.-> API
+    AgentAPI -->|"OpenTelemetry · OTLP/HTTP"| Traces
+    Cluster["Helm · kind"] --> API
 ```
 
 | 영역 | 기능 | 툴체인과 지원 상태 |
@@ -89,8 +90,8 @@ flowchart TB
 | 직접 실행·검증 | SDK 단건 실행, 실습, 회귀 테스트 | [Typer](apps/cli/), [예제](examples/), [Jupyter](notebooks/), [pytest](tests/), FakeLLM · 구현 |
 | 추론 공급자 | 직접 공급자와 OpenAI·Anthropic 호환 API | [Codex·NIM·OpenRouter·OpenAI](docs/providers-ko.md) · 어댑터 구현, Codex 실호출 및 LiteLLM 로컬 프록시 [검증](docs/provider-measurements.md) |
 | 추론 Gateway | 네이티브 추론 라우팅과 모델 호출 관측 | [Langfuse Rust Gateway](docs/gateway-langfuse-ko.md) · 기존 호환 어댑터 재사용, 로컬 Rust Gateway 세 경로 실측 |
-| 관측 | FastAPI·에이전트 실행과 모델 관측을 같은 트레이스로 연결 | [OpenTelemetry → Langfuse Web](docs/gateway-langfuse-ko.md) · 실행·도구·승인 스팬 로컬 검증 |
-| 운영 배포 | Kubernetes 패키징과 실행 중인 작업의 장애 복구 검증 | [Helm과 Kubernetes](docs/architecture-ko.md#kubernetes-배포-목표) · 예정 |
+| 관측 | FastAPI·에이전트 실행과 모델 관측을 같은 트레이스로 연결 | [OpenTelemetry → Langfuse Web](docs/gateway-langfuse-ko.md) · 실행·도구·승인 스팬 로컬 검증 · [kind 실추론·장애 복구](#kind에서-외부-langfuse-연동) |
+| Kubernetes | API·워커 Pod 장애 후 재개, 취소, SSE 재연결 | [Helm 차트](charts/agent/) · [kind 실측](#kind에서-helm-검증) |
 
 [대화와 도구 실행 시퀀스](docs/gateway-langfuse-ko.md#대화와-도구-실행) · [파이프라인 승인 시퀀스](docs/gateway-langfuse-ko.md#파이프라인-승인)
 
@@ -242,6 +243,76 @@ uv run python -m scripts.check_aegra_dependencies
 | Redis | 같은 PostgreSQL 체크포인트에서 승인 후 완료 | 같은 Aegra 실행 ID로 완료, worker 재시도 0회, 재시작 명령부터 검증까지 3.0초 |
 
 네 경우 모두 `Last-Event-ID: 2` 이후 FastAPI SSE revision `3`, `4`를 재생했고, 중복 승인 요청은 HTTP `409`로 거절됐습니다. Aegra 스레드에는 최초 승인 대기 실행과 재개 실행 1건만 있었습니다. Aegra 중단 후 worker 재시도에서도 같은 재개 실행 ID를 사용했습니다. 재연결 검증 대상은 PostgreSQL을 사용하는 제품 SSE입니다.
+
+## kind에서 Helm 검증
+
+[Helm 차트](charts/agent/)는 FastAPI 2개와 Aegra 2개를 배포합니다. PostgreSQL은 실행 상태, SSE 이벤트, 체크포인트를 공유하고 Redis는 워커 큐를 담당합니다. PostgreSQL과 Redis는 각각 PVC 하나를 사용합니다. [kind 설정](charts/agent/values-kind.yaml)은 로컬 이미지 전용(`imagePullPolicy: Never`)이며 워커 임대 시간은 9초입니다.
+
+현재 코드로 빌드한 이미지가 있으면 다음 빌드는 건너뜁니다. 처음 빌드할 때는 기반 이미지와 패키지 다운로드가 필요할 수 있습니다.
+
+```sh
+docker build -t jyje-agent-api:kind -f apps/api/fastapi/Dockerfile .
+docker build -t agent-replica-test-aegra:local -f apps/api/aegra/Dockerfile .
+```
+
+이번 실측에서는 기존 Compose 테스트 이미지의 의존성을 재사용했습니다. 같은 버전의 코어와 의존성이 들어 있는 `agent-replica-test-api:local`이 있다면 API 소스만 다음과 같이 교체할 수 있습니다.
+
+```sh
+printf '%s\n' 'FROM agent-replica-test-api:local' 'COPY *.py /app/apps/api/fastapi/' | docker build --network=none --pull=false -t jyje-agent-api:kind -f - apps/api/fastapi
+```
+
+Docker에 아래 노드·데이터베이스 이미지도 준비합니다. [검증 스크립트](scripts/check_kind_recovery.py)는 체크포인트 쓰기를 일시 정지하고 담당 Pod를 삭제합니다. 전용 클러스터와 아래 이름을 그대로 사용하세요.
+
+```sh
+export KUBECONFIG="$(mktemp -d)/kind.yaml"
+kind create cluster --name jyje-agent-lab --image kindest/node:v1.37.0 --kubeconfig "$KUBECONFIG" --wait 100s
+kind load docker-image --name jyje-agent-lab jyje-agent-api:kind agent-replica-test-aegra:local pgvector/pgvector:pg18 redis:7-alpine
+helm lint charts/agent -f charts/agent/values-kind.yaml
+helm upgrade --install agent charts/agent -f charts/agent/values-kind.yaml -n agent-lab --create-namespace --wait --timeout 4m
+uv run python -m scripts.check_kind_recovery
+```
+
+**단일 노드 실측** · kind v0.33.0, Kubernetes v1.37.0, Helm v4.3.3, Aegra 0.13.3. 모델 키가 필요 없는 워크플로우를 사용했습니다. 아래 시간은 Pod 삭제 명령이 끝난 뒤 재연결한 API에서 최종 상태를 확인하기까지의 단일 측정값입니다. 승인 대기 사례는 교체 후 승인 동작을 확인합니다.
+
+| 검증 옵션 | 중단한 Pod와 시점 | 최종 상태 | SSE 리비전 | 종료 확인 후 경과 |
+| --- | --- | --- | --- | --- |
+| `waiting` | 승인 대기 중 FastAPI | 승인 후 완료 | 6 → 9 | 해당 없음 |
+| `waiting-worker` | 승인 대기 중 Aegra | 승인 후 완료 | 6 → 9 | 해당 없음 |
+| `api` | 승인 후 FastAPI | 다른 복제본이 인계해 완료 | 6 → 9 | 0.29초 |
+| `worker` | 승인 후 Aegra | 워커 재시도 1회 후 완료 | 6 → 10 | 9.79초 |
+| `api-cancel` | FastAPI 종료 후 취소 | 원격 중단 확인 | 6 → 9 | 0.74초 |
+| `worker-cancel` | Aegra 종료 후 취소 | 원격 중단 확인 | 6 → 9 | 9.47초 |
+
+모든 경우에 대기 시점의 `Last-Event-ID`부터 누락 없이 이어졌고 추가 승인은 HTTP `409`였습니다. 스레드마다 Aegra 최초 실행과 재개 실행이 하나씩 존재했습니다. 임대가 만료된 워커의 재시도는 같은 실행 ID를 사용합니다. 취소는 원격 중단 확인 후 확정하며, 확인이 지연돼 `503`을 받으면 SSE 또는 실행 조회로 결과를 확인합니다.
+
+단일 사례는 `--case worker-cancel` 등으로 선택합니다. API 확인은 `kubectl -n agent-lab port-forward svc/agent-api 18400:8000`, 실험 환경 전체 삭제는 `kind delete cluster --name jyje-agent-lab`입니다. 이 구성은 내부 실험용이며 Aegra 인증은 `noop`입니다. 단일 노드와 단일 PostgreSQL·Redis의 장애 복구는 검증 범위에서 제외했습니다.
+
+### kind에서 외부 Langfuse 연동
+
+[Helm 추가 설정](charts/agent/values-kind-langfuse.yaml)으로 위 애플리케이션 Pod 4개를 클러스터 외부의 Langfuse Web·AI Gateway에 연결했습니다. [재현 가이드](docs/gateway-langfuse-ko.md#kind에서-외부-langfuse-연동)에 기존 서비스 주소와 Kubernetes Secret 설정, 별도 로컬 Compose 실험 절차를 정리했습니다. Docker 이미지는 로컬 캐시를 재사용했고 호스트에서 `llama-server`로 Qwen2.5-0.5B-Instruct를 실행했습니다.
+
+대화 두 턴은 한 세션에서 별도 트레이스로 기록됐습니다. 각각 `POST /runs → agent.run → aegra.chat → GENERATION`으로 연결됐고 Gateway 호출은 턴당 1건이었습니다(총 3,624토큰과 3,647토큰). 워크플로우는 `normalize_text`와 `llm_review`를 포함해 관측 5건이었고 검토 단계에 추론 1건(총 74토큰)이 연결됐습니다. 모델은 입력 문장을 그대로 반환했습니다. 별도 승인형 워크플로우에서는 모델 호출 없이 `agent.approval`을 포함해 관측 3건을 확인했습니다.
+
+| 장애 조건 | 정상 응답까지 | Langfuse와 실행 API에서 확인한 결과 |
+| --- | ---: | --- |
+| Web 일시정지 | 6.48초 | 중단 중 승인·재개가 완료되고 복구 후 관측 3건이 모두 조회됐습니다. |
+| 검토 중 Gateway 일시정지 | 2.82초 | 같은 실행이 추론 1건으로 완료됐습니다. |
+| 재시도 종료까지 Gateway 중단 | 2.92초 | 실행과 검토 스팬에 오류가 기록됐고 추론은 0건이었습니다. 새 실행은 성공했고 기존 실패 기록은 유지됐습니다. |
+| Web 종료 후 재시작 | 12.18초 | 기존 워크플로우 트레이스를 다시 조회했고 새 대화 트레이스도 수집했습니다. |
+
+시간은 일시정지 또는 종료 명령이 끝난 시점부터 헬스 체크 성공까지 의도한 중단 시간을 포함한 단일 측정값입니다. 복구 시간 보장과 장기 장애 시 관측 데이터 보존은 별도 검증이 필요합니다.
+
+### 데이터 저장소 고가용성과 트레이스 보존
+
+[HA 설정](charts/agent/values-ha.yaml)은 FastAPI와 Aegra를 PostgreSQL·Redis의 고정 쓰기 주소에 연결합니다. OTel Collector를 켜면 복제본별 영속 큐가 Langfuse 장애 후 전송을 재시도합니다. kind 실험에서는 기존 애플리케이션·PostgreSQL·Redis·Langfuse 이미지를 재사용하고 CloudNativePG·HAProxy·Collector를 추가했습니다. [설정과 재현](docs/kind-ha-ko.md)
+
+| 장애 | 실측 | 워크플로우 결과 |
+| --- | ---: | --- |
+| PostgreSQL 주 Pod 삭제, 종료 유예 15초 | 17.62초 | 승격 후 승인·재개와 SSE 재연결 6.68초 |
+| Redis 주 서버의 클라이언트 처리 일시정지 | 5.44초 | 주 서버가 멈춘 동안 새 워크플로우 완료. 이후 기존 실행 승인·재개와 SSE 재연결 0.24초 |
+| Langfuse Web 중단 중 Collector Pod 2개 교체 | 332.29초 | 복구 후 기존 트레이스에 승인 관측 3건을 중복 없이 조회 |
+
+단일 kind 노드에서 프로세스와 Pod 장애를 주입했습니다. 큐 보존은 Collector가 수락한 애플리케이션 스팬에 적용되며 쓰기 가능한 볼륨이 필요합니다. Redis 복제는 비동기입니다. [배포 시 제한](docs/kind-ha-ko.md)
 
 ## 터미널
 

@@ -91,7 +91,7 @@ sequenceDiagram
 
 ## Self-hosting
 
-The Gateway ships as `langfuse/ai-gateway` and depends on Langfuse Web for resolving keys and ingesting observations. Self-hosting requires the Langfuse v4 data model and matching Web and Gateway releases, with a documented baseline of v4.75.0. Use a supported chart release or Compose configuration and provision Gateway TLS at the ingress. The application Helm deployment should be able to point at a separate Langfuse installation. Chart integration and high-availability validation are milestones in the roadmap. [Self-hosted AI Gateway](https://langfuse.com/self-hosting/configuration/ai-gateway) · [Langfuse Helm deployment](https://langfuse.com/self-hosting/deployment/kubernetes-helm#ai-gateway)
+The Gateway ships as `langfuse/ai-gateway` and depends on Langfuse Web for resolving keys and ingesting observations. Self-hosting requires the Langfuse v4 data model and matching Web and Gateway releases, with a documented baseline of v4.75.0. Use a supported chart release or Compose configuration and provision Gateway TLS at the ingress. The [kind experiment](#external-langfuse-on-kind) verifies live inference and service recovery with an external Langfuse installation. [Self-hosted AI Gateway](https://langfuse.com/self-hosting/configuration/ai-gateway) · [Langfuse Helm deployment](https://langfuse.com/self-hosting/deployment/kubernetes-helm#ai-gateway)
 
 ## Isolated Compose lab
 
@@ -133,3 +133,45 @@ uv run --group observability python -m scripts.check_langfuse_gateway \
 ```
 
 To enable export in the regular FastAPI process, install the `observability` uv group, set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, and set `AGENT_FORWARD_TRACE_CONTEXT=1` for compatible model calls. The smoke test configures these automatically. [Langfuse OTLP header format](https://langfuse.com/integrations/native/opentelemetry)
+
+## External Langfuse on kind
+
+The [chart](../charts/agent/values.yaml) defaults to `langfuse.enabled: false`. To connect an existing installation, set it to `true` and provide `webUrl`, `gatewayUrl`, `projectId`, `model` (connection-qualified) and `existingSecret` under `langfuse`. Use HTTPS origins reachable from the Pods, without API path suffixes. The chart appends `/api/public/otel/v1/traces` to Web and `/openai/v1` to Gateway. `api` accepts `chat-completions` (tested here) or `responses`.
+
+Create the Secret in the release namespace. Both deployments use `LANGFUSE_SECRET_KEY` for OTLP. FastAPI also reads `LANGFUSE_PUBLIC_KEY` for scores. Only Aegra receives `LANGFUSE_GATEWAY_KEY` for inference. Use a key scoped to the same project and permitted model. Keep values files free of credentials and restart both deployments after key rotation.
+
+### Reproduce the local experiment
+
+1. Follow [Helm on kind](../README.md#helm-on-kind) through installation. Keep the dedicated cluster and `KUBECONFIG`. Use images built from this checkout, including the Aegra worker tracing code. The measured run reused cached application layers with updated Python sources. Langfuse 4.97.0 runs in a separate Compose project on the same Mac. Both kind Pods and Compose must reach loopback services through `host.docker.internal` (tested with OrbStack).
+2. Start [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) with `llama-server` in a separate terminal. The first run downloads the weights separately from the Docker images. The command checks the exact file used in the experiment.
+
+```sh
+model=/tmp/jyje-agent-qwen-0.5b-q4km.gguf
+test -s "$model" || curl -fL -o "$model" https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
+echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  $model" | shasum -a 256 -c - &&
+llama-server -m "$model" --host 127.0.0.1 --port 18368 --alias qwen2.5-0.5b-instruct -c 8192 -np 1 --temp 0 -n 96
+```
+
+3. Run the [probe](../scripts/check_kind_langfuse.py) from the repository root. `setup` uses `--pull never`. Cache the seven images from the [official Compose file](https://github.com/langfuse/langfuse/blob/v4.97.0/docker-compose.yml) first, with Web, Worker and Gateway tagged `4.97.0`. The script reads the cached Compose file or downloads it once. It creates the `agent-kind-langfuse` project, an OpenAI-compatible connection to port 18368, a usage-only Gateway key and the `agent-langfuse` Kubernetes Secret. The model fixture stays off. The [overlay](../charts/agent/values-kind-langfuse.yaml) uses ports 18360 and 18361. Object storage uses 18362.
+
+```sh
+kubectl --context kind-jyje-agent-lab -n agent-lab get pods
+docker tag jyje-agent-api:kind jyje-agent-api:kind-lf
+docker tag agent-replica-test-aegra:local jyje-agent-aegra:kind-lf
+kind load docker-image --name jyje-agent-lab jyje-agent-api:kind-lf jyje-agent-aegra:kind-lf
+uv run python -m scripts.check_kind_langfuse setup
+helm upgrade --install agent charts/agent --kube-context kind-jyje-agent-lab -n agent-lab \
+  -f charts/agent/values-kind.yaml -f charts/agent/values-kind-langfuse.yaml --wait --timeout 4m
+uv run python -m scripts.check_kind_langfuse check
+uv run python -m scripts.check_kind_langfuse recover
+```
+
+`check` reads SSE results and queries Langfuse observations by trace ID. It checks parent IDs, session identity, the Gateway service and positive output usage. The approval example resumes without resending the original trace header. `recover` pauses and then stops individual lab containers, restoring each before the next case. See [observed outcomes](../README.md#external-langfuse-on-kind). Short interruptions can fit in the in-memory OTLP queue. Longer outages or process loss can drop spans.
+
+Open [Langfuse Web](http://localhost:18360) and search Agent Traces for a printed trace ID. Local login variables `LANGFUSE_INIT_USER_EMAIL` and `LANGFUSE_INIT_USER_PASSWORD` are in `.langfuse-lab/agent-kind-langfuse/.env`. Keep this directory private. To return to FakeLLM, run the following before deleting the cluster, then stop `llama-server` with Ctrl+C. Compose retains its volumes and the lab retains its keys.
+
+```sh
+helm upgrade agent charts/agent --kube-context kind-jyje-agent-lab -n agent-lab \
+  --reset-values -f charts/agent/values-kind.yaml --wait --timeout 4m
+uv run python -m scripts.check_kind_langfuse stop
+```

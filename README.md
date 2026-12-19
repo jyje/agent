@@ -47,7 +47,7 @@ A full-stack LLM agent template for Kubernetes, local development, and installab
 
 ## Overview
 
-The template combines conversational Deep Agents and LangGraph pipelines with human approval. The deployment targets are high-availability Kubernetes via Helm, local development, and installable desktop apps. Local execution and macOS ARM64 packaging have been verified. The Helm chart, multi-instance recovery, and Windows packaging are pending.
+The template combines conversational Deep Agents and LangGraph pipelines with human approval. The deployment targets are high-availability Kubernetes via Helm, local development, and installable desktop apps. Local execution and macOS ARM64 packaging have been verified. The Helm chart has passed API and worker Pod recovery tests on kind. Windows packaging is pending.
 
 Use the chat to ask a question, see tool activity, and continue the conversation. Select **Workflow** to submit text, inspect its draft, and approve, reject, or cancel the run. Next.js, Vue, and the macOS and Windows Tauri targets use the same FastAPI contract. Tauri bundles the Vue interface.
 
@@ -74,7 +74,8 @@ flowchart TB
     Gateway --> Upstream["Connected model providers"]
     Gateway --> Traces["Langfuse Web · model observations and app traces"]
     API -->|"OpenTelemetry · OTLP/HTTP"| Traces
-    Cluster["Helm · Kubernetes HA"] -.-> API
+    AgentAPI -->|"OpenTelemetry · OTLP/HTTP"| Traces
+    Cluster["Helm · kind"] --> API
 ```
 
 | Area | Capabilities | Toolchain and status |
@@ -89,8 +90,8 @@ flowchart TB
 | Direct use and verification | One-shot SDK commands, walkthroughs and regression tests | [Typer](apps/cli/), [examples](examples/), [Jupyter](notebooks/), [pytest](tests/), FakeLLM · Implemented |
 | Inference providers | Direct providers and OpenAI- and Anthropic-compatible APIs | [Codex, NIM, OpenRouter, OpenAI](docs/providers.md) · Adapters implemented, live Codex and local LiteLLM Proxy [verified](docs/provider-measurements.md) |
 | Inference gateway | Native API routing and model-call observations | [Langfuse Rust Gateway](docs/gateway-langfuse.md) · Compatible adapters reused, three routes verified against the local Rust gateway |
-| Observability | Correlate FastAPI and agent runs with model observations | [OpenTelemetry → Langfuse Web](docs/gateway-langfuse.md) · Run, tool, and approval spans verified locally |
-| Production deployment | Kubernetes packaging and recovery testing for active runs | [Helm and Kubernetes](docs/architecture.md#kubernetes-deployment-target) · Planned |
+| Observability | Correlate FastAPI and agent runs with model observations | [OpenTelemetry → Langfuse Web](docs/gateway-langfuse.md) · Run, tool, and approval spans verified locally · [Live inference and recovery on kind](#external-langfuse-on-kind) |
+| Kubernetes | Resume, cancel and replay SSE across API and worker Pod failures | [Helm chart](charts/agent/) · [Verified on kind](#helm-on-kind) |
 
 [Chat and tool execution sequence](docs/gateway-langfuse.md#chat-and-tool-execution) · [Pipeline approval sequence](docs/gateway-langfuse.md#pipeline-approval)
 
@@ -242,6 +243,76 @@ Use `--service postgres` to verify a saved approval checkpoint across a PostgreS
 | Redis | Same PostgreSQL checkpoint, then approval and completion | Same Aegra run ID, zero worker retries, 3.0 s from restart command to verification |
 
 All four cases replayed FastAPI SSE revisions `3` and `4` after `Last-Event-ID: 2` and rejected another approval with HTTP `409`. Each Aegra thread contained the initial interrupted run and a single resume run. The worker retry after the Aegra stop reused that resume run ID. The replay check covers the PostgreSQL-backed product SSE stream.
+
+## Helm on kind
+
+The [Helm chart](charts/agent/) deploys two FastAPI Pods and two Aegra Pods. They share PostgreSQL for runs, SSE events and checkpoints, and Redis for the worker queue. Each datastore has a PVC. The [kind values](charts/agent/values-kind.yaml) use local images only (`imagePullPolicy: Never`) and a nine-second worker lease.
+
+Skip the builds if you already have these images from the current checkout. A first build may need to download base images and packages.
+
+```sh
+docker build -t jyje-agent-api:kind -f apps/api/fastapi/Dockerfile .
+docker build -t agent-replica-test-aegra:local -f apps/api/aegra/Dockerfile .
+```
+
+The measured run reused the local Compose test images. If `agent-replica-test-api:local` already contains the same core and dependencies, refresh only the API source with this offline build.
+
+```sh
+printf '%s\n' 'FROM agent-replica-test-api:local' 'COPY *.py /app/apps/api/fastapi/' | docker build --network=none --pull=false -t jyje-agent-api:kind -f - apps/api/fastapi
+```
+
+Have the node and datastore images below in Docker as well. The [test](scripts/check_kind_recovery.py) blocks checkpoint writes briefly and deletes the responsible Pods. Use the dedicated cluster and names shown below.
+
+```sh
+export KUBECONFIG="$(mktemp -d)/kind.yaml"
+kind create cluster --name jyje-agent-lab --image kindest/node:v1.37.0 --kubeconfig "$KUBECONFIG" --wait 100s
+kind load docker-image --name jyje-agent-lab jyje-agent-api:kind agent-replica-test-aegra:local pgvector/pgvector:pg18 redis:7-alpine
+helm lint charts/agent -f charts/agent/values-kind.yaml
+helm upgrade --install agent charts/agent -f charts/agent/values-kind.yaml -n agent-lab --create-namespace --wait --timeout 4m
+uv run python -m scripts.check_kind_recovery
+```
+
+**Single-node measurements** · kind v0.33.0, Kubernetes v1.37.0, Helm v4.3.3, Aegra 0.13.3. The workflow requires no model credentials. Times are individual observations from the end of Pod deletion to final status verification through the reconnecting API. The waiting cases check approval after replacement.
+
+| Case | Pod loss | Outcome | SSE revisions | After deletion |
+| --- | --- | --- | --- | --- |
+| `waiting` | FastAPI at approval | Approved and completed | 6 → 9 | N/A |
+| `waiting-worker` | Aegra at approval | Approved and completed | 6 → 9 | N/A |
+| `api` | FastAPI after approval | Peer took over and completed | 6 → 9 | 0.29 s |
+| `worker` | Aegra after approval | Completed after one worker retry | 6 → 10 | 9.79 s |
+| `api-cancel` | Cancel after FastAPI loss | Remote interruption confirmed | 6 → 9 | 0.74 s |
+| `worker-cancel` | Cancel after Aegra loss | Remote interruption confirmed | 6 → 9 | 9.47 s |
+
+In all cases, replay from the waiting snapshot's `Last-Event-ID` had no gaps. Duplicate approval returned HTTP `409`. Each thread had one initial Aegra run and one resume run. A worker retry reused the resume ID. Cancellation requires remote confirmation. If confirmation takes long enough to return `503`, follow SSE or fetch the run for its outcome.
+
+Use `--case worker-cancel` to isolate one check. Inspect the API with `kubectl -n agent-lab port-forward svc/agent-api 18400:8000`. Remove the entire lab with `kind delete cluster --name jyje-agent-lab`. This is a private lab with Aegra auth set to `noop`. Node loss and failover of the single PostgreSQL and Redis instances were outside the test.
+
+### External Langfuse on kind
+
+The optional [Helm overlay](charts/agent/values-kind-langfuse.yaml) connects the same four application Pods to Langfuse Web and AI Gateway outside the cluster. The [reproduction guide](docs/gateway-langfuse.md#external-langfuse-on-kind) covers existing endpoints, a Kubernetes Secret and a separate local Compose lab. We reused local Docker images and ran Qwen2.5-0.5B-Instruct with `llama-server` on the host.
+
+Two chat turns shared a session and had separate traces. Each contained `POST /runs → agent.run → aegra.chat → GENERATION` with one Gateway call (3,624 and 3,647 total tokens). A workflow recorded five observations including `normalize_text` and `llm_review`, with one generation under the review step (74 total tokens). The model returned the input sentence unchanged. A separate approval workflow recorded three observations including `agent.approval` and required no model call.
+
+| Fault injected | Time to healthy | Verified in Langfuse and the run API |
+| --- | ---: | --- |
+| Pause Web | 6.48 s | Approval and resume completed while paused. All three observations appeared after recovery. |
+| Pause Gateway during review | 2.82 s | The same run completed with one generation. |
+| Stop Gateway until retries ended | 2.92 s | Run and review reported errors with zero generations. A new submission succeeded and the failed run stayed failed. |
+| Stop and restart Web | 12.18 s | The earlier workflow trace remained readable and a new chat trace arrived. |
+
+These single-run timings include the controlled outage, from completion of pause or stop to a successful health check. They do not establish a recovery SLA or durable buffering of telemetry.
+
+### Datastore HA and durable traces
+
+The [HA values](charts/agent/values-ha.yaml) connect FastAPI and Aegra to stable PostgreSQL and Redis writer endpoints. The optional OTel Collector uses a persistent queue per replica to retry Langfuse delivery after an outage. The kind experiment reused the application, PostgreSQL, Redis and Langfuse images and added CloudNativePG, HAProxy and the Collector. [Setup and reproduction](docs/kind-ha.md)
+
+| Fault | Measured failover | Workflow outcome |
+| --- | ---: | --- |
+| Delete PostgreSQL primary Pod with a 15 s grace period | 17.62 s | Approval, resume and SSE replay completed 6.68 s after promotion |
+| Pause client commands on the Redis primary | 5.44 s | A new workflow completed while the old writer was paused. Approval, resume and SSE replay of the waiting run took 0.24 s afterward. |
+| Stop Langfuse Web and replace both Collector Pods | 332.29 s to Web health | All three approval observations appeared under the original trace without duplicates |
+
+The kind lab measures process and Pod failures on one node. Queue durability applies to application spans accepted by the Collector while its volumes remain writable and available. Redis replication is asynchronous. [Deployment limits](docs/kind-ha.md)
 
 ## Terminal
 

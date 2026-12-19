@@ -55,7 +55,7 @@ With the shared store enabled, FastAPI updates `workbench.runs` and inserts the 
 
 With `AGENT_AEGRA_RECOVERY=1`, that transaction also stores the approval decision and a stable operation ID. An API replica holds a PostgreSQL session advisory lock while dispatching or following the run. If that replica exits, another replica can claim the operation. A unique index on the operation ID in Aegra's run config prevents duplicate runs when a dispatch is retried. A replica finds an accepted run by its operation ID, polls its state, and publishes the final checkpoint result to the product SSE journal.
 
-The recovery path uses Aegra 0.13.3 and a shared PostgreSQL database. FastAPI creates the uniqueness index at startup, so its database role needs permission to create the index on Aegra's `public.runs` table. Separate Compose tests stop FastAPI, Aegra, and Redis under controlled conditions while PostgreSQL stays available. After the Aegra worker dies, the broker-enabled worker reclaims the same run when its lease expires. Kubernetes rollout remains a deployment check. [Dependency restart test](../README.md#aegra-and-redis-restart)
+The recovery path uses Aegra 0.13.3 and a shared PostgreSQL database. FastAPI creates the uniqueness index at startup, so its database role needs permission to create the index on Aegra's `public.runs` table. Separate Compose tests stop FastAPI, Aegra, and Redis under controlled conditions while PostgreSQL stays available. After the Aegra worker dies, the broker-enabled worker reclaims the same run when its lease expires. [Dependency restart test](../README.md#aegra-and-redis-restart)
 
 [Compose restart and replica test](../README.md#fastapi-restart-and-replica-failover)
 
@@ -63,7 +63,9 @@ The recovery path uses Aegra 0.13.3 and a shared PostgreSQL database. FastAPI cr
 
 ## Kubernetes deployment target
 
-The Helm chart will deploy the web client, FastAPI, and independent workers. The Kubernetes design needs shared run and checkpoint persistence, durable job dispatch, and a stream that can reconnect through a different API replica. A deployment can claim high availability after a pod failure test shows that an in-progress or paused run can be recovered, approved once, and streamed to a reconnecting client.
+The [chart](../charts/agent/) manages FastAPI and Aegra with its workers in separate Deployments. Both have readiness probes, disruption budgets and hostname spread constraints. Aegra init containers serialize migrations using a PostgreSQL advisory lock. FastAPI waits for Aegra readiness. Web deployment is separate.
+
+The [single-node kind lab](../README.md#helm-on-kind) uses local StatefulSets with PVCs. For external storage, set `local.enabled=false` and point `connectionSecret` to a Secret in the same namespace with `DATABASE_URL` and `REDIS_URL` keys. Only template rendering was tested for external storage.
 
 ## Verification
 

@@ -32,7 +32,7 @@
 - [x] 로컬 Rust Gateway에서 Chat Completions, Responses, Messages의 도구 호출·SSE·사용량을 확인했습니다. [실측 기록](provider-measurements.md#local-langfuse-ai-gateway-and-otel)
 - [x] FastAPI·에이전트 실행 스팬을 OTLP/HTTP로 내보내고, `traceparent`로 같은 프로젝트에 모델 관측을 호출당 한 건 연결했습니다.
 - [x] 도구 실행과 파이프라인 승인 스팬을 각 실행의 트레이스에 연결했습니다. 버전을 고정한 Compose 랩에서 재현했습니다. [재현 방법](gateway-langfuse-ko.md#격리된-compose-랩)
-- [ ] Helm 배포에서 외부 Langfuse Web·Gateway 주소와 자격 증명을 설정하고 장애 복구를 검증합니다.
+- [x] Helm에서 외부 Langfuse Web·Gateway와 기존 Secret을 연결했습니다. kind에서 Qwen 대화 두 턴, 검토·승인 트레이스, Web·Gateway 중단 및 복구를 확인했습니다. [실측](../README-ko.md#kind에서-외부-langfuse-연동) · [재현](gateway-langfuse-ko.md#kind에서-외부-langfuse-연동)
 - [x] Aegra 실행 모드를 추가하고 Compose에서 ID 매핑, 승인·반려, SSE 재연결을 검증합니다. [재현 방법](../README-ko.md#실행-모드)
 - [x] FastAPI 실행 상태와 SSE revision을 PostgreSQL에 저장합니다. Compose에서 API 재시작·복제본 전환 후 승인 대기 실행 복구와 동시 승인을 검증합니다. [재현 방법](../README-ko.md#fastapi-재시작과-복제본-전환)
 - [x] FastAPI 장애 시 Aegra 전달 전, 실행 ID 저장 전, 실행 중 복구를 검증합니다. [재현 방법](../README-ko.md#승인-전달-중과-실행-중-복구)
@@ -40,14 +40,33 @@
 - [x] Next.js와 FastAPI 배포 이미지를 각각 빌드하고 웹 Compose에서 승인과 SSE 재연결을 검증합니다. [재현 방법](../README-ko.md#배포용-웹-compose)
 - [x] 새 Compose 프로젝트에서 배포 이미지와 Aegra를 연결하고 복제본 승인, SSE 재생, 의존 서비스 재시작 후 복구를 검증합니다. [재현 방법](../README-ko.md#배포용-웹과-aegra-연동)
 - [x] 별도 Langfuse Compose를 빈 볼륨에서 시작하고 배포용 API 이미지로 Gateway 세 경로와 트레이스 연결을 검증합니다. [재현 방법](gateway-langfuse-ko.md#격리된-compose-랩)
-- [ ] FastAPI 복제본 환경에서 부하 상황의 취소와 접근 권한을 검증합니다.
-- [ ] Helm 차트를 만들고 공유 영속 상태를 사용해 API 또는 워커 장애 후 복구를 검증합니다.
+- [x] FastAPI 복제본 두 대에서 부하 중 교차 취소, 사용자별 접근 제어, 담당 서버 장애 후 취소 복구를 검증했습니다. [재현 방법](#복제본-취소-검증)
+- [x] [Helm 차트](../charts/agent/)를 kind에 배포했습니다. FastAPI 2개와 Aegra 2개가 PostgreSQL과 Redis를 공유합니다. 승인 대기·실행 중 담당 Pod 종료, 재개, 취소, SSE 재연결을 [6개 시나리오](../README-ko.md#kind에서-helm-검증)로 검증했습니다. 노드 및 저장소 장애 복구는 별도 범위입니다.
+- [x] Helm에서 고가용 PostgreSQL·Redis의 쓰기 주소를 연결하고, kind에서 CloudNativePG·Sentinel 주 서버 전환 후 승인·재개와 SSE 재연결을 검증했습니다. [재현](kind-ha-ko.md)
+- [x] OTel Collector의 PVC 전송 큐를 추가했습니다. Langfuse Web 중단이 332.29초 이어지는 동안 Collector Pod 2개를 교체한 뒤, 승인 트레이스의 관측 3건을 모두 조회했습니다. [재현](kind-ha-ko.md)
 - [ ] Windows 패키징을 검증하고 macOS·Windows 빌드 및 설치형 스모크 테스트를 자동화합니다.
 - [x] `apps/ui/tui/`에 공통 HTTP API를 사용하는 Ink TUI를 추가했습니다. Typer는 스크립트와 단건 실행을 위한 직접 SDK 진입점입니다.
 - [x] OpenAI 호환과 Anthropic 호환 게이트웨이 어댑터를 추가했습니다.
 - [x] 종속성 기반 DAG To-do 미들웨어(`DagTodoMiddleware`)를 도입하고, Next.js·Vue 워크벤치와 갤러리 전반에서 공통 `진행도(Progress)` 아티팩트(DAG·점선 꺾은 화살표 리스트 뷰)와 자동 재생 제어를 재사용하도록 통합했습니다.
 - [x] OpenAI·Anthropic·Google AI(Gemini) 다중 API 공급자를 고유한 수정 가능 이름으로 앱 폴더에 영구 저장하고, 신뢰된 사설 LAN 기기 로그인 저장 및 세션 열기 시 자동 재연결을 지원합니다.
 - [x] 영구 세션 제어(인라인 이름 변경·고정·검색·삭제), SQLite·PostgreSQL 체크포인트 기반 세션 포크(원본 세션 연결 포함), 3단 응답 메타데이터(응답시간·TTFT·TPS·토큰·추론 강도)를 추가했습니다. [설계 문서](telemetry-and-checkpoints-ko.md)
+- [x] 홈, 세션, 관측성, 설정, 갤러리를 경로로 구분하고, 세션 링크를 열 때 체크포인트의 `state.messages`를 복원합니다. 기존 Orbit 사용자 데이터를 `jyje/agent`로 이전합니다.
+- [x] 추론 델타 스트리밍, 접이식 추론·도구 카드, 공급자별 모델 목록과 첫 발화 기반 자동 제목을 지원합니다. 모델·도구 스팬에 Langfuse와 OTel GenAI 속성을 기록합니다.
+- [x] 로컬 LangChain과 원격 Aegra가 [공통 실행 계약](../apps/api/fastapi/execution_runtime.py)을 사용합니다. [독립 Aegra 서버](../compose.aegra-server.yml)와 FastAPI의 `/providers/catalog`는 설정 해시를 기준으로 고정·탐색 모델을 병합하고 원격 탐색을 한 단계로 제한합니다.
+
+## 복제본 취소 검증
+
+[테스트 전용 Compose 설정](../compose.replica-test.yml)은 임시 루프백 포트와 실험용 계정 두 개를 사용합니다. [검증 스크립트](../scripts/check_replica_cancellation.py)는 체크포인트 쓰기를 잠시 막고 API 한 대를 강제 종료한 후 재시작합니다. 별도의 빈 프로젝트에서만 실행하세요.
+
+```sh
+docker compose -p agent-cancel-check -f compose.aegra.yml -f compose.replica-test.yml --profile replicas up --build -d --wait
+uv run python -m scripts.check_replica_cancellation
+docker compose -p agent-cancel-check -f compose.aegra.yml -f compose.replica-test.yml --profile replicas down -v
+```
+
+- `remote` 모드에서 PostgreSQL과 `AGENT_AEGRA_RECOVERY=1`을 함께 사용합니다. 어느 복제본이든 소유자를 확인한 뒤 현재 실행 단계의 취소 요청을 저장합니다. 담당 서버만 Aegra를 중단하고 최종 SSE 이벤트를 기록합니다. 10초 안에 확인되지 않으면 API는 `503`과 `Retry-After`를 반환하며 취소 요청은 유지됩니다.
+- 실행 중 8건과 대기열 4건에 반대편 복제본으로 취소를 두 번씩 요청합니다. Aegra 실행 8건의 중단, 대기열 4건의 미실행, 두 API의 연속된 SSE 기록과 단일 종료 이벤트를 확인합니다.
+- 인증 누락·오류는 `401`, 다른 사용자의 실행·세션 접근은 `404`입니다. 복제본 간 로그인 쿠키 폐기, 승인 대기 취소, 승인 후 담당 API가 종료되어도 중복 실행 없이 취소되는지 확인합니다.
 
 ## 기본 명령
 
