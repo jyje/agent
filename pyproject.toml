@@ -13,7 +13,14 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["agent-workbench-cli", "httpx>=0.28,<1", "pytest>=8,<10", "watchfiles>=1,<2"]
+dev = [
+    "agent-workbench-cli",
+    "httpx>=0.28,<1",
+    "pytest>=8,<10",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+    "watchfiles>=1,<2",
+]
 notebooks = ["ipykernel>=6,<8", "jupyterlab>=4,<5", "nbclient>=0.10,<1"]
 observability = ["opentelemetry-sdk>=1,<2", "opentelemetry-exporter-otlp-proto-http>=1,<2"]
 sidecar = ["pyinstaller>=6,<7"]
