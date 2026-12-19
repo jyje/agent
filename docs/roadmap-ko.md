@@ -43,7 +43,8 @@
 - [x] 별도 Langfuse Compose를 빈 볼륨에서 시작하고 배포용 API 이미지로 Gateway 세 경로와 트레이스 연결을 검증합니다. [재현 방법](gateway-langfuse-ko.md#격리된-compose-랩)
 - [ ] FastAPI 복제본 환경에서 부하 상황의 취소와 접근 권한을 검증합니다.
 - [ ] Helm 차트를 만들고 공유 영속 상태를 사용해 API 또는 워커 장애 후 복구를 검증합니다.
-- [ ] Windows 패키징을 검증하고 macOS·Windows 빌드 및 설치형 스모크 테스트를 자동화합니다.
+- [x] macOS와 Windows 데스크톱 번들을 빌드·설치·실행하는 공통 검사와, 두 OS에서 이를 실행하는 [워크플로우](../.github/workflows/desktop.yml)를 추가했습니다. macOS ARM64에서 검사를 통과했습니다. [명령](../README-ko.md#데스크톱)
+- [ ] Windows x64에서 데스크톱 워크플로우를 처음 실행해 발견한 문제를 고칩니다. 설치 파일에 서명과 공증을 적용합니다.
 - [x] `apps/ui/tui/`에 공통 HTTP API를 사용하는 Ink TUI를 추가했습니다. Typer는 스크립트와 단건 실행을 위한 직접 SDK 진입점입니다.
 - [x] OpenAI 호환과 Anthropic 호환 게이트웨이 어댑터를 추가했습니다.
 - [x] 종속성 기반 DAG To-do 미들웨어(`DagTodoMiddleware`)를 도입하고, Next.js·Vue 워크벤치와 갤러리 전반에서 공통 `진행도(Progress)` 아티팩트(DAG·점선 꺾은 화살표 리스트 뷰)와 자동 재생 제어를 재사용하도록 통합했습니다.

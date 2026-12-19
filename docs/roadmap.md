@@ -43,7 +43,8 @@ Cover each behavior where it originates. SDK tests exercise the behavior itself.
 - [x] Cold-start a separate Langfuse Compose project and verify the three Gateway routes and trace correlation from the deployment API image. [Reproduction](gateway-langfuse.md#isolated-compose-lab)
 - [ ] Verify cancellation under load and authorization across FastAPI replicas.
 - [ ] Ship the Helm chart and verify recovery through an API or worker failure, backed by shared persistent state.
-- [ ] Verify Windows packaging and add automated build and smoke checks for macOS and Windows.
+- [x] Add one build, install and launch check for the macOS and Windows desktop bundles, and a [workflow](../.github/workflows/desktop.yml) that runs it on both. The check passed on macOS ARM64. [Commands](../README.md#desktop)
+- [ ] Run the desktop workflow on Windows x64 for the first time and fix what it finds. Sign and notarize the installers.
 - [x] Add an Ink TUI under `apps/ui/tui/` as an interactive client of the shared HTTP API. Typer remains the direct SDK interface for scripting and one-shot commands.
 - [x] Add OpenAI-compatible and Anthropic-compatible gateway adapters.
 - [x] Override the to-do middleware with a dependency-aware DAG (`DagTodoMiddleware`), render the shared `Progress` artifact in DAG and dashed-elbow list views across Next.js, Vue, and Gallery, and add shared Gallery auto-play controls.

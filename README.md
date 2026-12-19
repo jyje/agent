@@ -262,6 +262,15 @@ pnpm --filter @workbench/tauri tauri dev
 pnpm --filter @workbench/tauri tauri build
 ```
 
+Check the result on the same machine. `sidecar` runs the packaged API through a FakeLLM chat, a workflow approval after a restart, and shutdown. `install` installs the DMG or NSIS bundle to a temporary folder, launches the app, waits for its local API, and checks that a forced exit leaves no process behind. Both use a temporary home folder.
+
+```sh
+uv run --group sidecar python -m scripts.check_desktop sidecar
+uv run --group sidecar python -m scripts.check_desktop install
+```
+
+The [Desktop workflow](.github/workflows/desktop.yml) runs the same steps on macOS ARM64 and Windows x64 and keeps the installers for 14 days. The installers are not signed or notarized.
+
 Tauri packages the Vue + Vite build from `apps/ui/vue/dist`, including the same shadcn-vue AI Elements used by Vue web. At launch, the frontend invokes the Rust `local_api` command, which starts the bundled FastAPI sidecar and returns its loopback port and per-launch token. Vue web uses the shared API through `/api`. macOS ARM64 bundling and sidecar startup have been verified. Windows packaging remains unverified. [Tauri Vite integration](https://v2.tauri.app/start/frontend/vite/)
 
 ## Development

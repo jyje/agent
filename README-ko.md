@@ -262,6 +262,15 @@ pnpm --filter @workbench/tauri tauri dev
 pnpm --filter @workbench/tauri tauri build
 ```
 
+빌드한 기기에서 결과를 검사합니다. `sidecar`는 패키징된 API로 FakeLLM 대화, 재시작 후 워크플로우 승인, 종료를 확인합니다. `install`은 DMG 또는 NSIS 번들을 임시 폴더에 설치하고 앱을 실행해 로컬 API가 뜨는지, 강제 종료 후 남는 프로세스가 없는지 확인합니다. 두 검사 모두 임시 홈 폴더를 사용합니다.
+
+```sh
+uv run --group sidecar python -m scripts.check_desktop sidecar
+uv run --group sidecar python -m scripts.check_desktop install
+```
+
+[Desktop 워크플로우](.github/workflows/desktop.yml)는 macOS ARM64와 Windows x64에서 같은 절차를 실행하고 설치 파일을 14일간 보관합니다. 설치 파일에는 서명과 공증이 없습니다.
+
 Tauri는 Vue 웹과 동일한 shadcn-vue AI Elements를 포함한 Vue + Vite 빌드 `apps/ui/vue/dist`를 번들링합니다. 앱이 시작되면 Vue가 Rust의 `local_api`를 호출합니다. 이 명령은 내장 FastAPI 사이드카를 띄우고 루프백 포트와 실행별 토큰을 반환합니다. Vue 웹은 `/api`를 통해 공용 API에 연결됩니다. macOS ARM64 번들링과 사이드카 시작을 검증했습니다. Windows 패키징은 추가 검증이 필요합니다. [Tauri Vite 연동](https://v2.tauri.app/start/frontend/vite/)
 
 ## 개발

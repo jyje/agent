@@ -16,7 +16,7 @@ dependencies = [
 dev = ["agent-workbench-cli", "httpx>=0.28,<1", "pytest>=8,<10", "watchfiles>=1,<2"]
 notebooks = ["ipykernel>=6,<8", "jupyterlab>=4,<5", "nbclient>=0.10,<1"]
 observability = ["opentelemetry-sdk>=1,<2", "opentelemetry-exporter-otlp-proto-http>=1,<2"]
-sidecar = ["pyinstaller>=6,<7"]
+sidecar = ["psutil>=7,<8", "pyinstaller>=6,<7"]
 
 [tool.uv]
 package = false
