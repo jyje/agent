@@ -26,7 +26,8 @@
 - [x] 로컬 Codex 기기 로그인을 저장하고 Next.js와 Vue에서 새로고침 후 선택한 모델 권한을 다시 확인합니다. 연결할 때 추론은 실행하지 않습니다.
 - [x] 관측성 패널에서 세션별 트레이스, 계층형 스팬, 모델 호출과 사용자 평가를 확인합니다. 실행 중인 트레이스를 자동으로 갱신합니다.
 - [x] 직접 모드에서 API 재시작 후에도 대화, 승인 대기 상태와 관측 기록을 복구하고 사용자별 접근을 분리합니다.
-- [ ] GitHub Copilot 기기 로그인과 실제 추론을 검증합니다. 현재는 Codex만 활성화해 검증합니다.
+- [x] GitHub Copilot 기기 로그인, 저장된 로그인 복원, 모델 목록을 검증했습니다. SDK와 맞지 않는 Copilot CLI는 연결할 때 안내합니다.
+- [x] 고정된 SDK에 맞는 런타임으로 GitHub Copilot 실제 추론, 도구 호출, 워크플로우 승인을 검증했습니다. [실측 결과](provider-measurements.md#github-copilot-device-login)
 - [ ] NVIDIA NIM, OpenRouter, OpenAI API를 자격 증명과 실제 모델로 검증합니다.
 - [x] Langfuse Rust Gateway의 API 범위와 OTLP 연동 시나리오를 정리했습니다. [Gateway 시나리오](gateway-langfuse-ko.md)
 - [x] 로컬 Rust Gateway에서 Chat Completions, Responses, Messages의 도구 호출·SSE·사용량을 확인했습니다. [실측 기록](provider-measurements.md#local-langfuse-ai-gateway-and-otel)

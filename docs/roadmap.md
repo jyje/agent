@@ -26,7 +26,8 @@ Cover each behavior where it originates. SDK tests exercise the behavior itself.
 - [x] Persist local Codex device login and check access to the selected model again on tab reload in Next.js and Vue. Reconnecting starts no inference.
 - [x] Display session traces, nested spans, model calls and feedback in Observability. Refresh the selected running trace automatically.
 - [x] Restore conversations, pending approvals and observations after a direct-mode API restart with per-user access controls.
-- [ ] Verify GitHub Copilot device login and live inference. Current testing uses Codex alone.
+- [x] Verify GitHub Copilot device login, its saved login and model list. Report a Copilot CLI that does not match the SDK when connecting.
+- [x] Verify live GitHub Copilot inference, tool calls and workflow approval with the runtime built for the pinned SDK. [Measurements](provider-measurements.md#github-copilot-device-login)
 - [ ] Verify live NVIDIA NIM, OpenRouter and OpenAI API calls with credentials.
 - [x] Research the Langfuse Rust Gateway API and document the OTLP integration scenario. [Gateway scenario](gateway-langfuse.md)
 - [x] Verify tool calls, SSE, and usage through the local Rust Gateway for Chat Completions, Responses, and Messages. [Measurements](provider-measurements.md#local-langfuse-ai-gateway-and-otel)
