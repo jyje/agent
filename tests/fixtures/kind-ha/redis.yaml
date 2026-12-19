@@ -1,0 +1,167 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-ha
+data:
+  redis.sh: |
+    set -eu
+    if [ ! -s /data/redis.conf ]; then
+      printf 'bind 0.0.0.0\nprotected-mode no\nappendonly yes\nmin-replicas-to-write 1\nmin-replicas-max-lag 3\ndir /data\n' > /data/redis.conf
+      if [ "$HOSTNAME" != redis-ha-0 ]; then
+        echo 'replicaof redis-ha-0.redis-ha 6379' >> /data/redis.conf
+      fi
+    fi
+    exec redis-server /data/redis.conf
+  sentinel.sh: |
+    set -eu
+    if [ ! -s /data/sentinel.conf ]; then
+      cat > /data/sentinel.conf <<'CONFIG'
+    bind 0.0.0.0
+    protected-mode no
+    port 26379
+    sentinel resolve-hostnames yes
+    sentinel announce-hostnames yes
+    sentinel monitor primary redis-ha-0.redis-ha 6379 2
+    sentinel down-after-milliseconds primary 3000
+    sentinel failover-timeout primary 15000
+    CONFIG
+    fi
+    exec redis-server /data/sentinel.conf --sentinel
+  haproxy.cfg: |
+    defaults
+      mode tcp
+      timeout connect 2s
+      timeout client 60s
+      timeout server 60s
+    resolvers kubernetes
+      parse-resolv-conf
+      hold valid 1s
+    frontend redis
+      bind :6379
+      default_backend writer
+    backend writer
+      option tcp-check
+      tcp-check send "INFO replication\r\n"
+      tcp-check expect string role:master
+      default-server inter 500ms fall 2 rise 2 resolvers kubernetes init-addr last,libc,none on-marked-down shutdown-sessions
+      server redis0 redis-ha-0.redis-ha.agent-ha.svc.cluster.local:6379 check
+      server redis1 redis-ha-1.redis-ha.agent-ha.svc.cluster.local:6379 check
+      server redis2 redis-ha-2.redis-ha.agent-ha.svc.cluster.local:6379 check
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-ha
+spec:
+  clusterIP: None
+  selector: {app: redis-ha}
+  ports:
+    - {port: 6379}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-ha
+spec:
+  serviceName: redis-ha
+  replicas: 3
+  selector:
+    matchLabels: {app: redis-ha}
+  template:
+    metadata:
+      labels: {app: redis-ha}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          imagePullPolicy: Never
+          command: [sh, /config/redis.sh]
+          ports:
+            - {containerPort: 6379}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: config
+          configMap: {name: redis-ha}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 256Mi}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-sentinel
+spec:
+  serviceName: redis-sentinel
+  replicas: 3
+  selector:
+    matchLabels: {app: redis-sentinel}
+  template:
+    metadata:
+      labels: {app: redis-sentinel}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: sentinel
+          image: redis:7-alpine
+          imagePullPolicy: Never
+          command: [sh, /config/sentinel.sh]
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: config
+          configMap: {name: redis-ha}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-sentinel
+spec:
+  clusterIP: None
+  selector: {app: redis-sentinel}
+  ports:
+    - {port: 26379}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-writer
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: redis-writer}
+  template:
+    metadata:
+      labels: {app: redis-writer}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: haproxy
+          image: haproxy:3.2-alpine
+          imagePullPolicy: Never
+          volumeMounts:
+            - {name: config, mountPath: /usr/local/etc/haproxy, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: redis-ha}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-writer
+spec:
+  selector: {app: redis-writer}
+  ports:
+    - {port: 6379}

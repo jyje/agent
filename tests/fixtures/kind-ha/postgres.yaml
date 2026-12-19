@@ -1,0 +1,21 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: agent-ha-pg
+spec:
+  instances: 3
+  imageName: jyje-agent-postgres:18.0
+  imagePullPolicy: Never
+  postgresUID: 999
+  postgresGID: 999
+  storage:
+    size: 1Gi
+  bootstrap:
+    initdb:
+      database: aegra
+      owner: aegra
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
