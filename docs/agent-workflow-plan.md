@@ -1,6 +1,6 @@
 # Agent task dependencies
 
-Agent Orbit snapshots carry task progress and a versioned dependency plan. The public Python models live in `agent_workbench_core.workflow_plan` and use Pydantic data. Adapter and transport code live outside that module.
+jyje/agent snapshots carry task progress and a versioned dependency plan. The public Python models live in `agent_workbench_core.workflow_plan` and use Pydantic data. Adapter and transport code live outside that module.
 
 - `WorkflowTask` contains a caller-assigned UUID, content, and progress. Keep the same UUID through renames, reordering, and progress updates.
 - `WorkflowPlan` contains task IDs, dependency edges, and `plan_revision`. An edge from A to B means B depends on A. The revision advances when task membership or dependencies change. Progress and title changes with stable IDs keep the plan revision.

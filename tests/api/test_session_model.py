@@ -37,7 +37,7 @@ def test_session_openai_stream_uses_temporary_key_without_recording_it(monkeypat
 
     async def verify():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            headers = {"X-Orbit-Provider": "openai", "X-Orbit-Key": key}
+            headers = {"X-Agent-Provider": "openai", "X-Agent-Key": key}
             created = await client.post("/runs", headers=headers, json={"kind": "chat", "prompt": "Hello"})
             assert created.status_code == 202
             run_id = created.json()["id"]
@@ -50,7 +50,7 @@ def test_session_openai_stream_uses_temporary_key_without_recording_it(monkeypat
             assert len(requests) == 1
 
             assert runs[UUID(run_id)].model is None
-            missing = await client.post("/runs", headers={"X-Orbit-Provider": "openai"},
+            missing = await client.post("/runs", headers={"X-Agent-Provider": "openai"},
                                         json={"kind": "chat", "prompt": "Hello"})
             assert missing.status_code == 422
 
@@ -59,7 +59,7 @@ def test_session_openai_stream_uses_temporary_key_without_recording_it(monkeypat
 
 def test_fake_review_stream_reports_running_and_joined_output():
     async def verify():
-        headers = {"X-Orbit-Provider": "fake"}
+        headers = {"X-Agent-Provider": "fake"}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             created = await client.post("/runs", headers=headers, json={
                 "kind": "chat", "prompt": "Plan and run an AI review: Verify the launch.",
@@ -139,7 +139,7 @@ def test_openai_tool_plan_stops_for_approval_then_uses_the_same_provider(monkeyp
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     async def verify():
-        headers = {"X-Orbit-Provider": "openai", "X-Orbit-Key": key}
+        headers = {"X-Agent-Provider": "openai", "X-Agent-Key": key}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             created = await client.post("/runs", headers=headers, json={
                 "kind": "chat", "prompt": "Plan and run an AI review: Verify the launch.",

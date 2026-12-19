@@ -55,12 +55,13 @@ from apps.api.fastapi.auth import (
     configured_tokens,
     ensure_browser_principal,
     match_configured_token,
+    read_session_cookie,
     require_principal,
     resolve_principal,
     set_session_cookie,
     token_digest,
 )
-from apps.api.fastapi.device_store import LOCAL_ORIGINS
+from apps.api.fastapi.device_store import LOCAL_ORIGINS, agent_header
 from apps.api.fastapi.observability import (
     ToolSpans,
     default_tracer,
@@ -565,7 +566,7 @@ async def login_session(body: AuthLogin, request: Request, response: Response) -
 
 @app.post("/auth/logout")
 async def logout_session(request: Request, response: Response) -> AuthState:
-    cookie = request.cookies.get(SESSION_COOKIE, "").strip()
+    cookie = read_session_cookie(request)
     if cookie and store is not None:
         await store.delete_user_session(token_digest(cookie))
     clear_session_cookie(response, request)
@@ -1113,7 +1114,7 @@ async def create_run(request: CreateRun, http_request: Request) -> Snapshot:
     tracer = getattr(app.state, "tracer", default_tracer)
     parent = extract(http_request.headers, context=Context())
     with tracer.start_as_current_span("POST /runs", context=parent, kind=trace.SpanKind.SERVER):
-        provider = http_request.headers.get("x-orbit-provider")
+        provider = agent_header(http_request, "provider") or None
         if provider == "none" and (
             request.kind != "pipeline"
             or (
@@ -1129,7 +1130,7 @@ async def create_run(request: CreateRun, http_request: Request) -> Snapshot:
             request,
             selected_model(http_request, bool(aegra), principal.owner),
             provider,
-            effort=http_request.headers.get("x-orbit-effort", "").strip() or None,
+            effort=agent_header(http_request, "effort").strip() or None,
             owner=principal.owner,
         )
 
@@ -1411,7 +1412,7 @@ async def resume(run_id: UUID, decision: Decision, http_request: Request) -> Sna
         model = selected_model(http_request, bool(aegra), principal.owner)
         if (
             model_label(model) != run.snapshot.model_label
-            or http_request.headers.get("x-orbit-provider") != run.snapshot.provider
+            or (agent_header(http_request, "provider") or None) != run.snapshot.provider
         ):
             raise HTTPException(
                 409, "Choose the original model in Model settings before approving."

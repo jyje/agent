@@ -84,7 +84,7 @@ pub fn run() {
         .manage(Sidecar::default())
         .invoke_handler(tauri::generate_handler![local_api])
         .build(tauri::generate_context!())
-        .expect("Failed to initialize Agent Orbit")
+        .expect("Failed to initialize jyje/agent")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 let state = app.state::<Sidecar>();

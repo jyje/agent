@@ -12,10 +12,10 @@ RUN uv sync --locked --no-dev --no-editable --group observability
 
 FROM python:3.13-slim AS runtime
 WORKDIR /app
-ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 AGENT_STATE_PATH=/var/lib/agent-orbit/state.sqlite3
+ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 AGENT_STATE_PATH=/var/lib/jyje-agent/state.sqlite3
 COPY --from=build /app/.venv /app/.venv
 COPY apps/api/fastapi apps/api/fastapi
-RUN mkdir -p /var/lib/agent-orbit && chown 10001:10001 /var/lib/agent-orbit && chmod 0700 /var/lib/agent-orbit
+RUN mkdir -p /var/lib/jyje-agent && chown 10001:10001 /var/lib/jyje-agent && chmod 0700 /var/lib/jyje-agent
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn", "apps.api.fastapi.main:app", "--host", "0.0.0.0", "--port", "8000"]

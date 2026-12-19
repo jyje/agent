@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException, Request, Response
 
-SESSION_COOKIE = "orbit_session"
+SESSION_COOKIE = "agent_session"
+LEGACY_SESSION_COOKIE = "orbit_session"
 SESSION_MAX_AGE = 60 * 60 * 24 * 90
 _COOKIE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 _SAFE_USER = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -85,6 +86,13 @@ def is_secure_request(request: Request) -> bool:
     return request.url.scheme == "https" or proto == "https"
 
 
+def read_session_cookie(request: Request) -> str:
+    return (
+        request.cookies.get(SESSION_COOKIE, "").strip()
+        or request.cookies.get(LEGACY_SESSION_COOKIE, "").strip()
+    )
+
+
 def set_session_cookie(response: Response, request: Request, raw_token: str) -> None:
     response.set_cookie(
         key=SESSION_COOKIE,
@@ -95,16 +103,25 @@ def set_session_cookie(response: Response, request: Request, raw_token: str) -> 
         secure=is_secure_request(request),
         path="/",
     )
+    if request.cookies.get(LEGACY_SESSION_COOKIE):
+        response.delete_cookie(
+            key=LEGACY_SESSION_COOKIE,
+            httponly=True,
+            samesite="lax",
+            secure=is_secure_request(request),
+            path="/",
+        )
 
 
 def clear_session_cookie(response: Response, request: Request) -> None:
-    response.delete_cookie(
-        key=SESSION_COOKIE,
-        httponly=True,
-        samesite="lax",
-        secure=is_secure_request(request),
-        path="/",
-    )
+    for cookie_name in (SESSION_COOKIE, LEGACY_SESSION_COOKIE):
+        response.delete_cookie(
+            key=cookie_name,
+            httponly=True,
+            samesite="lax",
+            secure=is_secure_request(request),
+            path="/",
+        )
 
 
 async def resolve_principal(request: Request, store) -> Principal:
@@ -113,7 +130,7 @@ async def resolve_principal(request: Request, store) -> Principal:
 
     tokens = configured_tokens()
     bearer = bearer_token(request)
-    cookie = request.cookies.get(SESSION_COOKIE, "").strip()
+    cookie = read_session_cookie(request)
 
     if tokens:
         if bearer is not None:
@@ -153,6 +170,11 @@ def ensure_browser_principal(
     request: Request, response: Response, principal: Principal
 ) -> Principal:
     """Assign an isolated HttpOnly cookie principal to unauthenticated browser sessions."""
+    if not principal.auth_required and not request.cookies.get(SESSION_COOKIE):
+        legacy = request.cookies.get(LEGACY_SESSION_COOKIE, "").strip()
+        if legacy and _COOKIE_PATTERN.fullmatch(legacy):
+            set_session_cookie(response, request, legacy)
+            return principal
     if principal.auth_required or principal.owner != "default":
         return principal
     raw = secrets.token_urlsafe(32)

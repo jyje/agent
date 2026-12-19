@@ -1,6 +1,6 @@
 <div align="center">
 
-# Agent Orbit
+# jyje/agent
 
 <img src="packages/design-tokens/jyje.png" width="112" height="112" alt="jyje 로고" />
 
@@ -115,7 +115,7 @@ pnpm dev
 | Vue | [localhost:1420](http://localhost:1420) |
 | FastAPI OpenAPI 문서 | [127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) |
 
-**Workflow**에서는 초안 생성, 사람의 검토, 결과 반환 단계를 확인할 수 있습니다. **Try text cleanup**으로 예제를 채우고 제출한 뒤 **Approve** 또는 **Reject**를 선택합니다. **Deep Agents**에서는 **Count words**로 스트리밍 응답과 도구 호출을 확인할 수 있습니다. 개발용 API의 기본 모델은 FakeLLM입니다. 다른 공급자를 사용하려면 실행 전에 `LLM_PROVIDER`를 설정합니다. 직접 실행 모드는 대화, 승인 대기 상태, 관측 기록을 SQLite(`~/.jyje/agent-orbit/state.sqlite3` 또는 `AGENT_STATE_PATH`)에 저장해 FastAPI 재시작 후에도 복구합니다. [LLM 공급자 가이드](docs/providers-ko.md)
+**Workflow**에서는 초안 생성, 사람의 검토, 결과 반환 단계를 확인할 수 있습니다. **Try text cleanup**으로 예제를 채우고 제출한 뒤 **Approve** 또는 **Reject**를 선택합니다. **Deep Agents**에서는 **Count words**로 스트리밍 응답과 도구 호출을 확인할 수 있습니다. 개발용 API의 기본 모델은 FakeLLM입니다. 다른 공급자를 사용하려면 실행 전에 `LLM_PROVIDER`를 설정합니다. 직접 실행 모드는 대화, 승인 대기 상태, 관측 기록을 SQLite(`~/.jyje/agent/state.sqlite3` 또는 `AGENT_STATE_PATH`)에 저장해 FastAPI 재시작 후에도 복구합니다. [LLM 공급자 가이드](docs/providers-ko.md)
 
 ### 개인 모델 설정
 
@@ -132,11 +132,11 @@ pnpm dev
 | GitHub Copilot | 로컬에서는 API 호스트에 GitHub Copilot CLI를 설치하면 별도 임시 홈에서 기기 로그인을 시작합니다. 공유 키체인을 사용하지 않으며, 로컬 API의 전용 경로에 CLI 인증 상태를 보존합니다. 자체 앱을 사용하려면 [기기 로그인을 활성화한 OAuth 앱](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)의 ID를 API 환경 변수 `GITHUB_COPILOT_CLIENT_ID`에 지정합니다. Copilot 권한이 있는 계정으로 로그인하면 SDK에서 정책상 허용된 모델을 가져옵니다. |
 | 서버 기본값 | 호스트 설정을 사용합니다. Aegra는 원격 서버에서 모델을 관리합니다. 갤러리는 별도 서버 설정을 사용합니다. |
 
-신뢰할 수 있는 API와 localhost 또는 HTTPS에서 계정을 연결하세요. `AGENT_USER_TOKENS`(`alice=token1,bob=token2` 또는 JSON)나 `AGENT_API_TOKEN`을 설정하면 웹·TUI·API 전반에서 사용자별 인증을 강제하며, 로그에서 `X-Orbit-Key`를 제외하세요. 별도 토큰 설정이 없을 때도 브라우저마다 격리된 `HttpOnly` 세션 쿠키를 발급해 다른 브라우저나 기기에서 실행·승인·관측 기록에 접근할 수 없습니다. 체크를 해제하거나 새로고침하면 브라우저의 공급자 인증 정보가 지워집니다. API의 기기 연결은 승인 후 최대 한 시간 유지됩니다. 이 기능은 직접 모드의 단일 API 워커에서 사용하세요. CLI 어댑터는 구조화된 응답을 반환하고 도구 실행은 Orbit에 요청합니다. 실제 모델은 계획 생성과 승인 후 실행 모두 비용이 발생할 수 있습니다.
+신뢰할 수 있는 API와 localhost 또는 HTTPS에서 계정을 연결하세요. `AGENT_USER_TOKENS`(`alice=token1,bob=token2` 또는 JSON)나 `AGENT_API_TOKEN`을 설정하면 웹·TUI·API 전반에서 사용자별 인증을 강제하며, 로그에서 `X-Agent-Key`를 제외하세요. 별도 토큰 설정이 없을 때도 브라우저마다 격리된 `HttpOnly` 세션 쿠키를 발급해 다른 브라우저나 기기에서 실행·승인·관측 기록에 접근할 수 없습니다. 체크를 해제하거나 새로고침하면 브라우저의 공급자 인증 정보가 지워집니다. API의 기기 연결은 승인 후 최대 한 시간 유지됩니다. 이 기능은 직접 모드의 단일 API 워커에서 사용하세요. CLI 어댑터는 구조화된 응답을 반환하고 도구 실행은 Agent에 요청합니다. 실제 모델은 계획 생성과 승인 후 실행 모두 비용이 발생할 수 있습니다.
 
 **WireGuard로 휴대폰에서 디버깅**할 때는 브라우저로 사설 IPv4 주소를 열고 **설정 → 이 사설 주소에서 모델 사용 허용**을 켭니다. 표시된 주소와 포트가 맞는지 확인하고 Codex에서 기기 로그인을 진행하세요. 이 옵션은 현재 탭과 주소에만 적용됩니다. 휴대폰은 Mac에 저장한 로그인을 읽지 않으며 새로고침 후 다시 로그인해야 합니다. HTTP는 자체 암호화가 없고 앱은 VPN 연결 여부를 감지하지 않습니다. 기기에서 서버까지 신뢰할 수 있는 경로에서만 사용하세요. 옵션을 끄면 임시 연결을 해제합니다.
 
-기기 코드 또는 복사 아이콘을 누르면 코드가 복사됩니다. 로컬 개발 환경에서 localhost 또는 127.0.0.1의 1420/3000 포트와 루프백 API 8000 포트를 사용할 때 API 호스트의 `~/.jyje/agent-orbit/auth/{codex,copilot}`에 기기 로그인을 보존합니다. 평문 인증 정보와 Copilot CLI 상태가 포함될 수 있으므로 버전 관리와 백업에서 제외하세요. 체크 해제 시 브라우저 연결을 끊고 파일은 유지합니다. 다시 체크하면 기존 인증을 불러옵니다. 인증을 완전히 제거하려면 연결 해제 후 해당 공급자 디렉터리를 지우고 공급자에서 접근 권한을 철회하세요. 원격 배포에서는 임시 인증을 사용합니다.
+기기 코드 또는 복사 아이콘을 누르면 코드가 복사됩니다. 로컬 개발 환경에서 localhost 또는 127.0.0.1의 1420/3000 포트와 루프백 API 8000 포트를 사용할 때 API 호스트의 `~/.jyje/agent/auth/{codex,copilot}`에 기기 로그인을 보존합니다. 평문 인증 정보와 Copilot CLI 상태가 포함될 수 있으므로 버전 관리와 백업에서 제외하세요. 체크 해제 시 브라우저 연결을 끊고 파일은 유지합니다. 다시 체크하면 기존 인증을 불러옵니다. 인증을 완전히 제거하려면 연결 해제 후 해당 공급자 디렉터리를 지우고 공급자에서 접근 권한을 철회하세요. 원격 배포에서는 임시 인증을 사용합니다.
 
 로컬 직접 모드에서 입력창의 Codex 모델을 선택하면 현재 탭의 `sessionStorage`에 모델 ID만 기록합니다. 새로고침할 때 저장된 기기 인증으로 모델 목록을 다시 조회합니다. 같은 모델의 사용 권한이 확인되어야 전송과 승인이 가능합니다. 모델을 바꾸거나 Codex를 해제하면 이 탭의 선택 기록을 지웁니다. 새로고침으로 추론을 시작하거나 기존 요청을 다시 제출하지 않습니다.
 

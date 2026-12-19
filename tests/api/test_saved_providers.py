@@ -98,7 +98,7 @@ def test_saved_providers_crud_uniqueness_and_discovery(monkeypatch, tmp_path):
             raw = json.loads(saved_path.read_text(encoding="utf-8"))
             assert len(raw) == 3
 
-            # Discover models using saved keys without sending X-Orbit-Key.
+            # Discover models using saved keys without sending X-Agent-Key.
             o_models = (await api.post(f"/providers/saved/{openai_body['id']}/models")).json()
             assert o_models == {"gpt-5-mini": "gpt-5-mini"}
 
@@ -120,11 +120,11 @@ def test_saved_providers_crud_uniqueness_and_discovery(monkeypatch, tmp_path):
             assert renamed.status_code == 200
             assert renamed.json()["name"] == "Gemini Personal"
 
-            # selected_model resolves saved Gemini provider without X-Orbit-Key header.
+            # selected_model resolves saved Gemini provider without X-Agent-Key header.
             req = httpx.Request(
                 "POST",
                 "http://test/runs",
-                headers={"x-orbit-provider": gemini_id, "x-orbit-model": "gemini-2.5-flash"},
+                headers={"x-agent-provider": gemini_id, "x-agent-model": "gemini-2.5-flash"},
             )
             chat_model = models.selected_model(req, False)
             assert models.model_label(chat_model) == "gemini-2.5-flash"

@@ -43,7 +43,7 @@ The pipeline prepares a draft, pauses at a LangGraph interrupt, and resumes with
 
 ## Local state
 
-Next.js and Vue web share a user's runs on the same browser origin via an `HttpOnly` `orbit_session` cookie, while isolating separate browsers, devices, and configured users (`AGENT_USER_TOKENS` or `AGENT_API_TOKEN`). Tauri starts a separate API process authenticated with its per-launch sidecar token. Direct mode persists run snapshots, SSE revisions, LangGraph checkpoints, redacted spans, and ratings in SQLite (`~/.jyje/agent-orbit/state.sqlite3` by default, or `AGENT_STATE_PATH`). On startup, interrupted in-flight runs are marked failed while pending approvals and conversation checkpoints remain resumable. Aegra mode uses in-memory run snapshots unless `AGENT_RUN_DATABASE_URL` is set. Chat requires a configured model provider and network access with the default model.
+Next.js and Vue web share a user's runs on the same browser origin via an `HttpOnly` `agent_session` cookie, while isolating separate browsers, devices, and configured users (`AGENT_USER_TOKENS` or `AGENT_API_TOKEN`). Tauri starts a separate API process authenticated with its per-launch sidecar token. Direct mode persists run snapshots, SSE revisions, LangGraph checkpoints, redacted spans, and ratings in SQLite (`~/.jyje/agent/state.sqlite3` by default, or `AGENT_STATE_PATH`). On startup, interrupted in-flight runs are marked failed while pending approvals and conversation checkpoints remain resumable. Aegra mode uses in-memory run snapshots unless `AGENT_RUN_DATABASE_URL` is set. Chat requires a configured model provider and network access with the default model.
 
 ## Aegra execution
 

@@ -57,7 +57,7 @@ def make_chat_model(*, provider: str | None = None, model: str | None = None) ->
     legacy_model = suffix if legacy_provider == selected else legacy if not legacy_provider else ""
     name = (model or os.getenv("LLM_MODEL") or legacy_model or DEFAULT_MODELS[selected]).strip()
     if selected == "fake":
-        return FakeLLM(latency=float(os.getenv("ORBIT_FAKE_LATENCY", "0.6")))
+        return FakeLLM(latency=float(os.getenv("AGENT_FAKE_LATENCY") or os.getenv("ORBIT_FAKE_LATENCY", "0.6")))
     if not name:
         raise ProviderConfigurationError("Set LLM_MODEL to a model or deployment name.")
 

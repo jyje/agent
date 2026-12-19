@@ -1,6 +1,6 @@
 <div align="center">
 
-# Agent Orbit
+# jyje/agent
 
 <img src="packages/design-tokens/jyje.png" width="112" height="112" alt="jyje logo" />
 
@@ -115,7 +115,7 @@ pnpm dev
 | Vue | [localhost:1420](http://localhost:1420) |
 | FastAPI OpenAPI docs | [127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) |
 
-Select **Workflow** to see draft preparation, human review, and the result as separate stages. Choose **Try text cleanup**, submit the example, then select **Approve** or **Reject**. In **Deep Agents**, choose **Count words** to try a streamed conversation with a tool call. The development API defaults to FakeLLM. Set `LLM_PROVIDER` before starting the API to select another provider. Direct mode persists conversations, pending approvals, and observations in SQLite (`~/.jyje/agent-orbit/state.sqlite3` or `AGENT_STATE_PATH`) across FastAPI restarts. [LLM provider guide](docs/providers.md)
+Select **Workflow** to see draft preparation, human review, and the result as separate stages. Choose **Try text cleanup**, submit the example, then select **Approve** or **Reject**. In **Deep Agents**, choose **Count words** to try a streamed conversation with a tool call. The development API defaults to FakeLLM. Set `LLM_PROVIDER` before starting the API to select another provider. Direct mode persists conversations, pending approvals, and observations in SQLite (`~/.jyje/agent/state.sqlite3` or `AGENT_STATE_PATH`) across FastAPI restarts. [LLM provider guide](docs/providers.md)
 
 ### Personal model settings
 
@@ -129,14 +129,14 @@ Open **Settings** in the sidebar of [Next.js](http://localhost:3000) or [Vue](ht
 | No LLM | Workflow only. Draft, checks and approval run without a generated progress summary. |
 | OpenAI / NVIDIA NIM | Enter temporary keys separately. The API requests each provider's `/v1/models` and filters out known non-chat models. Listing does not guarantee tool support, quota or inference access. |
 | Codex | Install the Codex CLI on the API host. Approve the code at the [OpenAI device login](https://developers.openai.com/codex/auth/). The app server runs in an isolated home and supplies the model list. |
-| GitHub Copilot | For local use, install the GitHub Copilot CLI on the API host. Orbit starts device login with a private temporary Copilot home and disables the shared keychain. The local API keeps CLI login state in a private directory. To use your own app instead, set `GITHUB_COPILOT_CLIENT_ID` on the API to your [device-enabled OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps). Sign in with a Copilot-enabled account. The Copilot SDK lists models allowed by policy. |
+| GitHub Copilot | For local use, install the GitHub Copilot CLI on the API host. Agent starts device login with a private temporary Copilot home and disables the shared keychain. The local API keeps CLI login state in a private directory. To use your own app instead, set `GITHUB_COPILOT_CLIENT_ID` on the API to your [device-enabled OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps). Sign in with a Copilot-enabled account. The Copilot SDK lists models allowed by policy. |
 | Server default | Use the host configuration. Aegra manages model selection remotely. Gallery uses its own server configuration. |
 
-Use a trusted API and localhost or HTTPS for credentials. Set `AGENT_USER_TOKENS` (`alice=token1,bob=token2` or JSON) or `AGENT_API_TOKEN` to require per-user authentication across Web, TUI, and API calls, and redact `X-Orbit-Key` in logs. Without configured tokens, each browser receives an isolated `HttpOnly` session cookie so separate browsers and devices cannot inspect or approve one another's runs. Unchecking a provider or reloading clears its browser credentials. The API keeps device sessions for up to one hour after authorization. Use a single direct API worker for these sessions. The CLI adapters return structured replies and request tools through Orbit. Live calls can incur charges during planning and after approval.
+Use a trusted API and localhost or HTTPS for credentials. Set `AGENT_USER_TOKENS` (`alice=token1,bob=token2` or JSON) or `AGENT_API_TOKEN` to require per-user authentication across Web, TUI, and API calls, and redact `X-Agent-Key` in logs. Without configured tokens, each browser receives an isolated `HttpOnly` session cookie so separate browsers and devices cannot inspect or approve one another's runs. Unchecking a provider or reloading clears its browser credentials. The API keeps device sessions for up to one hour after authorization. Use a single direct API worker for these sessions. The CLI adapters return structured replies and request tools through Agent. Live calls can incur charges during planning and after approval.
 
 **Debugging from a phone over WireGuard**. Open the private IPv4 address, check the host and port under **Settings**, then enable **Allow models on this private address** and start Codex device login. This opt-in applies to this tab and origin. Your phone signs in separately from the saved desktop login and needs a fresh login after reload. HTTP has no transport encryption of its own. The app cannot detect VPN coverage. Use this only on a trusted path from the device to the API. Turning the option off disconnects temporary providers.
 
-Device codes can be copied by clicking the code or its copy icon. In local development (localhost or 127.0.0.1 on ports 1420/3000 with a loopback API on port 8000), device logins persist under `~/.jyje/agent-orbit/auth/{codex,copilot}` on the API host. The private directories can contain plaintext credentials and Copilot CLI state. Keep them out of backups and version control. Unchecking disconnects the browser grant and keeps these files. Check again to load the saved login. To forget a device, disconnect it, remove its provider directory and revoke the grant at the provider. Hosted deployments keep the temporary flow.
+Device codes can be copied by clicking the code or its copy icon. In local development (localhost or 127.0.0.1 on ports 1420/3000 with a loopback API on port 8000), device logins persist under `~/.jyje/agent/auth/{codex,copilot}` on the API host. The private directories can contain plaintext credentials and Copilot CLI state. Keep them out of backups and version control. Unchecking disconnects the browser grant and keeps these files. Check again to load the saved login. To forget a device, disconnect it, remove its provider directory and revoke the grant at the provider. Hosted deployments keep the temporary flow.
 
 In local direct mode, selecting a Codex model in the prompt saves only its ID in this tab’s `sessionStorage`. Reloading checks the saved device login and catalog again. Sending and approving require access to the same model. Switching models or disabling Codex clears the preference. Reloading never starts inference or resubmits a request.
 

@@ -56,7 +56,7 @@ test("reload restores only the chosen local Codex model and never submits a prom
 for (const options of [{ missing: true }, { denied: true }]) {
   test("block submission when the login or the selected model is missing " + JSON.stringify(options), async () => {
     const f = fixture(options);
-    f.tab.set("orbit:codex-model:v1", "model1");
+    f.tab.set("agent:codex-model:v1", "model1");
     const api = f.open();
     await wait(650);
     assert.equal(reconnectNotice(f.state(), { unavailable: "denied", reconnectModel: "login" }),
@@ -73,7 +73,7 @@ for (const options of [{ missing: true }, { denied: true }]) {
 test("skip local credentials on managed and remote servers", async () => {
   for (const options of [{ managed: true }, { remote: true }]) {
     const f = fixture(options);
-    f.tab.set("orbit:codex-model:v1", "model1");
+    f.tab.set("agent:codex-model:v1", "model1");
     const api = f.open();
     await wait(0);
     assert.deepEqual(f.paths, ["/api/providers/default"]);
@@ -126,6 +126,7 @@ test("private HTTP addresses are always trusted and can save device grants local
 });
 
 test("persistent direct server hydrates sessions, stats, and active pending approval without starting inference", async () => {
+  // Legacy orbit:active-session:v1 key migrates automatically to agent:active-session:v1.
   const tab = new Map<string, string>([["orbit:active-session:v1", "thread-1"]]);
   const store = new Map<string, string>();
   const paths: string[] = [];
@@ -184,12 +185,13 @@ test("persistent direct server hydrates sessions, stats, and active pending appr
     { id: "1", name: "model.generate", duration_ms: 4, failed: false, inference: { model: "m", provider: "fake", input_tokens: 10, output_tokens: 5, tools: [] } },
   ] }).total_tokens, 15);
   api.reset();
+  assert.equal(tab.has("agent:active-session:v1"), false);
   assert.equal(tab.has("orbit:active-session:v1"), false);
   api.close();
 });
 
 test("opening a session by thread_id on startup waits for session hydration and overrides stale activeSession", async () => {
-  const tab = new Map<string, string>([["orbit:active-session:v1", "thread-stale"]]);
+  const tab = new Map<string, string>([["agent:active-session:v1", "thread-stale"]]);
   const paths: string[] = [];
   Object.assign(globalThis, {
     window: Object.assign(new EventTarget(), { isSecureContext: true }),

@@ -1,6 +1,6 @@
 ---
 name: gallery-design
-description: Review or build Gallery tabs and executable scenarios in the Agent Orbit. Use for Gallery layout, scenario controls, playback, real runtime events, and recording across Next.js and Vue.
+description: Review or build Gallery tabs and executable scenarios in jyje/agent. Use for Gallery layout, scenario controls, playback, real runtime events, and recording across Next.js and Vue.
 ---
 
 # Gallery design

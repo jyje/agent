@@ -38,7 +38,7 @@ def test_direct_restart_restores_conversations_approvals_and_observations(
 ):
     monkeypatch.delenv("LANGFUSE_BASE_URL", raising=False)
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
-    headers = {"x-orbit-provider": "fake"}
+    headers = {"x-agent-provider": "fake"}
 
     async def verify():
         crashed_id = uuid4()
@@ -47,7 +47,7 @@ def test_direct_restart_restores_conversations_approvals_and_observations(
             # Establish browser session principal via /sessions
             initial_sessions = (await api.get("/sessions")).raise_for_status().json()
             assert initial_sessions["sessions"] == []
-            assert "orbit_session" in api.cookies
+            assert "agent_session" in api.cookies
             cookies = dict(api.cookies)
 
             # 1. Turn 1 of a multi-turn conversation + feedback rating
@@ -85,7 +85,7 @@ def test_direct_restart_restores_conversations_approvals_and_observations(
             pipe = (
                 await api.post(
                     "/runs",
-                    headers={"x-orbit-provider": "none"},
+                    headers={"x-agent-provider": "none"},
                     json={"kind": "pipeline", "prompt": "restart   draft"},
                 )
             ).raise_for_status().json()
@@ -129,7 +129,7 @@ def test_direct_restart_restores_conversations_approvals_and_observations(
             (
                 await api.post(
                     f"{pipe_path}/resume",
-                    headers={"x-orbit-provider": "none"},
+                    headers={"x-agent-provider": "none"},
                     json={"approved": True},
                 )
             ).raise_for_status()
@@ -198,7 +198,7 @@ def test_direct_restart_restores_conversations_approvals_and_observations(
 
 
 def test_browser_sessions_isolate_runs_threads_approvals_and_observations():
-    headers = {"x-orbit-provider": "fake"}
+    headers = {"x-agent-provider": "fake"}
 
     async def verify():
         async with (
@@ -209,7 +209,7 @@ def test_browser_sessions_isolate_runs_threads_approvals_and_observations():
         ):
             await user_a.get("/sessions")
             await user_b.get("/sessions")
-            assert user_a.cookies["orbit_session"] != user_b.cookies["orbit_session"]
+            assert user_a.cookies["agent_session"] != user_b.cookies["agent_session"]
 
             created = (
                 await user_a.post(
@@ -330,7 +330,7 @@ def test_configured_user_tokens_enforce_authentication_and_grant_isolation(
             alice_run = (
                 await alice.post(
                     "/runs",
-                    headers={"x-orbit-provider": "fake"},
+                    headers={"x-agent-provider": "fake"},
                     json={"kind": "chat", "prompt": "Count words in alpha beta"},
                 )
             ).raise_for_status().json()
@@ -341,21 +341,21 @@ def test_configured_user_tokens_enforce_authentication_and_grant_isolation(
             await asyncio.sleep(0)
             assert (
                 await alice.post(
-                    "/providers/device/status", headers={"x-orbit-key": grant["handle"]}
+                    "/providers/device/status", headers={"x-agent-key": grant["handle"]}
                 )
             ).status_code == 200
             assert (
                 await bob.post(
-                    "/providers/device/status", headers={"x-orbit-key": grant["handle"]}
+                    "/providers/device/status", headers={"x-agent-key": grant["handle"]}
                 )
             ).status_code == 410
             assert (
                 await bob.post(
                     "/runs",
                     headers={
-                        "x-orbit-provider": "codex",
-                        "x-orbit-key": grant["handle"],
-                        "x-orbit-model": "codex-m1",
+                        "x-agent-provider": "codex",
+                        "x-agent-key": grant["handle"],
+                        "x-agent-model": "codex-m1",
                     },
                     json={"kind": "chat", "prompt": "steal grant"},
                 )
@@ -383,7 +383,7 @@ def test_configured_user_tokens_enforce_authentication_and_grant_isolation(
 def test_observability_overview_lists_sessions_traces_and_spans(isolated_direct_store, monkeypatch):
     monkeypatch.delenv("LANGFUSE_BASE_URL", raising=False)
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
-    headers = {"x-orbit-provider": "fake"}
+    headers = {"x-agent-provider": "fake"}
 
     async def verify():
         async with app.router.lifespan_context(app), make_client() as api:
@@ -433,7 +433,7 @@ def test_session_rename_pin_and_delete_persist(isolated_direct_store):
     async def verify():
         async with make_client() as api:
             await api.get("/sessions")
-            headers = {"x-orbit-provider": "fake"}
+            headers = {"x-agent-provider": "fake"}
             first = (
                 await api.post("/runs", headers=headers, json={"kind": "chat", "prompt": "First chat"})
             ).raise_for_status().json()
@@ -473,7 +473,7 @@ def test_run_metrics_and_checkpoint_session_fork(isolated_direct_store):
     async def verify():
         async with make_client() as api:
             await api.get("/sessions")
-            headers = {"x-orbit-provider": "fake"}
+            headers = {"x-agent-provider": "fake"}
             turn1 = (
                 await api.post("/runs", headers=headers, json={"kind": "chat", "prompt": "Count words in alpha beta"})
             ).raise_for_status().json()
@@ -551,7 +551,7 @@ def test_get_session_detail_returns_state_messages_and_enforces_access(
             first = (
                 await alice.post(
                     "/runs",
-                    headers={"x-orbit-provider": "fake"},
+                    headers={"x-agent-provider": "fake"},
                     json={"kind": "chat", "prompt": "Count words in alpha beta"},
                 )
             ).raise_for_status().json()
@@ -561,7 +561,7 @@ def test_get_session_detail_returns_state_messages_and_enforces_access(
             second = (
                 await alice.post(
                     "/runs",
-                    headers={"x-orbit-provider": "fake"},
+                    headers={"x-agent-provider": "fake"},
                     json={
                         "kind": "chat",
                         "thread_id": thread_id,
@@ -625,7 +625,7 @@ def test_reasoning_streams_incrementally_and_persists_in_session_detail(isolated
             started = (
                 await api.post(
                     "/runs",
-                    headers={"x-orbit-provider": "fake"},
+                    headers={"x-agent-provider": "fake"},
                     json={"kind": "chat", "prompt": "Think through the streaming rollout tradeoffs"},
                 )
             ).raise_for_status().json()
@@ -669,7 +669,7 @@ def test_auto_session_title_summarizes_first_utterance_and_respects_manual_renam
             started = (
                 await api.post(
                     "/runs",
-                    headers={"x-orbit-provider": "fake"},
+                    headers={"x-agent-provider": "fake"},
                     json={
                         "kind": "chat",
                         "prompt": "Count words in alpha beta. And ignore the second sentence for the title.",
@@ -707,3 +707,18 @@ def test_auto_session_title_summarizes_first_utterance_and_respects_manual_renam
             assert after[started["thread_id"]]["title"] == "Custom user title"
 
     asyncio.run(verify())
+
+
+def test_legacy_orbit_data_dir_and_cookie_migrate_cleanly(tmp_path):
+    from apps.api.fastapi.device_store import migrate_legacy_data_dir
+
+    legacy = tmp_path / "agent-orbit"
+    target = tmp_path / "agent"
+    (legacy / "auth" / "codex").mkdir(parents=True)
+    (legacy / "providers.json").write_text('{"providers": []}')
+    (legacy / "auth" / "codex" / "auth.json").write_text('{"ok": true}')
+
+    migrate_legacy_data_dir(target, legacy)
+    assert (target / "providers.json").read_text() == '{"providers": []}'
+    assert (target / "auth" / "codex" / "auth.json").read_text() == '{"ok": true}'
+    assert not legacy.exists()

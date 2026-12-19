@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from agent_workbench_core import FakeLLM, build_chat_agent
 from .auth import require_principal
 from .device_models import Codex, Copilot, DeviceModel
-from .device_store import device_directory, write_private
+from .device_store import agent_header, device_directory, write_private
 from .provider_store import (
     DEFAULT_BASE_URLS,
     ProviderType,
@@ -240,7 +240,7 @@ async def discover(
     provider: Literal["openai", "nim", "anthropic", "gemini"], request: Request
 ):
     await require_principal(request, getattr(request.app.state, "store", None))
-    key = request.headers.get("x-orbit-key", "").strip()
+    key = agent_header(request, "key").strip()
     return await _discover_models(provider, key, BASE[provider])
 
 
@@ -415,7 +415,7 @@ async def device(
 @router.post("/device/status")
 async def device_status(request: Request):
     principal = await require_principal(request, getattr(request.app.state, "store", None))
-    handle = request.headers.get("x-orbit-key")
+    handle = agent_header(request, "key") or None
     grant = grants.get(handle)
     if not grant or not check_grant_owner(grant, principal.owner):
         raise HTTPException(410, "Connection expired or denied. Sign in again.")
@@ -429,7 +429,7 @@ async def device_status(request: Request):
 @router.post("/device/disconnect")
 async def stop_device(request: Request):
     principal = await require_principal(request, getattr(request.app.state, "store", None))
-    handle = request.headers.get("x-orbit-key")
+    handle = agent_header(request, "key") or None
     grant = grants.get(handle)
     if grant and check_grant_owner(grant, principal.owner):
         await disconnect(handle)
@@ -439,9 +439,9 @@ async def stop_device(request: Request):
 def selected_model(
     request: Request, remote: bool, owner: str = "default"
 ) -> BaseChatModel | None:
-    provider = request.headers.get("x-orbit-provider")
-    key = request.headers.get("x-orbit-key", "").strip()
-    name = request.headers.get("x-orbit-model", "")
+    provider = agent_header(request, "provider") or None
+    key = agent_header(request, "key").strip()
+    name = agent_header(request, "model")
     if not provider and not key:
         return None
     if provider == "none" and not key:
@@ -479,7 +479,7 @@ def selected_model(
     name = name or (OPENAI_MODEL if resolved_provider == "openai" else "")
     if not selectable(resolved_provider, name, custom_base=custom_base):
         raise HTTPException(422, "Select a chat model.")
-    effort = request.headers.get("x-orbit-effort", "").strip()
+    effort = agent_header(request, "effort").strip()
     if effort and effort not in effort_levels(resolved_provider, name):
         raise HTTPException(422, "This model does not support that reasoning effort.")
     if resolved_provider == "anthropic":

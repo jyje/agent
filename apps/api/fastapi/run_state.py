@@ -567,15 +567,9 @@ def default_state_path() -> str | Path | None:
             return ":memory:"
         return Path(value).expanduser()
 
-    try:
-        root = Path.home() / ".jyje" / "agent-orbit"
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        return root / "state.sqlite3"
-    except OSError:
-        uid = os.getuid() if hasattr(os, "getuid") else "local"
-        fallback = Path(tempfile.gettempdir()) / f"agent-orbit-{uid}"
-        fallback.mkdir(mode=0o700, parents=True, exist_ok=True)
-        return fallback / "state.sqlite3"
+    from apps.api.fastapi.device_store import agent_data_dir
+
+    return agent_data_dir() / "state.sqlite3"
 
 
 def _json_safe(value: object) -> JsonValue:

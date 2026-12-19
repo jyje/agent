@@ -135,10 +135,10 @@ export function createClient(baseUrl: string, token?: string, initial: ModelChoi
   async function request(path: string, body?: object): Promise<Run> {
     const modelHeaders: Record<string, string> = {};
     if (choice !== "server" && (path === "/runs" || path.endsWith("/resume"))) {
-      modelHeaders["X-Orbit-Provider"] = choice;
-      if (key) modelHeaders["X-Orbit-Key"] = key;
-      if (model) modelHeaders["X-Orbit-Model"] = model;
-      if (effort) modelHeaders["X-Orbit-Effort"] = effort;
+      modelHeaders["X-Agent-Provider"] = choice;
+      if (key) modelHeaders["X-Agent-Key"] = key;
+      if (model) modelHeaders["X-Agent-Model"] = model;
+      if (effort) modelHeaders["X-Agent-Effort"] = effort;
     }
     const response = await fetch(base + path, body === undefined ? { headers: authorization } : {
       method: "POST",

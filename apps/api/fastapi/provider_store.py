@@ -65,15 +65,9 @@ def _app_data_root() -> Path:
         root = Path(configured).expanduser().parent
         root.mkdir(parents=True, exist_ok=True)
         return root
-    root = Path.home() / ".jyje" / "agent-orbit"
-    try:
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        return root
-    except OSError:
-        uid = os.getuid() if hasattr(os, "getuid") else 0
-        fallback = Path(tempfile.gettempdir()) / f"agent-orbit-{uid}"
-        fallback.mkdir(mode=0o700, parents=True, exist_ok=True)
-        return fallback
+    from .device_store import agent_data_dir
+
+    return agent_data_dir()
 
 
 def providers_file(user: str | None = None) -> Path:

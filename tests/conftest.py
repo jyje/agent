@@ -5,7 +5,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def isolated_direct_store(tmp_path, monkeypatch):
-    db_path = tmp_path / "orbit-test.sqlite3"
+    db_path = tmp_path / "agent-test.sqlite3"
     monkeypatch.setenv("AGENT_STATE_PATH", str(db_path))
     from apps.api.fastapi import main, observability, session_model
 

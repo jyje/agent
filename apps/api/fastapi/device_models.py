@@ -1,4 +1,4 @@
-"""Isolated CLI/SDK sessions. Native tools are disabled, Orbit owns tool execution."""
+"""Isolated CLI/SDK sessions. Native tools are disabled, Agent owns tool execution."""
 
 import asyncio
 import json
@@ -85,7 +85,7 @@ class DeviceModel(BaseChatModel):
 
     @property
     def _llm_type(self):
-        return "orbit-device"
+        return "jyje-agent-device"
 
     def bind_tools(self, tools, **kwargs):
         functions = [convert_to_openai_tool(t)["function"] for t in tools]
@@ -169,7 +169,7 @@ class DeviceModel(BaseChatModel):
 class Codex:
     def __init__(self, directory=None):
         self.directory = directory
-        self.home = TemporaryDirectory(prefix="orbit-codex-")
+        self.home = TemporaryDirectory(prefix="jyje-agent-codex-")
         self.process = None
         self.lock = asyncio.Lock()
 
@@ -216,7 +216,7 @@ class Codex:
             cwd=self.home.name, env=env, limit=4_000_000, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
-        await self.rpc("initialize", {"clientInfo": {"name": "agent_orbit", "version": "0.1.0"}})
+        await self.rpc("initialize", {"clientInfo": {"name": "jyje-agent", "version": "0.1.0"}})
         await self.send({"method": "initialized"})
 
     async def login(self):
@@ -309,7 +309,7 @@ class Copilot:
         from copilot import CopilotClient
 
         self.directory = directory
-        self.home = TemporaryDirectory(prefix="orbit-copilot-")
+        self.home = TemporaryDirectory(prefix="jyje-agent-copilot-")
         base = str(directory / "cli") if directory and not token else self.home.name
         if directory and not token:
             Path(base).mkdir(mode=0o700, exist_ok=True)

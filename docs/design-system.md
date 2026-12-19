@@ -1,4 +1,4 @@
-# Agent Orbit design blueprint
+# jyje/agent design blueprint
 
 The visual identity pairs an editorial serif question with an orbit of fine burgundy lines. The orbit marks a fresh conversation. During execution the graph takes its place and carries the visual emphasis.
 
@@ -7,7 +7,7 @@ The visual identity pairs an editorial serif question with an orbit of fine burg
 ```text
 Brand             │ Sidebar toggle   Deep Agents             Shortcuts
 New session       │
-                  │                    Orbit
+                  │                    Agent
 Deep Agents       │             What are we working on?
 Workflow          │           ┌────────────────────────────┐
 Gallery           │           │ Message                    │
@@ -57,7 +57,7 @@ The primary action is to send a prompt with a known execution mode. Keep the orb
 
 ```text
 New session     | Runtime                            Shortcuts
-Modes           |              Orbit
+Modes           |              Agent
 Gallery         |              Question
 Recent sessions |      [ Message                       ]
                 |      [ Model v  Simulation       Send ]

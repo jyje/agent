@@ -29,7 +29,7 @@ def test_discovery_and_selection(monkeypatch, provider, name):
 
     async def verify():
         async with client() as api:
-            headers = {"x-orbit-provider": provider, "x-orbit-key": key, "x-orbit-model": name}
+            headers = {"x-agent-provider": provider, "x-agent-key": key, "x-agent-model": name}
             response = await api.post(f"/providers/{provider}/models", headers=headers)
             assert response.json() == {name: name}
             model = models.selected_model(response.request, False)
@@ -54,13 +54,13 @@ def test_anthropic_discovery_and_selection(monkeypatch):
 
     async def verify():
         async with client() as api:
-            headers = {"x-orbit-provider": "anthropic", "x-orbit-key": key, "x-orbit-model": name}
+            headers = {"x-agent-provider": "anthropic", "x-agent-key": key, "x-agent-model": name}
             response = await api.post("/providers/anthropic/models", headers=headers)
             assert response.json() == {name: "Claude Test"}
             model = models.selected_model(response.request, False)
             assert models.model_label(model) == name
             assert key not in str(model)
-            bad = await api.post("/providers/anthropic/models", headers={"x-orbit-key": "sk-wrong"})
+            bad = await api.post("/providers/anthropic/models", headers={"x-agent-key": "sk-wrong"})
             assert bad.status_code == 422
 
     asyncio.run(verify())
@@ -109,11 +109,11 @@ def test_device_grant_and_chat(monkeypatch, provider, via_cli):
     async def verify():
         async with client() as api:
             grant = (await api.post(f"/providers/{provider}/device")).raise_for_status().json()
-            headers = {"x-orbit-provider": provider, "x-orbit-key": grant["handle"], "x-orbit-model": "chat-one"}
+            headers = {"x-agent-provider": provider, "x-agent-key": grant["handle"], "x-agent-model": "chat-one"}
             await asyncio.sleep(0)
             assert (await api.post("/providers/device/status", headers=headers)).json() == {"chat-one": "Chat One"}
             body = {"kind": "chat", "prompt": "hello"}
-            wrong = await api.post("/runs", headers={**headers, "x-orbit-model": "other"}, json=body)
+            wrong = await api.post("/runs", headers={**headers, "x-agent-model": "other"}, json=body)
             assert wrong.status_code == 403
             run = (await api.post("/runs", headers=headers, json=body)).raise_for_status().json()
             path = "/runs/" + run["id"]
@@ -133,7 +133,7 @@ def test_no_model_trace_and_feedback(monkeypatch):
 
     async def verify():
         async with app.router.lifespan_context(app), client() as api:
-            headers = {"x-orbit-provider": "none"}
+            headers = {"x-agent-provider": "none"}
             body = {"kind": "chat", "prompt": "hello"}
             assert (await api.post("/runs", headers=headers, json=body)).status_code == 422
             body["kind"] = "pipeline"
@@ -181,7 +181,7 @@ def test_device_login_failure_keeps_only_safe_stage(monkeypatch):
         async with client() as api:
             handle = (await api.post("/providers/copilot/device")).json()["handle"]
             await asyncio.sleep(0)
-            failure = await api.post("/providers/device/status", headers={"x-orbit-key": handle})
+            failure = await api.post("/providers/device/status", headers={"x-agent-key": handle})
             assert failure.status_code == 409
             assert "Model discovery" in failure.json()["detail"]
             assert "sensitive" not in failure.text
@@ -199,7 +199,7 @@ def test_device_store_is_loopback_only(tmp_path, monkeypatch):
     monkeypatch.delenv("AGENT_SIDECAR_TOKEN", raising=False)
     scope = dict(type="http", client=("127.0.0.1", 44444), server=("127.0.0.1", 8000),
                  headers=[(b"host", b"127.0.0.1:8000"), (b"origin", b"http://localhost:1420"),
-                          (b"x-orbit-local", b"1")])
+                          (b"x-agent-local", b"1")])
     for patch in ({"client": ("10.1.2.3", 443)}, {"headers": scope["headers"][1:]},
                   {"headers": [scope["headers"][0], scope["headers"][2]]}):
         with pytest.raises(HTTPException) as caught:
@@ -220,7 +220,7 @@ def test_inference_is_child_of_review(monkeypatch):
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
 
     async def verify():
-        headers = {"x-orbit-provider": "fake"}
+        headers = {"x-agent-provider": "fake"}
         async with app.router.lifespan_context(app), client() as api:
             response = await api.post("/runs", headers=headers, json={
                 "kind": "chat", "prompt": "Plan and run an AI review: Ask the owner.",
@@ -288,9 +288,9 @@ def test_reasoning_effort_follows_the_model_profile():
             assert claude["levels"][:3] == ["low", "medium", "high"]
 
             def request(provider, key, name, effort=""):
-                headers = {"x-orbit-provider": provider, "x-orbit-key": key, "x-orbit-model": name}
+                headers = {"x-agent-provider": provider, "x-agent-key": key, "x-agent-model": name}
                 if effort:
-                    headers["x-orbit-effort"] = effort
+                    headers["x-agent-effort"] = effort
                 return httpx.Request("POST", "http://test/runs", headers=headers)
 
             openai = models.selected_model(request("openai", "sk-local-effort", "gpt-5-mini", "high"), False)

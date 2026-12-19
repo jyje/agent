@@ -241,9 +241,26 @@ const fixed: Model[] = [fake, { provider: "none", id: "", label: names.none }, {
 export const defaults: PersonalState = {
   model: fake, models: fixed, savedProviders: [], connections: {}, sessions: [], ratings: {}, observations: {}, locale: "en",
 };
-const storageKey = "orbit:personal:v1";
-const codexSelection = "orbit:codex-model:v1";
-const activeSession = "orbit:active-session:v1";
+const storageKey = "agent:personal:v1";
+const legacyStorageKey = "orbit:personal:v1";
+const codexSelection = "agent:codex-model:v1";
+const legacyCodexSelection = "orbit:codex-model:v1";
+const activeSession = "agent:active-session:v1";
+const legacyActiveSession = "orbit:active-session:v1";
+
+function readMigratedStorage(storage: Storage, key: string, legacyKey: string): string | null {
+  try {
+    const current = storage.getItem(key);
+    if (current !== null) return current;
+    const legacy = storage.getItem(legacyKey);
+    if (legacy !== null) {
+      storage.setItem(key, legacy);
+      storage.removeItem(legacyKey);
+      return legacy;
+    }
+  } catch {}
+  return null;
+}
 
 export function authLocked(ui: PersonalState) {
   return !!ui.auth?.required && !ui.auth.authenticated;
@@ -363,7 +380,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     }
   };
   try {
-    const { sessions = [], ratings = {}, locale } = JSON.parse(localStorage.getItem(storageKey) || "{}");
+    const raw = readMigratedStorage(localStorage, storageKey, legacyStorageKey);
+    const { sessions = [], ratings = {}, locale } = JSON.parse(raw || "{}");
     ui = { ...ui, sessions, ratings, locale: locale === "ko" ? "ko" : "en" };
   } catch {}
   // Private network addresses are always trusted.
@@ -371,7 +389,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   // Remember only the chosen model ID for this tab. Never persist a grant or API key.
   if (localDevices && canEnterKey(ui.trustPrivateHttp)) {
     try {
-      const id = sessionStorage.getItem(codexSelection);
+      const id = readMigratedStorage(sessionStorage, codexSelection, legacyCodexSelection);
       if (id) {
         const model: Model = { provider: "codex", id, label: id };
         ui = { ...ui, model, reconnect: model, connections: { codex: { enabled: true, busy: true } } };
@@ -389,9 +407,9 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   ): Promise<T> {
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = "Bearer " + token;
-    if (key) headers["X-Orbit-Key"] = key;
+    if (key) headers["X-Agent-Key"] = key;
     if (body) headers["Content-Type"] = "application/json";
-    if (local) headers["X-Orbit-Local"] = "1";
+    if (local) headers["X-Agent-Local"] = "1";
     const resolvedMethod = method ?? (body ? "POST" : "GET");
     const response = await fetch((local ? localDevices : base) + path, { headers, method: resolvedMethod,
       credentials: local ? "omit" : "same-origin",
@@ -418,8 +436,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
         auth: ui.auth ? { ...ui.auth, authenticated: true, user: data.user ?? ui.auth.user } : undefined,
       });
       if (restoreActive && !current && !requestedSessionId) {
-        let savedSession: string | null | undefined;
-        try { savedSession = sessionStorage.getItem(activeSession); } catch {}
+        const savedSession = readMigratedStorage(sessionStorage, activeSession, legacyActiveSession);
         if (savedSession && data.sessions.some(s => s.id === savedSession)) {
           void open(savedSession);
         }
