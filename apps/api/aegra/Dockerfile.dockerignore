@@ -3,5 +3,6 @@
 !core/**
 !apps/
 !apps/api/
-!apps/api/**
+!apps/api/aegra/
+!apps/api/aegra/**
 **/__pycache__/

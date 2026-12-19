@@ -6,9 +6,9 @@ services:
       dockerfile: apps/api/fastapi/Dockerfile
     environment:
       LLM_PROVIDER: ${LLM_PROVIDER:-fake}
-      AGENT_STATE_PATH: /var/lib/agent-orbit/state.sqlite3
+      AGENT_STATE_PATH: /var/lib/jyje-agent/state.sqlite3
     volumes:
-      - orbit_state:/var/lib/agent-orbit
+      - agent_state:/var/lib/jyje-agent
     healthcheck:
       test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
       interval: 2s
@@ -34,4 +34,4 @@ services:
       retries: 30
 
 volumes:
-  orbit_state:
+  agent_state:

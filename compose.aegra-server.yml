@@ -1,0 +1,85 @@
+# Standalone Aegra Agent Protocol server deployment.
+# Suitable for both local container testing and remote container hosting.
+#
+# Local container test:
+#   AUTH_TYPE=noop docker compose -f compose.aegra-server.yml up -d --build
+#   AGENT_EXECUTION_MODE=remote AEGRA_URL=http://127.0.0.1:2026 AGENT_AEGRA_RECOVERY=0 pnpm dev:api
+#
+# Remote server hosting (configure secrets in .env or secret manager):
+#   AEGRA_BIND_HOST=0.0.0.0 AUTH_TYPE=custom docker compose -f compose.aegra-server.yml up -d --build
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: ${AEGRA_PG_USER:-aegra}
+      POSTGRES_PASSWORD: ${AEGRA_PG_PASSWORD:-aegra-dev}
+      POSTGRES_DB: ${AEGRA_PG_DB:-aegra}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AEGRA_PG_USER:-aegra} -d ${AEGRA_PG_DB:-aegra}"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - aegra_postgres:/var/lib/postgresql
+
+  redis:
+    image: redis:7-alpine
+    profiles: [redis]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  aegra:
+    build:
+      context: .
+      dockerfile: apps/api/aegra/Dockerfile
+    image: ${AEGRA_IMAGE:-jyje-agent-aegra:0.13.3}
+    working_dir: /app/apps/api/aegra
+    command: ["uvicorn", "aegra_api.main:app", "--host", "0.0.0.0", "--port", "2026"]
+    environment:
+      DATABASE_URL: postgresql://${AEGRA_PG_USER:-aegra}:${AEGRA_PG_PASSWORD:-aegra-dev}@postgres:5432/${AEGRA_PG_DB:-aegra}
+      AUTH_TYPE: ${AUTH_TYPE:-noop}
+      REDIS_BROKER_ENABLED: ${REDIS_BROKER_ENABLED:-false}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      # Default model selection (all configured providers remain selectable as a list).
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      LLM_MODEL: ${LLM_MODEL:-}
+      AGENT_ENABLE_FAKE: ${AGENT_ENABLE_FAKE:-0}
+      AGENT_STATE_PATH: /var/lib/jyje-agent/state.sqlite3
+      # Multi-provider credentials (set any combination simultaneously).
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODELS: ${OPENAI_MODELS:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODELS: ${ANTHROPIC_MODELS:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODELS: ${GEMINI_MODELS:-}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      NVIDIA_MODELS: ${NVIDIA_MODELS:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODELS: ${OPENROUTER_MODELS:-}
+      LITELLM_BASE_URL: ${LITELLM_BASE_URL:-}
+      LITELLM_API_KEY: ${LITELLM_API_KEY:-}
+      LITELLM_MODELS: ${LITELLM_MODELS:-}
+      # Optional distributed tracing export.
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-jyje-agent-aegra}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+    volumes:
+      - aegra_state:/var/lib/jyje-agent
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${AEGRA_BIND_HOST:-127.0.0.1}:${AEGRA_PORT:-2026}:2026"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:2026/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  aegra_postgres:
+  aegra_state:

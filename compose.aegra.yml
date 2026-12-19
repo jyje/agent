@@ -53,7 +53,7 @@ services:
       file: compose.web.yml
       service: api
     environment:
-      AGENT_EXECUTION_MODE: ${AGENT_EXECUTION_MODE:-aegra}
+      AGENT_EXECUTION_MODE: ${AGENT_EXECUTION_MODE:-remote}
       AGENT_RUN_DATABASE_URL: postgresql://aegra:aegra-dev@postgres:5432/aegra
       AGENT_AEGRA_RECOVERY: "1"
       AEGRA_URL: http://aegra:2026
@@ -82,4 +82,4 @@ services:
 
 volumes:
   postgres:
-  orbit_state:
+  agent_state:

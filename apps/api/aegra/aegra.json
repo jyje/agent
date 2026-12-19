@@ -3,5 +3,8 @@
     "pipeline": "./graphs.py:pipeline",
     "planned_workflow": "./graphs.py:planned_workflow",
     "chat": "./graphs.py:chat"
+  },
+  "http": {
+    "app": "./custom_routes.py:app"
   }
 }
