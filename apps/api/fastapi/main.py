@@ -50,6 +50,7 @@ from agent_workbench_core.workflow_proposal import WorkflowProposal
 
 from apps.api.fastapi import session_model
 from apps.api.fastapi.aegra_runtime import AegraRuntime, RetryRun
+from apps.api.fastapi.cancellation import cancel_operation, execute_operation
 from apps.api.fastapi.execution_runtime import (
     LocalRuntime,
     StreamTracker,
@@ -188,7 +189,6 @@ class Run(StoredRun):
     execution_context: Context | None = None
     remote_ready: asyncio.Event = field(default_factory=asyncio.Event)
     remote_cancellation: asyncio.Event | None = None
-    claimed: bool = False
     model: BaseChatModel | None = field(default=None, repr=False)
     callbacks: ToolSpans | None = field(default=None, repr=False)
 
@@ -805,11 +805,17 @@ async def execute_claimed(run: Run, payload):
                 or saved.operation_id != run.operation_id
             ):
                 return
-            run.claimed = True
             run.snapshot = saved.snapshot
             run.remote_run_id = saved.remote_run_id
             run.owner = saved.owner
-            await execute(run, payload, approved=run.approved)
+            assert isinstance(store, PostgresRuns) and aegra is not None
+            await execute_operation(
+                store, aegra, run, lambda: execute(run, payload, approved=run.approved)
+            )
+    except RetryRun:
+        logger.info("Operation %s is still stopping", run.operation_id)
+    except Exception:
+        logger.exception("Dispatcher will retry operation %s", run.operation_id)
     finally:
         run.remote_ready.set()
 
@@ -1369,6 +1375,12 @@ async def cancel(run_id: UUID, http_request: Request) -> Snapshot:
     saved = await get_run(run_id, principal.owner)
     if saved.snapshot.status in TERMINAL:
         return saved.snapshot
+    if (
+        isinstance(store, PostgresRuns)
+        and saved.operation_id is not None
+        and saved.snapshot.status == "running"
+    ):
+        return await cancel_operation(store, run_id, saved.operation_id, principal.owner)
     if store and saved.snapshot.status == "waiting":
         run = Run(
             saved.snapshot,
@@ -1383,6 +1395,9 @@ async def cancel(run_id: UUID, http_request: Request) -> Snapshot:
         try:
             await run.update(status="cancelled", approval=None)
         except RunConflict as exc:
+            latest = await get_run(run_id, principal.owner)
+            if latest.snapshot.status == "cancelled":
+                return latest.snapshot
             raise HTTPException(409, "Run changed before cancellation") from exc
         if cached := runs.get(run_id):
             cached.snapshot = run.snapshot
@@ -1398,11 +1413,8 @@ async def cancel(run_id: UUID, http_request: Request) -> Snapshot:
                 return run.snapshot
             cancellation = run.remote_cancellation = asyncio.Event()
             try:
-                if run.operation_id:
-                    await run.remote_ready.wait()
-                    if not run.claimed:
-                        raise RunConflict
-                await aegra.cancel(run)
+                if not await aegra.cancel(run):
+                    raise RunConflict
                 if run.snapshot.status not in TERMINAL:
                     await run.update(status="cancelled", approval=None)
                     run.task.cancel()

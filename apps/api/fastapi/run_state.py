@@ -1554,6 +1554,7 @@ class PostgresRuns:
                 """
                 ALTER TABLE workbench.runs
                     ADD COLUMN IF NOT EXISTS operation_id uuid,
+                    ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFAULT false,
                     ADD COLUMN IF NOT EXISTS approved boolean,
                     ADD COLUMN IF NOT EXISTS queued_at timestamptz,
                     ADD COLUMN IF NOT EXISTS owner text NOT NULL DEFAULT 'default',
@@ -1714,8 +1715,9 @@ class PostgresRuns:
                 UPDATE workbench.runs
                 SET revision = %s, snapshot = %s, remote_run_id = %s, trace_headers = %s,
                     queued_at = CASE WHEN operation_id IS DISTINCT FROM %s THEN now() ELSE queued_at END,
-                    operation_id = %s, approved = %s
+                    operation_id = %s, approved = %s, cancel_requested = false
                 WHERE id = %s AND revision = %s
+                  AND (NOT cancel_requested OR %s = 'cancelled')
                 """,
                 (
                     snapshot.revision,
@@ -1727,11 +1729,46 @@ class PostgresRuns:
                     run.approved,
                     snapshot.id,
                     snapshot.revision - 1,
+                    snapshot.status,
                 ),
             )
             if result.rowcount != 1:
                 raise RunConflict
             await self.record_event(conn, snapshot)
+
+    async def request_cancel(self, run_id: UUID, operation_id: UUID, owner: str) -> bool:
+        """Fence stale writes before the claim holder interrupts Aegra."""
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                """
+                UPDATE workbench.runs SET cancel_requested = true
+                WHERE id = %s AND operation_id = %s AND owner = %s
+                  AND snapshot->>'status' = 'running'
+                """,
+                (run_id, operation_id, owner),
+            )
+            return result.rowcount == 1
+
+    async def release_cancel(self, run_id: UUID, operation_id: UUID) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE workbench.runs SET cancel_requested = false
+                WHERE id = %s AND operation_id = %s AND cancel_requested
+                """,
+                (run_id, operation_id),
+            )
+
+    async def cancellation_requested(self, run_id: UUID, operation_id: UUID) -> bool:
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                """
+                SELECT 1 FROM workbench.runs
+                WHERE id = %s AND operation_id = %s AND cancel_requested
+                """,
+                (run_id, operation_id),
+            )
+            return await result.fetchone() is not None
 
     @asynccontextmanager
     async def claim(self, run_id: UUID):

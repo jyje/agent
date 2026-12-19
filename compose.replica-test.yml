@@ -1,0 +1,14 @@
+# Test-only identities. Overlay on compose.aegra.yml, never on a public deployment.
+services:
+  api: &test-api
+    image: agent-replica-test-api:local
+    environment:
+      AGENT_EXECUTION_MODE: remote
+      AGENT_USER_TOKENS: "alice=lab-alice,bob=lab-bob"
+    ports: !override
+      - "127.0.0.1::8000"
+  api-replica: *test-api
+  aegra:
+    image: agent-replica-test-aegra:local
+    ports: !override
+      - "127.0.0.1::2026"

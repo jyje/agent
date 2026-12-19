@@ -388,9 +388,18 @@ class AegraRuntime:
             return str(uuid5(snapshot.id, "planned-workflow"))
         return str(snapshot.thread_id)
 
-    async def cancel(self, run: "Run"):
+    async def cancel(self, run: "Run") -> bool:
+        """Re-signal after worker loss until Aegra confirms an interruption."""
         await run.remote_ready.wait()
-        if run.remote_run_id:
-            await self.client.runs.cancel(
-                self.remote_thread_id(run), run.remote_run_id, wait=True
-            )
+        if not run.remote_run_id:
+            return True
+        thread_id = self.remote_thread_id(run)
+        # A signal to a dead lease holder is lost. Aegra can reconcile an
+        # expired lease or signal its new owner on the next cancel request.
+        for _ in range(24):
+            await self.client.runs.cancel(thread_id, run.remote_run_id, wait=False)
+            await asyncio.sleep(0.4)
+            remote = await self.client.runs.get(thread_id, run.remote_run_id)
+            if remote["status"] not in {"pending", "running"}:
+                return remote["status"] == "interrupted"
+        raise RetryRun
