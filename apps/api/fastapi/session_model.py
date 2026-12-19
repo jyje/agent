@@ -17,7 +17,20 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel
 
-from agent_workbench_core import FakeLLM, build_chat_agent
+from agent_workbench_core import (
+    DISCOVERY_DEPTH_HEADER,
+    MAX_DISCOVERY_DEPTH,
+    DiscoveryCache,
+    FakeLLM,
+    ProviderSpec,
+    build_chat_agent,
+    compute_config_hash,
+    discover_provider_models,
+    load_provider_specs,
+    merge_provider_catalogs,
+    normalize_model_id as _normalize_model_id,
+    selectable_model as selectable,
+)
 from .auth import require_principal
 from .device_models import Codex, Copilot, DeviceModel
 from .device_store import agent_header, device_directory, write_private
@@ -57,28 +70,6 @@ def check_key(provider: str, key: str, custom_base: bool = False):
         or (not custom_base and provider == "anthropic" and not key.startswith("sk-ant-"))
     ):
         raise HTTPException(422, "Check your API key in Settings.")
-
-
-def selectable(provider: str, name: str, custom_base: bool = False):
-    if not re.fullmatch(r"[a-zA-Z0-9._:/+-]{1,200}", name):
-        return False
-    if not custom_base and provider == "openai" and not name.startswith(("gpt-", "o1", "o3", "o4", "ft:")):
-        return False
-    if not custom_base and provider == "anthropic" and not name.startswith("claude-"):
-        return False
-    if not custom_base and provider == "gemini" and not name.startswith(("gemini-", "gemma-")):
-        return False
-    return not re.search(
-        "embedding|embedqa|rerank|whisper|tts|audio|image-|imagen|veo-|aqa|realtime|transcribe|moderation|dall-e|deep-research",
-        name,
-        re.I,
-    )
-
-
-def _normalize_model_id(provider: str, raw_id: str) -> str:
-    if provider == "gemini" and raw_id.startswith("models/"):
-        return raw_id[len("models/") :]
-    return raw_id
 
 
 def effort_levels(provider: str | None, name: str) -> list[str]:
@@ -154,6 +145,8 @@ class SavedProviderCreate(BaseModel):
     api_key: str
     base_url: str | None = None
     enabled: bool = True
+    models: list[str] | None = None
+    discovery_enabled: bool = True
 
 
 class SavedProviderUpdate(BaseModel):
@@ -161,6 +154,8 @@ class SavedProviderUpdate(BaseModel):
     api_key: str | None = None
     base_url: str | None = None
     enabled: bool | None = None
+    models: list[str] | None = None
+    discovery_enabled: bool | None = None
 
 
 @router.get("/saved")
@@ -184,6 +179,8 @@ async def create_saved_provider(
         api_key=body.api_key,
         base_url=body.base_url,
         enabled=body.enabled,
+        models=body.models,
+        discovery_enabled=body.discovery_enabled,
         user=principal.user,
     )
     return entry.public()
@@ -211,6 +208,8 @@ async def patch_saved_provider(
         base_url=body.base_url,
         api_key=body.api_key,
         enabled=body.enabled,
+        models=body.models,
+        discovery_enabled=body.discovery_enabled,
         user=principal.user,
     )
     return entry.public()
@@ -230,9 +229,15 @@ async def discover_saved_provider(provider_id: str, request: Request) -> dict[st
     if saved is None:
         raise HTTPException(404, "Provider not found.")
     custom_base = saved.base_url.rstrip("/") != DEFAULT_BASE_URLS[saved.type]
-    return await _discover_models(
-        saved.type, saved.api_key, saved.base_url, custom_base=custom_base
-    )
+    merged: dict[str, str] = {m: m for m in saved.models if selectable(saved.type, m, custom_base=custom_base)}
+    if saved.discovery_enabled:
+        discovered = await _discover_models(
+            saved.type, saved.api_key, saved.base_url, custom_base=custom_base
+        )
+        # Union static + discovered models under the same saved provider config.
+        for model_id, label in discovered.items():
+            merged[model_id] = label
+    return merged
 
 
 @router.post("/{provider}/models")
@@ -436,6 +441,111 @@ async def stop_device(request: Request):
     return {"ok": True}
 
 
+_catalog_cache = DiscoveryCache(ttl_seconds=300.0)
+
+
+@router.get("/catalog")
+async def provider_catalog(request: Request) -> dict[str, object]:
+    """Return all configured providers (static + discovered union by config_hash).
+
+    In remote mode, merges local and remote Aegra catalogs when (id, config_hash)
+    matches, keeping divergent configs separate and stopping recursion at depth 1.
+    Never exposes API keys.
+    """
+    store = getattr(request.app.state, "store", None)
+    principal = await require_principal(request, store)
+    raw_depth = request.headers.get(DISCOVERY_DEPTH_HEADER, "0").strip()
+    try:
+        incoming_depth = max(0, int(raw_depth))
+    except ValueError:
+        incoming_depth = MAX_DISCOVERY_DEPTH + 1
+
+    if incoming_depth > MAX_DISCOVERY_DEPTH:
+        return {
+            "providers": [],
+            "depth": incoming_depth,
+            "max_depth": MAX_DISCOVERY_DEPTH,
+            "truncated": True,
+        }
+
+    from .provider_store import providers_file
+
+    user_file = providers_file(user=principal.user)
+    local_specs = load_provider_specs(data_dir=user_file.parent, env=os.environ)
+    local_entries = [
+        await discover_provider_models(
+            spec,
+            runtime="local",
+            cache=_catalog_cache,
+            depth=incoming_depth,
+            max_depth=MAX_DISCOVERY_DEPTH,
+        )
+        for spec in local_specs
+    ]
+
+    remote_entries = []
+    truncated = incoming_depth >= MAX_DISCOVERY_DEPTH
+    runtime = getattr(request.app.state, "runtime", None)
+    if runtime is not None and getattr(runtime, "mode", "local") == "remote" and incoming_depth < MAX_DISCOVERY_DEPTH:
+        remote_payload = await runtime.remote_catalog(depth=incoming_depth)
+        truncated = truncated or bool(remote_payload.get("truncated"))
+        from agent_workbench_core import ModelEntry, ProviderCatalogEntry
+
+        for item in remote_payload.get("providers") or []:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                continue
+            models = [
+                ModelEntry(
+                    id=str(m["id"]),
+                    label=str(m.get("label") or m["id"]),
+                    sources=[s for s in (m.get("sources") or []) if s in {"static", "discovered"}],
+                    runtimes=["remote"],
+                )
+                for m in (item.get("models") or [])
+                if isinstance(m, dict) and isinstance(m.get("id"), str)
+            ]
+            remote_entries.append(
+                ProviderCatalogEntry(
+                    id=item["id"],
+                    type=str(item.get("type") or "openai"),
+                    name=str(item.get("name") or item["id"]),
+                    base_url=str(item.get("base_url") or ""),
+                    config_hash=str(item.get("config_hash") or ""),
+                    enabled=bool(item.get("enabled", True)),
+                    has_key=bool(item.get("has_key", False)),
+                    models=models,
+                    runtimes=["remote"],
+                    truncated=bool(item.get("truncated", False)),
+                )
+            )
+
+    merged = merge_provider_catalogs(
+        local_entries,
+        remote_entries,
+        max_depth=MAX_DISCOVERY_DEPTH,
+        current_depth=incoming_depth,
+    )
+    return {
+        "providers": [entry.as_dict() for entry in merged],
+        "depth": incoming_depth,
+        "max_depth": MAX_DISCOVERY_DEPTH,
+        "truncated": truncated,
+    }
+
+
+def _build_spec_for_saved(saved) -> ProviderSpec:
+    return ProviderSpec(
+        id=saved.id,
+        type=saved.type,
+        name=saved.name,
+        base_url=saved.base_url,
+        api_key=saved.api_key,
+        enabled=saved.enabled,
+        static_models=saved.models,
+        discovery_enabled=saved.discovery_enabled,
+    )
+
+
 def selected_model(
     request: Request, remote: bool, owner: str = "default"
 ) -> BaseChatModel | None:
@@ -447,9 +557,10 @@ def selected_model(
     if provider == "none" and not key:
         return None
     if remote:
-        raise HTTPException(
-            409, "This deployment manages its model in Aegra. Select Server default."
-        )
+        # Remote Aegra mode resolves models from its full server-side provider list
+        # using config['configurable'] = {provider, model, effort}. Never forward raw
+        # API keys into checkpoint configs.
+        return None
     if provider == "fake" and not key:
         return FakeLLM(latency=0.6)
     if provider in {"codex", "copilot"}:

@@ -19,6 +19,13 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, Field, JsonValue
 
 from agent_workbench_core.checkpoints import SqliteCheckpointSaver, open_private_sqlite
+from agent_workbench_core.events import (
+    extract_reasoning_text,
+    json_safe as _json_safe,
+    normalize_role as _normalize_role,
+    normalize_tool_call as _normalize_tool_call,
+    tool_result_text,
+)
 from agent_workbench_core.workflow_execution import WorkflowExecution
 from agent_workbench_core.workflow_plan import (
     TaskProgress,
@@ -40,10 +47,6 @@ class WorkflowLog(BaseModel):
     revision: int
     message: str
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
-
-
-def tool_result_text(content) -> str:
-    return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
 
 
 class WorkbenchTodo(TaskProgress):
@@ -570,110 +573,6 @@ def default_state_path() -> str | Path | None:
     from apps.api.fastapi.device_store import agent_data_dir
 
     return agent_data_dir() / "state.sqlite3"
-
-
-def _json_safe(value: object) -> JsonValue:
-    try:
-        return json.loads(json.dumps(value, ensure_ascii=False, default=str))
-    except (TypeError, ValueError):
-        return str(value)
-
-
-_ROLE_MAP = {
-    "human": "user",
-    "user": "user",
-    "ai": "assistant",
-    "assistant": "assistant",
-    "tool": "tool",
-    "system": "system",
-    "developer": "system",
-}
-
-
-def _normalize_role(raw_role: object) -> str:
-    value = str(raw_role or "unknown").strip().lower()
-    return _ROLE_MAP.get(value, value)
-
-
-def _normalize_tool_call(call: dict) -> dict[str, JsonValue]:
-    """Normalize LangChain or OpenAI tool_call dicts to OTel/Langfuse function-call format."""
-    if isinstance(call.get("function"), dict):
-        fn = call["function"]
-        args = fn.get("arguments", "{}")
-        if not isinstance(args, str):
-            args = json.dumps(_json_safe(args), ensure_ascii=False)
-        return {
-            "id": str(call["id"]) if call.get("id") is not None else None,
-            "type": str(call.get("type") or "function"),
-            "function": {
-                "name": str(fn.get("name") or ""),
-                "arguments": args,
-            },
-        }
-    name = str(call.get("name") or "")
-    raw_args = call.get("args", {})
-    args_str = (
-        raw_args
-        if isinstance(raw_args, str)
-        else json.dumps(_json_safe(raw_args), ensure_ascii=False)
-    )
-    return {
-        "id": str(call["id"]) if call.get("id") is not None else None,
-        "type": "function",
-        "function": {
-            "name": name,
-            "arguments": args_str,
-        },
-    }
-
-
-def extract_reasoning_text(raw: object) -> str:
-    """Extract incremental or complete reasoning/thinking text across providers."""
-    parts: list[str] = []
-    if isinstance(raw, dict):
-        add = raw.get("additional_kwargs") if isinstance(raw.get("additional_kwargs"), dict) else raw
-        content = raw.get("content")
-    else:
-        add = getattr(raw, "additional_kwargs", None) or {}
-        content = getattr(raw, "content", None)
-
-    if isinstance(add, dict):
-        rc = add.get("reasoning_content")
-        if isinstance(rc, str) and rc:
-            parts.append(rc)
-        r = add.get("reasoning")
-        if isinstance(r, str) and r:
-            parts.append(r)
-        elif isinstance(r, dict):
-            summary = r.get("summary")
-            if isinstance(summary, str) and summary:
-                parts.append(summary)
-            elif isinstance(summary, list):
-                for item in summary:
-                    if isinstance(item, dict) and isinstance(item.get("text"), str):
-                        parts.append(item["text"])
-                    elif isinstance(item, str):
-                        parts.append(item)
-            elif isinstance(r.get("text"), str) and r["text"]:
-                parts.append(r["text"])
-
-    if isinstance(content, list):
-        for block in content:
-            if not isinstance(block, dict):
-                continue
-            btype = str(block.get("type") or "").lower()
-            if btype in {"thinking", "reasoning", "thought"}:
-                for key in ("thinking", "reasoning", "thought", "text"):
-                    val = block.get(key)
-                    if isinstance(val, str) and val:
-                        parts.append(val)
-                        break
-                summary = block.get("summary")
-                if isinstance(summary, list):
-                    for item in summary:
-                        if isinstance(item, dict) and isinstance(item.get("text"), str):
-                            parts.append(item["text"])
-    return "".join(parts)
 
 
 def _serialize_message(raw: object) -> SessionMessage:

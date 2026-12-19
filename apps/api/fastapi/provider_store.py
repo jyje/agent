@@ -7,12 +7,14 @@ import os
 import re
 import secrets
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import HTTPException
+
+from agent_workbench_core import compute_config_hash
 
 from .device_store import write_private
 
@@ -47,6 +49,18 @@ class SavedProvider:
     base_url: str
     api_key: str
     enabled: bool = True
+    models: list[str] = field(default_factory=list)
+    discovery_enabled: bool = True
+
+    @property
+    def config_hash(self) -> str:
+        return compute_config_hash(
+            provider_type=self.type,
+            base_url=self.base_url,
+            api_key=self.api_key,
+            static_models=self.models,
+            discovery_enabled=self.discovery_enabled,
+        )
 
     def public(self) -> dict[str, object]:
         return {
@@ -56,6 +70,9 @@ class SavedProvider:
             "base_url": self.base_url,
             "enabled": self.enabled,
             "has_key": bool(self.api_key),
+            "models": list(self.models),
+            "discovery_enabled": self.discovery_enabled,
+            "config_hash": self.config_hash,
         }
 
 
@@ -138,6 +155,12 @@ def load_providers(user: str | None = None) -> list[SavedProvider]:
         base_url = entry.get("base_url")
         if not isinstance(base_url, str) or not base_url.strip():
             base_url = DEFAULT_BASE_URLS[ptype]
+        raw_models = entry.get("models")
+        models = (
+            [m.strip() for m in raw_models if isinstance(m, str) and m.strip()]
+            if isinstance(raw_models, list)
+            else []
+        )
         items.append(
             SavedProvider(
                 id=pid,
@@ -146,6 +169,8 @@ def load_providers(user: str | None = None) -> list[SavedProvider]:
                 base_url=base_url.strip().rstrip("/"),
                 api_key=api_key,
                 enabled=bool(entry.get("enabled", True)),
+                models=models,
+                discovery_enabled=bool(entry.get("discovery_enabled", True)),
             )
         )
     return items
@@ -173,6 +198,8 @@ def create_provider(
     api_key: str,
     base_url: str | None = None,
     enabled: bool = True,
+    models: list[str] | None = None,
+    discovery_enabled: bool = True,
     user: str | None = None,
 ) -> SavedProvider:
     if provider_type not in DEFAULT_BASE_URLS:
@@ -182,6 +209,7 @@ def create_provider(
     if not cleaned_key or not cleaned_key.isascii() or not cleaned_key.isprintable():
         raise HTTPException(422, "Check your API key in Settings.")
     cleaned_url = normalize_base_url(provider_type, base_url)
+    cleaned_models = [m.strip() for m in (models or []) if m and m.strip()]
     items = load_providers(user)
     _validate_unique_name(items, cleaned_name)
     entry = SavedProvider(
@@ -191,6 +219,8 @@ def create_provider(
         base_url=cleaned_url,
         api_key=cleaned_key,
         enabled=enabled,
+        models=cleaned_models,
+        discovery_enabled=discovery_enabled,
     )
     items.append(entry)
     save_providers(items, user)
@@ -204,6 +234,8 @@ def update_provider(
     base_url: str | None = None,
     api_key: str | None = None,
     enabled: bool | None = None,
+    models: list[str] | None = None,
+    discovery_enabled: bool | None = None,
     user: str | None = None,
 ) -> SavedProvider:
     items = load_providers(user)
@@ -223,6 +255,10 @@ def update_provider(
         target.api_key = cleaned_key
     if enabled is not None:
         target.enabled = enabled
+    if models is not None:
+        target.models = [m.strip() for m in models if m and m.strip()]
+    if discovery_enabled is not None:
+        target.discovery_enabled = discovery_enabled
     save_providers(items, user)
     return target
 

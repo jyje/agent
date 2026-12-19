@@ -26,6 +26,7 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 from pydantic import BaseModel, StringConstraints
 
 from agent_workbench_core import (
+    MAX_DISCOVERY_DEPTH,
     ProviderConfigurationError,
     build_chat_agent,
     build_pipeline,
@@ -49,6 +50,12 @@ from agent_workbench_core.workflow_proposal import WorkflowProposal
 
 from apps.api.fastapi import session_model
 from apps.api.fastapi.aegra_runtime import AegraRuntime, RetryRun
+from apps.api.fastapi.execution_runtime import (
+    LocalRuntime,
+    StreamTracker,
+    build_run_metrics,
+    normalize_execution_mode,
+)
 from apps.api.fastapi.auth import (
     SESSION_COOKIE,
     clear_session_cookie,
@@ -104,14 +111,12 @@ from apps.api.fastapi.session_model import model_label, selected_model, session_
 logger = logging.getLogger(__name__)
 trace_context = TraceContextTextMapPropagator()
 
-execution_mode = os.getenv("AGENT_EXECUTION_MODE", "direct")
-if execution_mode not in {"direct", "aegra"}:
-    raise ValueError("AGENT_EXECUTION_MODE must be direct or aegra.")
-aegra = None
-if execution_mode == "aegra":
+execution_mode = normalize_execution_mode(os.getenv("AGENT_EXECUTION_MODE", "local"))
+aegra: AegraRuntime | None = None
+if execution_mode == "remote":
     url = os.getenv("AEGRA_URL")
     if not url:
-        raise ValueError("AEGRA_URL is required in aegra mode.")
+        raise ValueError("AEGRA_URL is required in remote/aegra mode.")
     aegra = AegraRuntime(url)
 
 database_url = os.getenv("AGENT_RUN_DATABASE_URL") if aegra else None
@@ -132,6 +137,14 @@ def chat_agent():
         else True
     )
     return build_chat_agent(make_chat_model(), checkpointer=checkpointer)
+
+
+local_runtime = LocalRuntime(
+    get_chat_graph=chat_agent,
+    get_pipeline_graph=lambda: pipeline_graph,
+    get_checkpointer=lambda: getattr(store, "checkpointer", None) if store is not None else None,
+)
+runtime: AegraRuntime | LocalRuntime = aegra if aegra is not None else local_runtime
 
 
 class CreateRun(BaseModel):
@@ -353,10 +366,10 @@ class Run(StoredRun):
         )
         thread_id = str(snapshot.thread_id)
         updates = {"todos": [todo.model_dump() for todo in todos]}
-        if aegra:
-            await aegra.client.threads.update_state(
+        if runtime.mode == "remote":
+            await runtime.update_thread_state(
                 thread_id,
-                values={
+                {
                     **updates,
                     "messages": [{"type": "ai", "content": report.content, "id": report.id}],
                 },
@@ -436,6 +449,7 @@ async def device_cleanup():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.store = store
+    app.state.runtime = runtime
     recent.set_sink(store)
     async with tracing_lifespan(app), device_cleanup():
         if isinstance(store, PostgresRuns):
@@ -472,10 +486,11 @@ app.include_router(session_model.router)
 
 
 def configure_direct_store(path: str | Path | None = ...) -> SqliteRuns | None:
-    """Configure or swap the direct-mode SQLite store and LangGraph checkpointers."""
+    """Configure or swap the SQLite store (and local checkpointers when in local mode)."""
     global store, pipeline_graph
-    if aegra:
+    if isinstance(store, PostgresRuns):
         app.state.store = store
+        app.state.runtime = runtime
         recent.set_sink(store)
         return None
     target = default_state_path() if path is ... else path
@@ -483,14 +498,18 @@ def configure_direct_store(path: str | Path | None = ...) -> SqliteRuns | None:
         store.close()
     if target is None:
         store = None
-        session_model.set_chat_checkpointer(None)
-        pipeline_graph = default_pipeline
+        if not aegra:
+            session_model.set_chat_checkpointer(None)
+            pipeline_graph = default_pipeline
     else:
         store = SqliteRuns(target)
-        session_model.set_chat_checkpointer(store.checkpointer)
-        pipeline_graph = build_pipeline(checkpointer=store.checkpointer)
-    chat_agent.cache_clear()
+        if not aegra:
+            session_model.set_chat_checkpointer(store.checkpointer)
+            pipeline_graph = build_pipeline(checkpointer=store.checkpointer)
+    if not aegra:
+        chat_agent.cache_clear()
     app.state.store = store
+    app.state.runtime = runtime
     recent.set_sink(store)
     return store if isinstance(store, SqliteRuns) else None
 
@@ -529,9 +548,19 @@ async def default_mode(request: Request):
         "auth_required": principal.auth_required,
         "authenticated": principal.authenticated,
         "user": principal.user,
+        "execution_mode": runtime.mode,
+        "recovery_enabled": bool(isinstance(store, PostgresRuns) and store.recovery),
+        "max_discovery_depth": MAX_DISCOVERY_DEPTH,
     }
     if aegra:
-        return {"chat": "server", "pipeline": "server", "managed": True, **auth_fields}
+        status = await aegra.health()
+        return {
+            "chat": "server",
+            "pipeline": "server",
+            "managed": True,
+            "remote_connected": bool(status.get("connected")),
+            **auth_fields,
+        }
     legacy = os.getenv("AGENT_MODEL", "").strip().partition(":")
     provider = os.getenv("LLM_PROVIDER") or (legacy[0] if legacy[1] else "openai")
     return {
@@ -617,6 +646,19 @@ async def get_session_detail(
         detail = _build_session_detail(thread_id, snapshots)
     if detail is None:
         raise HTTPException(404, "Session not found.")
+    if runtime.mode == "remote":
+        cp_id, values = await runtime.get_thread_state(str(thread_id))
+        if values:
+            meta = (detail.session.title, detail.session.pinned, str(detail.session.forked_from) if detail.session.forked_from else None)
+            hydrated = _build_session_detail(
+                thread_id,
+                detail.runs,
+                meta,
+                checkpoint_id=cp_id,
+                channel_values=values,
+            )
+            if hydrated is not None:
+                detail = hydrated
     return detail
 
 
@@ -686,6 +728,18 @@ async def fork_session_endpoint(
     )
     if result is None:
         raise HTTPException(404, "Session or checkpoint not found.")
+    if runtime.mode == "remote":
+        source_cp = None
+        if body.run_id is not None:
+            saved = await store.get(body.run_id, owner=principal.owner)
+            source_cp = saved.snapshot.checkpoint_id if saved else None
+        remote_cp = await runtime.fork_thread(
+            str(thread_id),
+            str(result["session_id"]),
+            up_to_checkpoint_id=source_cp,
+        )
+        if remote_cp is not None:
+            result["checkpoint_id"] = remote_cp
     return result
 
 
@@ -696,7 +750,7 @@ async def health():
             await conn.execute("SELECT 1")
     elif isinstance(store, SqliteRuns):
         await asyncio.to_thread(lambda: store.conn.execute("SELECT 1").fetchone())
-    return {"status": "ok"}
+    return {"status": "ok", "execution_mode": runtime.mode}
 
 
 async def get_run(run_id: UUID, owner: str | None = None) -> StoredRun:
@@ -839,27 +893,20 @@ async def execute(run: Run, payload, *, approved: bool | None = None):
 
 
 def _collect_run_metrics(
-    run: Run, started: float, first_token_at: float | None, tool_calls: int | None = None
+    run: Run,
+    tracker: StreamTracker,
+    *,
+    messages: list[object] | None = None,
+    tool_calls: int | None = None,
 ) -> RunMetrics:
-    latency_ms = round((time.perf_counter() - started) * 1000, 1)
-    ttft_ms = (
-        round((first_token_at - started) * 1000, 1) if first_token_at is not None else None
-    )
     spans = recent.read(run.snapshot.trace_id, str(run.snapshot.id))
-    usage = summarize_usage(spans)
-    out_tokens = int(usage.get("output_tokens") or 0)
-    gen_ms = max(latency_ms - (ttft_ms or 0.0), 1.0)
-    tps = round(out_tokens / (gen_ms / 1000.0), 1) if out_tokens > 0 else None
-    return RunMetrics(
-        latency_ms=latency_ms,
-        ttft_ms=ttft_ms,
-        tps=tps,
-        input_tokens=int(usage.get("input_tokens") or 0),
-        output_tokens=out_tokens,
-        total_tokens=int(usage.get("total_tokens") or 0),
-        calls=int(usage.get("calls") or 0),
-        tool_calls=len(run.snapshot.tools) if tool_calls is None else tool_calls,
-        effort=run.snapshot.effort,
+    span_usage = summarize_usage(spans)
+    return build_run_metrics(
+        run,
+        tracker,
+        span_usage=span_usage,
+        messages=messages,
+        tool_calls=tool_calls,
     )
 
 
@@ -944,142 +991,26 @@ def _schedule_auto_title(run: Run) -> None:
 async def execute_graph(
     run: Run, payload, tool_spans: ToolSpans | None, approved: bool | None
 ):
-    started = time.perf_counter()
-    first_token_at: float | None = None
     try:
         if aegra:
-            await aegra.execute(run, payload, approved, store)
-            return
-        state = run.snapshot
-        if state.workflow_execution is not None:
-            results = {}
-            handlers = BUILTIN_TASK_HANDLERS
-            if any(
-                step.handler == "llm_review"
-                for step in state.workflow_execution.steps.values()
-            ):
-                from agent_workbench_core.workflow_execution import review_handler
-
-                handlers = {
-                    **BUILTIN_TASK_HANDLERS,
-                    "llm_review": review_handler(run.model),
-                }
-            if tool_spans:
-                handlers = {
-                    key: tool_spans.wrap_handler(key, fn)
-                    for key, fn in handlers.items()
-                }
-            executor = (
-                plan_executor
-                if handlers is BUILTIN_TASK_HANDLERS
-                else build_workflow_executor(handlers).compile()
-            )
-            async for mode, data in executor.astream(
+            await aegra.execute(
+                run,
                 payload,
-                config={
-                    "recursion_limit": WORKFLOW_RECURSION_LIMIT,
-                    "callbacks": [tool_spans] if tool_spans else [],
-                },
-                stream_mode=["updates", "custom"],
-            ):
-                if mode == "custom":
-                    await run.plan_event(data)
-                elif "execute_task" in data:
-                    results.update(data["execute_task"].get("results", {}))
-
-            await run.finish_plan(
-                results, metrics=_collect_run_metrics(run, started, first_token_at)
+                approved,
+                store if isinstance(store, PostgresRuns) else None,
+                schedule_auto_title=_schedule_auto_title,
             )
             return
-        graph = pipeline_graph if state.kind == "pipeline" else run.agent()
-        modes = (
-            ["updates", "custom"]
-            if state.kind == "pipeline"
-            else ["messages", "updates"]
+        await local_runtime.execute(
+            run,
+            payload,
+            tool_spans=tool_spans,
+            plan_executor=plan_executor,
+            build_executor=build_workflow_executor,
+            collect_metrics=_collect_run_metrics,
+            latest_checkpoint_id=_latest_checkpoint_id,
+            schedule_auto_title=_schedule_auto_title,
         )
-        config = {"configurable": {"thread_id": str(state.thread_id)}}
-        if tool_spans:
-            config["callbacks"] = [tool_spans]
-        approval = None
-        reasoning_started: float | None = None
-        async for mode, data in graph.astream(payload, config, stream_mode=modes):
-            if mode == "messages":
-                message, _ = data
-                if isinstance(message, AIMessageChunk):
-                    r_delta = extract_reasoning_text(message)
-                    t_delta = message.text
-                    if r_delta:
-                        if reasoning_started is None:
-                            reasoning_started = time.perf_counter()
-                        await run.update(
-                            reasoning=run.snapshot.reasoning + r_delta,
-                            reasoning_active=True,
-                            reasoning_duration_ms=round((time.perf_counter() - reasoning_started) * 1000, 1),
-                        )
-                    if t_delta:
-                        if first_token_at is None:
-                            first_token_at = time.perf_counter()
-                        extra: dict[str, object] = {}
-                        if run.snapshot.reasoning_active:
-                            extra["reasoning_active"] = False
-                            if reasoning_started is not None:
-                                extra["reasoning_duration_ms"] = round(
-                                    (time.perf_counter() - reasoning_started) * 1000, 1
-                                )
-                        await run.update(output=run.snapshot.output + t_delta, **extra)
-                continue
-            if state.kind == "pipeline":
-                await run.workflow_event(mode, data)
-                if mode == "updates" and "__interrupt__" in data:
-                    approval = data["__interrupt__"][0].value
-            elif state.kind == "chat":
-                if todo_changes := todo_dag_changes(data, run.snapshot):
-                    await run.update(**todo_changes)
-                for update in data.values():
-                    if isinstance(update, dict):
-                        tools = [
-                            message
-                            for message in update.get("messages", [])
-                            if message.type == "tool" and message.name
-                        ]
-                        if tools:
-                            await run.update(
-                                tools=[
-                                    *run.snapshot.tools,
-                                    *(message.name for message in tools),
-                                ],
-                                tool_results=[
-                                    *run.snapshot.tool_results,
-                                    *(tool_result_text(message.content) for message in tools),
-                                ],
-                            )
-        if approval is not None:
-            await run.describe(
-                "Draft prepared and checked. Waiting for your approval.", approval
-            )
-            await run.update(status="waiting", approval=approval, step="review")
-        elif run.snapshot.status == "running":
-            if state.kind == "pipeline":
-                values = (await graph.aget_state(config)).values
-                accepted = values["approved"]
-                if accepted:
-                    await run.describe("The approved draft is ready.", values["result"])
-                await run.update(
-                    output=values["result"],
-                    step="review",
-                    status="completed" if accepted else "rejected",
-                    metrics=_collect_run_metrics(run, started, first_token_at),
-                    checkpoint_id=await _latest_checkpoint_id(state.thread_id),
-                )
-                _schedule_auto_title(run)
-            else:
-                values = (await graph.aget_state(config)).values
-                await run.complete_chat(
-                    values["messages"],
-                    metrics=_collect_run_metrics(run, started, first_token_at),
-                    checkpoint_id=await _latest_checkpoint_id(state.thread_id),
-                )
-                _schedule_auto_title(run)
     except asyncio.CancelledError:
         if not run.operation_id and run.snapshot.status != "cancelled":
             try:
@@ -1126,12 +1057,14 @@ async def create_run(request: CreateRun, http_request: Request) -> Snapshot:
             )
         ):
             raise HTTPException(422, "This operation requires a model.")
+        requested_model = agent_header(http_request, "model").strip() or None
         return await schedule_run(
             request,
             selected_model(http_request, bool(aegra), principal.owner),
             provider,
             effort=agent_header(http_request, "effort").strip() or None,
             owner=principal.owner,
+            requested_model=requested_model if aegra else None,
         )
 
 
@@ -1175,6 +1108,7 @@ async def schedule_run(
     *,
     effort: str | None = None,
     owner: str = "default",
+    requested_model: str | None = None,
 ) -> Snapshot:
     if previous := await previous_submission(request, owner):
         return previous
@@ -1239,7 +1173,7 @@ async def schedule_run(
         provider=provider,
         kind=request.kind,
         prompt=request.prompt,
-        model_label=model_label(model),
+        model_label=model_label(model) or requested_model,
         effort=effort,
         todos=request.todos if request.kind == "chat" else None,
         workflow_tasks=request.workflow_tasks,
