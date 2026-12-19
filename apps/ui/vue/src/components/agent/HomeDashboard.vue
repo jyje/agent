@@ -58,40 +58,40 @@ const features = computed(() => [
 </script>
 
 <template>
-  <div class="orbit-home">
-    <section class="orbit-home-hero" aria-label="jyje/agent">
-      <div class="orbit-home-hero-head">
+  <div class="agent-home">
+    <section class="agent-home-hero" aria-label="jyje/agent">
+      <div class="agent-home-hero-head">
         <span class="workbench-logo" aria-hidden="true" />
         <h2>jyje/agent</h2>
       </div>
       <p>{{ t.homeTagline }}</p>
-      <div class="orbit-home-cta">
+      <div class="agent-home-cta">
         <Button size="sm" @click="emit('newSession')"><Plus /> {{ t.homeStart }}</Button>
         <Button size="sm" variant="outline" @click="emit('navigate', 'gallery')"><LayoutGrid /> {{ t.homeExploreGallery }}</Button>
         <Button size="sm" variant="outline" @click="emit('navigate', 'settings')"><Settings /> {{ t.homeConfigureModels }}</Button>
       </div>
     </section>
 
-    <section class="orbit-home-section" :aria-label="t.homeStatusTitle">
+    <section class="agent-home-section" :aria-label="t.homeStatusTitle">
       <h3>{{ t.homeStatusTitle }}</h3>
-      <div class="orbit-home-kpis">
-        <div class="orbit-home-kpi" :data-status="ready ? 'online' : undefined">
+      <div class="agent-home-kpis">
+        <div class="agent-home-kpi" :data-status="ready ? 'online' : undefined">
           <span>{{ t.homeRuntime }}</span>
           <strong>{{ ready ? t.homeConnected : t.homeOffline }}</strong>
           <small>{{ ui.server?.managed ? t.homeManagedAegra : t.homeDirectSqlite }}</small>
         </div>
-        <button type="button" class="orbit-home-kpi" @click="emit('navigate', 'settings')">
+        <button type="button" class="agent-home-kpi" @click="emit('navigate', 'settings')">
           <span>{{ t.homeProvidersLabel }}</span>
           <strong>{{ liveModels }}</strong>
           <small>{{ ui.savedProviders.length }} {{ t.providers }}</small>
         </button>
-        <button type="button" class="orbit-home-kpi" :data-alert="summary.waiting > 0 || undefined"
+        <button type="button" class="agent-home-kpi" :data-alert="summary.waiting > 0 || undefined"
           @click="waitingSession ? emit('openSession', waitingSession.id) : emit('navigate', 'sessions')">
           <span>{{ t.sessions }}</span>
           <strong>{{ ui.sessions.length }}</strong>
           <small>{{ t.homeWaitingLabel }}: {{ summary.waiting }}</small>
         </button>
-        <button type="button" class="orbit-home-kpi" @click="emit('navigate', 'observe')">
+        <button type="button" class="agent-home-kpi" @click="emit('navigate', 'observe')">
           <span>{{ t.totalTokens }}</span>
           <strong>{{ summary.total_tokens.toLocaleString() }}</strong>
           <small>{{ summary.calls }} {{ t.calls }} · {{ t.approvalRate }} {{ summary.approvalRate == null ? "–" : `${summary.approvalRate}%` }}</small>
@@ -99,10 +99,10 @@ const features = computed(() => [
       </div>
     </section>
 
-    <section class="orbit-home-section" :aria-label="t.homeFeaturesTitle">
+    <section class="agent-home-section" :aria-label="t.homeFeaturesTitle">
       <h3>{{ t.homeFeaturesTitle }}</h3>
-      <div class="orbit-home-features">
-        <button v-for="item in features" :key="item.key" type="button" class="orbit-home-feature" @click="item.action()">
+      <div class="agent-home-features">
+        <button v-for="item in features" :key="item.key" type="button" class="agent-home-feature" @click="item.action()">
           <component :is="item.icon" aria-hidden="true" />
           <strong>{{ item.title }}</strong>
           <p>{{ item.desc }}</p>
@@ -110,11 +110,11 @@ const features = computed(() => [
       </div>
     </section>
 
-    <section class="orbit-home-section" :aria-label="t.homeRecentTitle">
+    <section class="agent-home-section" :aria-label="t.homeRecentTitle">
       <h3>{{ t.homeRecentTitle }}</h3>
-      <div v-if="recentSessions.length" class="orbit-home-recent">
+      <div v-if="recentSessions.length" class="agent-home-recent">
         <button v-for="session in recentSessions" :key="session.id" type="button"
-          class="orbit-home-recent-row" @click="emit('openSession', session.id)">
+          class="agent-home-recent-row" @click="emit('openSession', session.id)">
           <Pin v-if="session.pinned" aria-hidden="true" />
           <GitFork v-else-if="session.forked_from" aria-hidden="true" />
           <Sparkles v-else aria-hidden="true" />

@@ -128,27 +128,27 @@ export function Workbench({ initialView = "home", initialSessionId }: { initialV
           </button>
         </h1>
         <nav className="workbench-nav" aria-label={t.views}>
-          <div className="orbit-sessions-row">
+          <div className="agent-sessions-row">
             <Button variant="ghost" className="workbench-mode" aria-current={view === "sessions" ? "page" : undefined}
               onClick={() => open("sessions")}>
               <Sparkles /> {t.sessions}
             </Button>
-            <Button variant="ghost" size="icon" className="orbit-session-add"
+            <Button variant="ghost" size="icon" className="agent-session-add"
               aria-label={t.newSession} title={t.newSession} disabled={busy || active}
               onClick={newSession}>
               <Plus />
             </Button>
           </div>
           {ui.sessions.length > 0 && (
-            <div className="orbit-tree" role="group" aria-label={t.recent}>
+            <div className="agent-tree" role="group" aria-label={t.recent}>
               {ui.sessions.length >= 3 && (
-                <label className="orbit-session-search">
+                <label className="agent-session-search">
                   <Search aria-hidden="true" />
                   <input type="search" value={sessionQuery} onChange={e => setSessionQuery(e.target.value)}
                     placeholder={t.searchSessions} aria-label={t.searchSessions} />
                 </label>
               )}
-              <div className="orbit-history">
+              <div className="agent-history">
                 {filteredSessions.map(session => (
                   <SessionRow key={session.id} session={session}
                     active={view === "sessions" && session.id === currentRun?.thread_id}
@@ -172,7 +172,7 @@ export function Workbench({ initialView = "home", initialSessionId }: { initialV
             </Button>;
           })}
         </nav>
-        <div className="orbit-bottom">
+        <div className="agent-bottom">
           <Button variant="ghost" className="workbench-mode" aria-current={view === "settings" ? "page" : undefined}
             onClick={() => open("settings")}><Settings />{t.settings}</Button>
         </div>
@@ -205,7 +205,7 @@ export function Workbench({ initialView = "home", initialSessionId }: { initialV
               {timeline.length === 0 ? (
                 <div className="workbench-empty">
                   <div className="workbench-welcome">
-                    <span className="workbench-orbit" aria-hidden="true">
+                    <span className="workbench-emblem" aria-hidden="true">
                       {Array.from({ length: 36 }, (_, index) => <i key={index} style={{ transform: `rotate(${index * 5}deg)` }} />)}
                     </span>
                     <h2 className="workbench-heading">{kind === "chat" ? t.welcome : t.workflowTitle}</h2>

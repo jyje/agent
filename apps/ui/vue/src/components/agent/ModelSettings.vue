@@ -128,18 +128,18 @@ function connect(event: Event, provider: StandaloneProvider) {
 </script>
 
 <template>
-  <div class="orbit-settings-page">
-    <header class="orbit-settings-head">
+  <div class="agent-settings-page">
+    <header class="agent-settings-head">
       <h2>{{ t.settings }}</h2>
       <p>{{ t.settingsHint }}</p>
     </header>
-    <label class="orbit-language">{{ t.language }}
+    <label class="agent-language">{{ t.language }}
           <select :value="ui.locale" @change="api?.setLocale(($event.target as HTMLSelectElement).value === 'ko' ? 'ko' : 'en')">
             <option value="en">English</option><option value="ko">한국어</option>
           </select>
         </label>
-        <div v-if="ui.auth?.required" class="orbit-provider">
-          <div class="orbit-language">
+        <div v-if="ui.auth?.required" class="agent-provider">
+          <div class="agent-language">
             <strong>{{ t.access }}</strong>
             <Button v-if="ui.auth.authenticated" type="button" variant="outline" size="sm" :disabled="disabled" @click="api?.signOut()">{{ t.signOut }}</Button>
           </div>
@@ -151,7 +151,7 @@ function connect(event: Event, provider: StandaloneProvider) {
           <p v-if="ui.auth.error" role="alert">{{ ui.auth.error }}</p>
         </div>
 
-        <div class="orbit-providers-head">
+        <div class="agent-providers-head">
           <h3>{{ t.providers }}</h3>
           <Button v-if="!ui.server?.managed" type="button" variant="ghost" size="icon-sm"
             :aria-label="t.addProvider" :title="t.addProvider" :disabled="authLocked(ui)"
@@ -162,7 +162,7 @@ function connect(event: Event, provider: StandaloneProvider) {
         <p v-if="ui.server?.managed">{{ t.managed }}</p>
 
         <template v-else>
-          <form v-if="addOpen" class="orbit-provider-form" @submit.prevent="submitAdd">
+          <form v-if="addOpen" class="agent-provider-form" @submit.prevent="submitAdd">
             <select :aria-label="t.providerType" :value="addType" @change="onTypeChange(($event.target as HTMLSelectElement).value as ProviderType)">
               <option v-for="group in apiGroups" :key="group" :value="group">{{ names[group] }}</option>
             </select>
@@ -170,14 +170,14 @@ function connect(event: Event, provider: StandaloneProvider) {
             <Input v-model="addKey" type="password" autocomplete="off" :placeholder="t.apiKey" :aria-label="t.apiKey" required />
             <Input v-model="addBaseUrl" :placeholder="defaultBaseUrls[addType]" :aria-label="t.baseUrl" />
             <p v-if="addError" role="alert">{{ addError }}</p>
-            <div class="orbit-provider-form-actions">
+            <div class="agent-provider-form-actions">
               <Button type="button" variant="ghost" size="sm" @click="addOpen = false">{{ t.cancelEdit }}</Button>
               <Button type="submit" size="sm" :disabled="addBusy">{{ addBusy ? t.pending : t.save }}</Button>
             </div>
           </form>
 
-          <div v-for="group in apiGroups" :key="group" class="orbit-provider-group">
-            <div class="orbit-provider-group-head">
+          <div v-for="group in apiGroups" :key="group" class="agent-provider-group">
+            <div class="agent-provider-group-head">
               <i class="provider-mark" :data-provider="group" aria-hidden="true" />
               <span>{{ names[group] }}</span>
               <Button type="button" variant="ghost" size="icon-sm"
@@ -186,19 +186,19 @@ function connect(event: Event, provider: StandaloneProvider) {
                 <Plus />
               </Button>
             </div>
-            <p v-if="!groupItems(group).length" class="orbit-provider-empty">{{ t.noGroupProviders }}</p>
-            <div v-else class="orbit-provider-items">
-              <div v-for="item in groupItems(group)" :key="item.id" class="orbit-provider-item">
-                <div class="orbit-provider-item-row">
+            <p v-if="!groupItems(group).length" class="agent-provider-empty">{{ t.noGroupProviders }}</p>
+            <div v-else class="agent-provider-items">
+              <div v-for="item in groupItems(group)" :key="item.id" class="agent-provider-item">
+                <div class="agent-provider-item-row">
                   <label>
                     <input type="checkbox" :checked="item.enabled"
                       :disabled="authLocked(ui) || (disabled && !ui.reconnect && ui.model.provider === item.id)"
                       @change="api?.toggleSaved(item.id, ($event.target as HTMLInputElement).checked)" />
-                    <span class="orbit-provider-item-name">{{ item.name }}</span>
+                    <span class="agent-provider-item-name">{{ item.name }}</span>
                     <small v-if="ui.connections[item.id]?.busy">{{ t.pending }}</small>
                     <small v-else-if="count(item.id)">{{ count(item.id) }} {{ t.models }}</small>
                   </label>
-                  <div class="orbit-provider-item-actions">
+                  <div class="agent-provider-item-actions">
                     <Button type="button" variant="ghost" size="icon-sm" :aria-label="t.editProvider" :title="t.editProvider"
                       :disabled="authLocked(ui)" @click="editingId === item.id ? cancelEdit() : startEdit(item)">
                       <Pencil />
@@ -211,12 +211,12 @@ function connect(event: Event, provider: StandaloneProvider) {
                   </div>
                 </div>
                 <p v-if="ui.connections[item.id]?.error" role="alert">{{ ui.connections[item.id]?.error }}</p>
-                <form v-if="editingId === item.id" class="orbit-provider-form" @submit.prevent="submitEdit(item)">
+                <form v-if="editingId === item.id" class="agent-provider-form" @submit.prevent="submitEdit(item)">
                   <Input v-model="editName" :placeholder="t.providerName" :aria-label="t.providerName" required />
                   <Input v-model="editKey" type="password" autocomplete="off" :placeholder="t.apiKeyOptional" :aria-label="t.apiKey" />
                   <Input v-model="editBaseUrl" :placeholder="defaultBaseUrls[item.type]" :aria-label="t.baseUrl" />
                   <p v-if="editError" role="alert">{{ editError }}</p>
-                  <div class="orbit-provider-form-actions">
+                  <div class="agent-provider-form-actions">
                     <Button type="button" variant="ghost" size="sm" @click="cancelEdit">{{ t.cancelEdit }}</Button>
                     <Button type="submit" size="sm" :disabled="editBusy">{{ editBusy ? t.pending : t.save }}</Button>
                   </div>
@@ -225,7 +225,7 @@ function connect(event: Event, provider: StandaloneProvider) {
             </div>
           </div>
 
-          <div v-for="p in standaloneProviders" :key="p" class="orbit-provider">
+          <div v-for="p in standaloneProviders" :key="p" class="agent-provider">
             <label><i class="provider-mark" :data-provider="p" aria-hidden="true" />{{ names[p] }}
               <small v-if="count(p)">{{ count(p) }} {{ t.models }}</small>
               <input type="checkbox" :checked="!!ui.connections[p]?.enabled" :disabled="authLocked(ui) || (disabled && !ui.reconnect && ui.model.provider === p)"

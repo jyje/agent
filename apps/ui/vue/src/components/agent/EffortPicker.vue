@@ -27,7 +27,7 @@ function pick(level: string) {
       </Button>
     </PopoverTrigger>
     <PopoverPortal>
-      <PopoverContent align="end" :side-offset="8" class="orbit-menu effort-menu" :aria-label="t.effort">
+      <PopoverContent align="end" :side-offset="8" class="agent-menu effort-menu" :aria-label="t.effort">
         <strong>{{ t.effort }}</strong>
         <div class="model-list">
           <Button v-for="level in ['', ...levels]" :key="level || 'default'" type="button" variant="ghost"

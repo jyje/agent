@@ -89,7 +89,7 @@ const locale = computed(() => props.ui.locale);
 </script>
 
 <template>
-  <div class="orbit-observe" :data-detail="!!picked">
+  <div class="agent-observe" :data-detail="!!picked">
     <div class="obs-metrics" role="list" :aria-label="t.workspaceUsage">
       <div role="listitem"><span>{{ t.sessions }}</span><strong>{{ totals.sessions }}</strong></div>
       <div role="listitem"><span>{{ t.traces }}</span><strong>{{ totals.traces }}</strong></div>

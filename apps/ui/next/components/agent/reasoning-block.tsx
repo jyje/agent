@@ -5,6 +5,8 @@ import { Brain, ChevronDown } from "lucide-react";
 import Markdown from "react-markdown";
 import type { Copy } from "@workbench/design-tokens/locale";
 
+const AUTO_CLOSE_DELAY_MS = 850;
+
 export function ReasoningBlock({
   reasoning,
   streaming = false,
@@ -16,19 +18,26 @@ export function ReasoningBlock({
   durationMs?: number | null;
   t: Copy;
 }) {
-  const [open, setOpen] = useState(streaming);
+  // Start closed when mounting into a live stream so CSS transitions smoothly 0fr -> 1fr.
+  const [open, setOpen] = useState(false);
   const userToggled = useRef(false);
-  const prevStreaming = useRef(streaming);
+  const prevStreaming = useRef(false);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame: number | undefined;
     if (streaming) {
-      if (!userToggled.current) setOpen(true);
+      if (!userToggled.current) {
+        frame = requestAnimationFrame(() => setOpen(true));
+      }
     } else if (prevStreaming.current && !userToggled.current) {
-      timer = setTimeout(() => setOpen(false), 450);
+      timer = setTimeout(() => setOpen(false), AUTO_CLOSE_DELAY_MS);
     }
     prevStreaming.current = streaming;
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [streaming]);
 
   if (!reasoning && !streaming) return null;
@@ -39,11 +48,13 @@ export function ReasoningBlock({
       ? `${t.thoughtFor} ${durationMs < 1000 ? `${Math.round(durationMs)}ms` : `${(durationMs / 1000).toFixed(1)}s`}`
       : t.thoughtFewSeconds;
 
+  const visible = open && !!reasoning;
+
   return (
-    <section className="orbit-reasoning" data-open={open} aria-label={t.reasoningLabel}>
+    <section className="agent-reasoning" data-open={open} aria-label={t.reasoningLabel}>
       <button
         type="button"
-        className="orbit-reasoning-trigger"
+        className="agent-reasoning-trigger"
         aria-expanded={open}
         onClick={() => {
           userToggled.current = true;
@@ -51,14 +62,18 @@ export function ReasoningBlock({
         }}
       >
         <Brain aria-hidden="true" />
-        <span className={streaming ? "orbit-reasoning-shimmer" : undefined}>{summary}</span>
-        <ChevronDown className="orbit-reasoning-chevron" aria-hidden="true" />
+        <span className={streaming ? "agent-reasoning-shimmer" : undefined}>{summary}</span>
+        <ChevronDown className="agent-reasoning-chevron" aria-hidden="true" />
       </button>
-      {open && reasoning && (
-        <div className="orbit-reasoning-content">
-          <Markdown skipHtml>{reasoning}</Markdown>
+      <div className="agent-collapsible" data-open={visible} aria-hidden={!visible}>
+        <div className="agent-collapsible-inner">
+          {reasoning && (
+            <div className="agent-reasoning-content">
+              <Markdown skipHtml>{reasoning}</Markdown>
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </section>
   );
 }

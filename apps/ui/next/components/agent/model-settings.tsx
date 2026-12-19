@@ -51,7 +51,7 @@ export function ModelPicker({ ui, api, t, disabled, show, kind }: Controls & {ki
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="end" sideOffset={8} className="orbit-menu" aria-label={t.choose}>
+        <Popover.Content align="end" sideOffset={8} className="agent-menu" aria-label={t.choose}>
           <label><Search /><Input placeholder={t.search} value={search} onChange={e => setSearch(e.target.value)} /></label>
           <div className="model-list">
             {grouped.standalone.map(m => <Button key={`${m.provider}:${m.id}`} variant="ghost" type="button"
@@ -101,7 +101,7 @@ export function EffortPicker({ ui, api, t, disabled }: Controls) {
       </Button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content align="end" sideOffset={8} className="orbit-menu effort-menu" aria-label={t.effort}>
+      <Popover.Content align="end" sideOffset={8} className="agent-menu effort-menu" aria-label={t.effort}>
         <strong>{t.effort}</strong>
         <div className="model-list">
           {["", ...levels].map(level => <Button key={level || "default"} type="button" variant="ghost"
@@ -121,7 +121,7 @@ export function Feedback({ run, controls }: { run: Run; controls: Controls }) {
   const meta = runModelMeta(run, ui.savedProviders);
   const details = runMetaDetails(run, ui.savedProviders);
   if (!isTerminal(run.status)) return null;
-  return <div className="orbit-actions orbit-action-enter">
+  return <div className="agent-actions agent-action-enter">
     {[1, 0].map(v => <Button key={v} variant="ghost" size="icon-sm" aria-pressed={rating?.value === v}
       disabled={!!ui.pending} aria-label={v ? t.good : t.bad} title={v ? t.good : t.bad}
       onClick={() => api?.rate(run.id, v)}>{v ? <ThumbsUp /> : <ThumbsDown />}</Button>)}
@@ -131,10 +131,10 @@ export function Feedback({ run, controls }: { run: Run; controls: Controls }) {
         onClick={() => { void api?.forkSession(run.thread_id, run.id); }}><GitFork /></Button>
     )}
     {meta && (
-      <button type="button" className="orbit-meta-trigger" onClick={() => show("observe", run)}>
+      <button type="button" className="agent-meta-trigger" onClick={() => show("observe", run)}>
         {providerIcon && <Mark id={providerIcon} />}
         <span>{meta}</span>
-        <dl className="orbit-meta-tip" role="tooltip">
+        <dl className="agent-meta-tip" role="tooltip">
           {details.provider && <><dt>{t.providers}</dt><dd>{details.provider}</dd></>}
           {details.model && <><dt>{t.model}</dt><dd>{details.model}{details.effort ? ` (${details.effort})` : ""}</dd></>}
           {details.latency && <><dt>{t.latency}</dt><dd>{details.latency}</dd></>}
@@ -253,18 +253,18 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
     }
   };
 
-  return <div className="orbit-settings-page">
-      <header className="orbit-settings-head">
+  return <div className="agent-settings-page">
+      <header className="agent-settings-head">
         <h2>{t.settings}</h2>
         <p>{t.settingsHint}</p>
       </header>
-      <label className="orbit-language">{t.language}
+      <label className="agent-language">{t.language}
           <select value={ui.locale} onChange={e => api?.setLocale(e.target.value === "ko" ? "ko" : "en")}>
             <option value="en">English</option><option value="ko">한국어</option>
           </select>
         </label>
-        {ui.auth?.required && <div className="orbit-provider">
-          <div className="orbit-language">
+        {ui.auth?.required && <div className="agent-provider">
+          <div className="agent-language">
             <strong>{t.access}</strong>
             {ui.auth.authenticated && <Button type="button" variant="outline" size="sm" disabled={disabled}
               onClick={() => void api?.signOut()}>{t.signOut}</Button>}
@@ -279,7 +279,7 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
           {ui.auth.error && <p role="alert">{ui.auth.error}</p>}
         </div>}
 
-        <div className="orbit-providers-head">
+        <div className="agent-providers-head">
           <h3>{t.providers}</h3>
           {!ui.server?.managed && (
             <Button type="button" variant="ghost" size="icon-sm" aria-label={t.addProvider} title={t.addProvider}
@@ -290,7 +290,7 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
         </div>
         {ui.server?.managed ? <p>{t.managed}</p> : <>
           {addOpen && (
-            <form className="orbit-provider-form" onSubmit={submitAdd}>
+            <form className="agent-provider-form" onSubmit={submitAdd}>
               <select aria-label={t.providerType} value={addType}
                 onChange={e => onTypeChange(e.target.value as ProviderType)}>
                 {apiGroups.map(group => <option key={group} value={group}>{names[group]}</option>)}
@@ -302,7 +302,7 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
               <Input value={addBaseUrl} onChange={e => setAddBaseUrl(e.target.value)}
                 placeholder={defaultBaseUrls[addType]} aria-label={t.baseUrl} />
               {addError && <p role="alert">{addError}</p>}
-              <div className="orbit-provider-form-actions">
+              <div className="agent-provider-form-actions">
                 <Button type="button" variant="ghost" size="sm" onClick={() => setAddOpen(false)}>{t.cancelEdit}</Button>
                 <Button type="submit" size="sm" disabled={addBusy}>{addBusy ? t.pending : t.save}</Button>
               </div>
@@ -311,8 +311,8 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
 
           {apiGroups.map(group => {
             const items = ui.savedProviders.filter(item => item.type === group);
-            return <div key={group} className="orbit-provider-group">
-              <div className="orbit-provider-group-head">
+            return <div key={group} className="agent-provider-group">
+              <div className="agent-provider-group-head">
                 <Mark id={group} />
                 <span>{names[group]}</span>
                 <Button type="button" variant="ghost" size="icon-sm" aria-label={`${t.addProvider} (${names[group]})`}
@@ -320,21 +320,21 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
                   <Plus />
                 </Button>
               </div>
-              {!items.length ? <p className="orbit-provider-empty">{t.noGroupProviders}</p> : (
-                <div className="orbit-provider-items">
+              {!items.length ? <p className="agent-provider-empty">{t.noGroupProviders}</p> : (
+                <div className="agent-provider-items">
                   {items.map(item => {
                     const count = ui.models.filter(m => m.provider === item.id).length;
                     const status = ui.connections[item.id];
-                    return <div key={item.id} className="orbit-provider-item">
-                      <div className="orbit-provider-item-row">
+                    return <div key={item.id} className="agent-provider-item">
+                      <div className="agent-provider-item-row">
                         <label>
                           <input type="checkbox" checked={item.enabled}
                             disabled={authLocked(ui) || (disabled && !ui.reconnect && ui.model.provider === item.id)}
                             onChange={e => void api?.toggleSaved(item.id, e.target.checked)} />
-                          <span className="orbit-provider-item-name">{item.name}</span>
+                          <span className="agent-provider-item-name">{item.name}</span>
                           {status?.busy ? <small>{t.pending}</small> : count > 0 && <small>{count} {t.models}</small>}
                         </label>
-                        <div className="orbit-provider-item-actions">
+                        <div className="agent-provider-item-actions">
                           <Button type="button" variant="ghost" size="icon-sm" aria-label={t.editProvider}
                             title={t.editProvider} disabled={authLocked(ui)}
                             onClick={() => editingId === item.id ? setEditingId(null) : startEdit(item)}>
@@ -350,7 +350,7 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
                       </div>
                       {status?.error && <p role="alert">{status.error}</p>}
                       {editingId === item.id && (
-                        <form className="orbit-provider-form" onSubmit={e => void submitEdit(e, item)}>
+                        <form className="agent-provider-form" onSubmit={e => void submitEdit(e, item)}>
                           <Input value={editName} onChange={e => setEditName(e.target.value)}
                             placeholder={t.providerName} aria-label={t.providerName} required />
                           <Input type="password" autoComplete="off" value={editKey} onChange={e => setEditKey(e.target.value)}
@@ -358,7 +358,7 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
                           <Input value={editBaseUrl} onChange={e => setEditBaseUrl(e.target.value)}
                             placeholder={defaultBaseUrls[item.type]} aria-label={t.baseUrl} />
                           {editError && <p role="alert">{editError}</p>}
-                          <div className="orbit-provider-form-actions">
+                          <div className="agent-provider-form-actions">
                             <Button type="button" variant="ghost" size="sm" onClick={() => setEditingId(null)}>{t.cancelEdit}</Button>
                             <Button type="submit" size="sm" disabled={editBusy}>{editBusy ? t.pending : t.save}</Button>
                           </div>
@@ -374,7 +374,7 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
           {standaloneProviders.map(p => {
             const status = ui.connections[p];
             const count = ui.models.filter(m => m.provider === p).length;
-            return <div key={p} className="orbit-provider">
+            return <div key={p} className="agent-provider">
               <label><Mark id={p} />{names[p]}{count > 0 && <small>{count} {t.models}</small>}
                 <input type="checkbox" checked={!!status?.enabled} disabled={authLocked(ui) || (disabled && !ui.reconnect && ui.model.provider === p)}
                   onChange={e => api?.toggle(p, e.target.checked)} /></label>

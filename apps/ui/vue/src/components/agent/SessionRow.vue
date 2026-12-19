@@ -52,30 +52,30 @@ function cancelRename() {
 </script>
 
 <template>
-  <div class="orbit-session-item" :data-active="active || undefined">
-    <form v-if="editing" class="orbit-session-rename" @submit.prevent="commitRename">
+  <div class="agent-session-item" :data-active="active || undefined">
+    <form v-if="editing" class="agent-session-rename" @submit.prevent="commitRename">
       <input ref="inputRef" v-model="draft" :aria-label="t.rename" maxlength="64"
         @keydown.esc.prevent="cancelRename" @blur="commitRename" />
     </form>
     <template v-else>
-      <Button variant="ghost" class="orbit-session-open" :title="session.title"
+      <Button variant="ghost" class="agent-session-open" :title="session.title"
         :data-status="session.status" :data-kind="session.kind"
         :aria-current="active || undefined" :disabled="disabled"
         @click="emit('open', session.id)">
-        <Pin v-if="session.pinned" class="orbit-session-pin" aria-hidden="true" />
-        <GitFork v-if="session.forked_from" class="orbit-session-fork" :title="t.forkedFrom" aria-hidden="true" />
+        <Pin v-if="session.pinned" class="agent-session-pin" aria-hidden="true" />
+        <GitFork v-if="session.forked_from" class="agent-session-fork" :title="t.forkedFrom" aria-hidden="true" />
         <span>{{ session.title }}</span>
       </Button>
       <PopoverRoot :open="menuOpen" @update:open="v => { menuOpen = v }">
         <PopoverTrigger as-child>
-          <Button type="button" variant="ghost" size="icon-sm" class="orbit-session-more"
+          <Button type="button" variant="ghost" size="icon-sm" class="agent-session-more"
             :aria-label="t.sessionActions" :title="t.sessionActions" :disabled="disabled"
             @click.stop>
             <Ellipsis />
           </Button>
         </PopoverTrigger>
         <PopoverPortal>
-          <PopoverContent align="start" side="right" :side-offset="6" class="orbit-session-menu" :aria-label="t.sessionActions">
+          <PopoverContent align="start" side="right" :side-offset="6" class="agent-session-menu" :aria-label="t.sessionActions">
             <Button type="button" variant="ghost" @click="startRename">
               <Pencil /><span>{{ t.rename }}</span>
             </Button>

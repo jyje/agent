@@ -91,7 +91,7 @@ export function Observability({ ui, api, t, focus, onOpen }:
   const status = (value: Run["status"]) => <span className="obs-status" data-status={value}>{t[value]}</span>;
   const locale = ui.locale;
 
-  return <div className="orbit-observe" data-detail={!!picked}>
+  return <div className="agent-observe" data-detail={!!picked}>
     <div className="obs-metrics" role="list" aria-label={t.workspaceUsage}>
       <div role="listitem"><span>{t.sessions}</span><strong>{totals.sessions}</strong></div>
       <div role="listitem"><span>{t.traces}</span><strong>{totals.traces}</strong></div>

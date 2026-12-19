@@ -27,7 +27,7 @@ const icon = (m: Model) => m.provider === "none" ? CircleOff : m.provider === "s
         </Button>
       </PopoverTrigger>
       <PopoverPortal>
-        <PopoverContent align="end" :side-offset="8" class="orbit-menu" :aria-label="t.choose">
+        <PopoverContent align="end" :side-offset="8" class="agent-menu" :aria-label="t.choose">
           <label><Search /><Input v-model="query" :placeholder="t.search" /></label>
           <div class="model-list">
             <Button v-for="m in grouped.standalone" :key="m.provider + ':' + m.id" type="button" variant="ghost"

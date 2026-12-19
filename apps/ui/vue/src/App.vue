@@ -176,22 +176,22 @@ function useExample(text: string) {
         </button>
       </h1>
       <nav class="workbench-nav" :aria-label="t.views">
-        <div class="orbit-sessions-row">
+        <div class="agent-sessions-row">
           <Button variant="ghost" class="workbench-mode" :aria-current="view === 'sessions' ? 'page' : undefined"
             @click="show('sessions')">
             <SparklesIcon /> {{ t.sessions }}
           </Button>
-          <Button variant="ghost" size="icon" class="orbit-session-add"
+          <Button variant="ghost" size="icon" class="agent-session-add"
             :aria-label="t.newSession" :title="t.newSession" :disabled="!ready || state.busy || active" @click="newSession">
             <PlusIcon />
           </Button>
         </div>
-        <div v-if="ui.sessions.length" class="orbit-tree" role="group" :aria-label="t.recent">
-          <label v-if="ui.sessions.length >= 3" class="orbit-session-search">
+        <div v-if="ui.sessions.length" class="agent-tree" role="group" :aria-label="t.recent">
+          <label v-if="ui.sessions.length >= 3" class="agent-session-search">
             <SearchIcon aria-hidden="true" />
             <input v-model="sessionQuery" type="search" :placeholder="t.searchSessions" :aria-label="t.searchSessions" />
           </label>
-          <div class="orbit-history">
+          <div class="agent-history">
             <SessionRow v-for="session in filteredSessions" :key="session.id" :session="session"
               :active="view === 'sessions' && session.id === currentRun?.thread_id"
               :disabled="state.busy || active" :t="t"
@@ -209,7 +209,7 @@ function useExample(text: string) {
           <component :is="viewIcons[target]" /> {{ t[target] }}
         </Button>
       </nav>
-      <div class="orbit-bottom">
+      <div class="agent-bottom">
         <Button variant="ghost" class="workbench-mode" :aria-current="view === 'settings' ? 'page' : undefined"
           @click="show('settings')"><Settings />{{ t.settings }}</Button>
       </div>
@@ -250,7 +250,7 @@ function useExample(text: string) {
               </div>
               <div v-else-if="!timeline.length" class="workbench-empty">
                 <div class="workbench-welcome">
-                  <span class="workbench-orbit" aria-hidden="true">
+                  <span class="workbench-emblem" aria-hidden="true">
                     <i v-for="n in 36" :key="n" :style="{ transform: `rotate(${(n - 1) * 5}deg)` }" />
                   </span>
                   <h2 class="workbench-heading">{{ kind === "chat" ? t.welcome : t.workflowTitle }}</h2>
@@ -298,7 +298,7 @@ function useExample(text: string) {
                                 <Button size="sm" variant="outline" :disabled="state.busy" @click="workbench?.decide(false)">{{ t.reject }}</Button>
                               </div>
                             </section>
-                            <div v-if="isTerminal(item.status)" class="orbit-actions orbit-action-enter">
+                            <div v-if="isTerminal(item.status)" class="agent-actions agent-action-enter">
                               <Button v-for="v in [1, 0]" :key="v" variant="ghost" size="icon-sm" :disabled="!!ui.pending"
                                 :aria-pressed="ui.ratings[item.id]?.value === v" :aria-label="v ? t.good : t.bad"
                                 :title="v ? t.good : t.bad" @click="workbench?.rate(item.id, v)">
@@ -308,12 +308,12 @@ function useExample(text: string) {
                               <Button v-if="ui.server?.persistent" variant="ghost" size="icon-sm"
                                 :title="t.forkFromHere" :aria-label="t.forkFromHere" :disabled="state.busy || active"
                                 @click="workbench?.forkSession(item.thread_id, item.id)"><GitFork /></Button>
-                              <button v-if="runModelMeta(item, ui.savedProviders)" type="button" class="orbit-meta-trigger"
+                              <button v-if="runModelMeta(item, ui.savedProviders)" type="button" class="agent-meta-trigger"
                                 @click="observe(item)">
                                 <i v-if="runProviderMark(item, ui.savedProviders)" class="provider-mark"
                                   :data-provider="runProviderMark(item, ui.savedProviders)" aria-hidden="true" />
                                 <span>{{ runModelMeta(item, ui.savedProviders) }}</span>
-                                <dl class="orbit-meta-tip" role="tooltip">
+                                <dl class="agent-meta-tip" role="tooltip">
                                   <template v-if="runMetaDetails(item, ui.savedProviders).provider">
                                     <dt>{{ t.providers }}</dt><dd>{{ runMetaDetails(item, ui.savedProviders).provider }}</dd>
                                   </template>

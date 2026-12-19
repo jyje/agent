@@ -27,40 +27,40 @@ export function HomeDashboard({ ui, t, ready, onNavigate, onNewSession, onOpenSe
   ];
 
   return (
-    <div className="orbit-home">
-      <section className="orbit-home-hero" aria-label="jyje/agent">
-        <div className="orbit-home-hero-head">
+    <div className="agent-home">
+      <section className="agent-home-hero" aria-label="jyje/agent">
+        <div className="agent-home-hero-head">
           <span className="workbench-logo" aria-hidden="true" />
           <h2>jyje/agent</h2>
         </div>
         <p>{t.homeTagline}</p>
-        <div className="orbit-home-cta">
+        <div className="agent-home-cta">
           <Button size="sm" onClick={onNewSession}><Plus /> {t.homeStart}</Button>
           <Button size="sm" variant="outline" onClick={() => onNavigate("gallery")}><LayoutGrid /> {t.homeExploreGallery}</Button>
           <Button size="sm" variant="outline" onClick={() => onNavigate("settings")}><Settings /> {t.homeConfigureModels}</Button>
         </div>
       </section>
 
-      <section className="orbit-home-section" aria-label={t.homeStatusTitle}>
+      <section className="agent-home-section" aria-label={t.homeStatusTitle}>
         <h3>{t.homeStatusTitle}</h3>
-        <div className="orbit-home-kpis">
-          <div className="orbit-home-kpi" data-status={ready ? "online" : undefined}>
+        <div className="agent-home-kpis">
+          <div className="agent-home-kpi" data-status={ready ? "online" : undefined}>
             <span>{t.homeRuntime}</span>
             <strong>{ready ? t.homeConnected : t.homeOffline}</strong>
             <small>{ui.server?.managed ? t.homeManagedAegra : t.homeDirectSqlite}</small>
           </div>
-          <button type="button" className="orbit-home-kpi" onClick={() => onNavigate("settings")}>
+          <button type="button" className="agent-home-kpi" onClick={() => onNavigate("settings")}>
             <span>{t.homeProvidersLabel}</span>
             <strong>{liveModels}</strong>
             <small>{ui.savedProviders.length} {t.providers}</small>
           </button>
-          <button type="button" className="orbit-home-kpi" data-alert={summary.waiting > 0 || undefined}
+          <button type="button" className="agent-home-kpi" data-alert={summary.waiting > 0 || undefined}
             onClick={() => waitingSession ? onOpenSession(waitingSession.id) : onNavigate("sessions")}>
             <span>{t.sessions}</span>
             <strong>{ui.sessions.length}</strong>
             <small>{t.homeWaitingLabel}: {summary.waiting}</small>
           </button>
-          <button type="button" className="orbit-home-kpi" onClick={() => onNavigate("observe")}>
+          <button type="button" className="agent-home-kpi" onClick={() => onNavigate("observe")}>
             <span>{t.totalTokens}</span>
             <strong>{summary.total_tokens.toLocaleString()}</strong>
             <small>{summary.calls} {t.calls} · {t.approvalRate} {summary.approvalRate == null ? "–" : `${summary.approvalRate}%`}</small>
@@ -68,13 +68,13 @@ export function HomeDashboard({ ui, t, ready, onNavigate, onNewSession, onOpenSe
         </div>
       </section>
 
-      <section className="orbit-home-section" aria-label={t.homeFeaturesTitle}>
+      <section className="agent-home-section" aria-label={t.homeFeaturesTitle}>
         <h3>{t.homeFeaturesTitle}</h3>
-        <div className="orbit-home-features">
+        <div className="agent-home-features">
           {features.map(item => {
             const Icon = item.icon;
             return (
-              <button key={item.key} type="button" className="orbit-home-feature" onClick={item.action}>
+              <button key={item.key} type="button" className="agent-home-feature" onClick={item.action}>
                 <Icon aria-hidden="true" />
                 <strong>{item.title}</strong>
                 <p>{item.desc}</p>
@@ -84,12 +84,12 @@ export function HomeDashboard({ ui, t, ready, onNavigate, onNewSession, onOpenSe
         </div>
       </section>
 
-      <section className="orbit-home-section" aria-label={t.homeRecentTitle}>
+      <section className="agent-home-section" aria-label={t.homeRecentTitle}>
         <h3>{t.homeRecentTitle}</h3>
         {recentSessions.length > 0 ? (
-          <div className="orbit-home-recent">
+          <div className="agent-home-recent">
             {recentSessions.map(session => (
-              <button key={session.id} type="button" className="orbit-home-recent-row" onClick={() => onOpenSession(session.id)}>
+              <button key={session.id} type="button" className="agent-home-recent-row" onClick={() => onOpenSession(session.id)}>
                 {session.pinned ? <Pin aria-hidden="true" /> : session.forked_from ? <GitFork aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
                 <span>{session.title}</span>
                 {session.status && <span className="obs-status" data-status={session.status}>{t[session.status]}</span>}

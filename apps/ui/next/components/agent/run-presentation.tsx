@@ -2,8 +2,8 @@
 
 import { useCopy } from "./copy";
 
-import { Fragment } from "react";
-import { AlertCircle, FileText, ShieldCheck, Wrench } from "lucide-react";
+import { Fragment, useState } from "react";
+import { AlertCircle, CheckCircle2, ChevronDown, Clock, FileText, ShieldCheck, Wrench } from "lucide-react";
 import Markdown from "react-markdown";
 import { executedTasks, promptParts, workflowProgress, workflowApprovalText, type Run } from "@workbench/api-client";
 import { copy, type Copy } from "@workbench/design-tokens/locale";
@@ -21,10 +21,6 @@ import {
   MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
-  TraceIcon, TraceLine, TraceTitle,
-} from "@/components/ui/trace";
 
 export function RunStatus({ status, t = copy("en", "next") }: { t?: Copy; status: Run["status"] }) {
   return (
@@ -83,33 +79,63 @@ export function Confirmation({ t, draft, title = "Review draft", busy, blockAppr
   );
 }
 
-export function ToolTrace({ tools, results, prefix = "Ran" }: { prefix?: string; tools: string[]; results?: string[] }) {
+function formatToolOutput(raw?: string) {
+  if (!raw) return "(empty)";
+  const trimmed = raw.trim();
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2);
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
+}
+
+export function ToolTrace({ tools, results }: { prefix?: string; tools: string[]; results?: string[] }) {
+  const t = useCopy();
+  const [openMap, setOpenMap] = useState<Record<string, boolean>>({});
   return (
-    <Trace className="min-w-0 max-w-full touch-manipulation" aria-label="Tools used">
+    <div className="agent-tools touch-manipulation" role="region" aria-label="Tools used">
       {tools.map((tool, index) => {
         const key = `${tool}-${index}`;
         const output = results?.[index];
-        const line = (
-          <TraceLine key={key}>
-            <TraceIcon><Wrench /></TraceIcon>
-            <TraceTitle>{prefix} {tool}</TraceTitle>
-          </TraceLine>
-        );
-        if (output === undefined) return line;
+        const hasOutput = output !== undefined;
+        const isOpen = hasOutput && !!openMap[key];
         return (
-          <TraceCollapsible key={key}>
-            <TraceCollapsibleTrigger className="touch-manipulation" onDoubleClick={event => event.preventDefault()}>
-              {line}
-            </TraceCollapsibleTrigger>
-            <TraceCollapsibleContent>
-              <CodeBlock size="sm">
-                <CodeBlockContent wrap className="max-h-64 break-all">{output || "(empty)"}</CodeBlockContent>
-              </CodeBlock>
-            </TraceCollapsibleContent>
-          </TraceCollapsible>
+          <article key={key} className="agent-tool-card" data-open={isOpen}>
+            <button
+              type="button"
+              className="agent-tool-trigger touch-manipulation"
+              disabled={!hasOutput}
+              aria-expanded={hasOutput ? isOpen : undefined}
+              onClick={() => hasOutput && setOpenMap(prev => ({ ...prev, [key]: !prev[key] }))}
+              onDoubleClick={event => event.preventDefault()}
+            >
+              <Wrench aria-hidden="true" />
+              <span className="agent-tool-name"><code>{tool}</code></span>
+              <span className="agent-tool-badge" data-state={hasOutput ? "completed" : "running"}>
+                {hasOutput ? <CheckCircle2 aria-hidden="true" /> : <Clock aria-hidden="true" />}
+                {hasOutput ? t.done : t.running}
+              </span>
+              {hasOutput && <ChevronDown className="agent-tool-chevron" aria-hidden="true" />}
+            </button>
+            {hasOutput && (
+              <div className="agent-collapsible" data-open={isOpen} aria-hidden={!isOpen}>
+                <div className="agent-collapsible-inner">
+                  <div className="agent-tool-body">
+                    <span className="agent-tool-section-label">{t.result}</span>
+                    <CodeBlock size="sm">
+                      <CodeBlockContent wrap className="max-h-64 break-all">{formatToolOutput(output)}</CodeBlockContent>
+                    </CodeBlock>
+                  </div>
+                </div>
+              </div>
+            )}
+          </article>
         );
       })}
-    </Trace>
+    </div>
   );
 }
 
