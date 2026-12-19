@@ -32,7 +32,7 @@ from agent_workbench_core import (
     selectable_model as selectable,
 )
 from .auth import require_principal
-from .device_models import Codex, Copilot, DeviceModel
+from .device_models import Codex, Copilot, DeviceModel, IncompatibleCLI
 from .device_store import agent_header, device_directory, write_private
 from .provider_store import (
     DEFAULT_BASE_URLS,
@@ -332,6 +332,8 @@ async def finish_login(handle, grant, data):
         )
         if isinstance(exc, TimeoutError):
             grant.error = f"Timed out during {stage}."
+        elif isinstance(exc, IncompatibleCLI):
+            grant.error = str(exc)
         elif isinstance(exc, PermissionError):
             grant.error = "The SDK could not load this device login. Sign in again."
         elif isinstance(exc, LookupError):

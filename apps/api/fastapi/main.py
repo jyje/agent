@@ -1022,9 +1022,12 @@ async def execute_graph(
         logger.info("Run %s was changed by another request", run.snapshot.id)
     except RetryRun:
         logger.info("Run %s will be recovered by the dispatcher", run.snapshot.id)
-    except Exception:
+    except Exception as exc:
         if run.model is None:
             logger.exception("Run %s failed", run.snapshot.id)
+        else:
+            # Provider errors can quote request data, so log only their type.
+            logger.warning("Run %s model request failed (%s)", run.snapshot.id, type(exc).__name__)
         try:
             await run.update(
                 status="failed",
