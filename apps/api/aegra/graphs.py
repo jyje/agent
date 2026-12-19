@@ -11,8 +11,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from langchain_core.runnables import RunnableConfig
-
 from agent_workbench_core import (
     ProviderSpec,
     build_chat_agent,
@@ -27,6 +25,9 @@ from agent_workbench_core.workflow_execution import (
     build_workflow_executor,
     review_handler,
 )
+from langchain_core.runnables import RunnableConfig
+
+from apps.api.aegra.telemetry import WorkerTracing, traced_task
 
 
 def _data_dir() -> Path | None:
@@ -76,10 +77,13 @@ def planned_workflow(config: RunnableConfig | None = None):
     handlers = dict(BUILTIN_TASK_HANDLERS)
     if configurable and (configurable.get("provider") or configurable.get("model")):
         handlers["llm_review"] = review_handler(resolve_server_model(configurable))
+    if os.getenv("AGENT_FORWARD_TRACE_CONTEXT") == "1":
+        handlers = {name: traced_task(handler, name) for name, handler in handlers.items()}
     return build_workflow_executor(handlers).compile()
 
 
 def chat(config: RunnableConfig | None = None):
     configurable = (config or {}).get("configurable") if isinstance(config, dict) else None
     model = resolve_server_model(configurable)
-    return build_chat_agent(model, checkpointer=None)
+    middleware = [WorkerTracing()] if os.getenv("AGENT_FORWARD_TRACE_CONTEXT") == "1" else []
+    return build_chat_agent(model, checkpointer=None, middleware=middleware)

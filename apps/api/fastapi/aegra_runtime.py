@@ -9,14 +9,14 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid5
 
 import httpx
-from langgraph.pregel.remote import RemoteGraph
-from langgraph_sdk import get_client
-
 from agent_workbench_core import (
     DISCOVERY_DEPTH_HEADER,
     MAX_DISCOVERY_DEPTH,
 )
 from agent_workbench_core.workflow_execution import WORKFLOW_RECURSION_LIMIT
+from langgraph.pregel.remote import RemoteGraph
+from langgraph_sdk import get_client
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 from apps.api.fastapi.execution_runtime import (
     ExecutionMode,
@@ -122,6 +122,14 @@ class AegraRuntime:
         graph_id = "planned_workflow" if planned else kind
 
         configurable = self._model_configurable(run)
+        # The broker executes in another process. Carry only the current span
+        # identity through the durable config, never baggage or credentials.
+        if os.getenv("AGENT_FORWARD_TRACE_CONTEXT") == "1":
+            carrier: dict[str, str] = {}
+            TraceContextTextMapPropagator().inject(carrier)
+            if parent := carrier.get("traceparent"):
+                configurable["workbench_traceparent"] = parent
+                configurable["workbench_session_id"] = str(run.snapshot.thread_id)
         if store and run.operation_id:
             configurable["workbench_operation_id"] = str(run.operation_id)
         config: dict[str, Any] = {}

@@ -1,7 +1,9 @@
+from collections.abc import Sequence
 from functools import lru_cache
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from deepagents import create_deep_agent
+from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
@@ -87,11 +89,18 @@ def chat_agent():
     return build_chat_agent(make_chat_model())
 
 
-def build_chat_agent(model: BaseChatModel, *, checkpointer=True):
+def build_chat_agent(
+    model: BaseChatModel,
+    *,
+    checkpointer=True,
+    middleware: Sequence[AgentMiddleware[Any, Any, Any]] = (),
+):
+    chain: list[AgentMiddleware[Any, Any, Any]] = [DagTodoMiddleware()]
+    chain.extend(middleware)
     return create_deep_agent(
         model=model,
         tools=[count_words, propose_workflow],
-        middleware=[DagTodoMiddleware()],
+        middleware=chain,
         system_prompt=(
             "Respond in the user's language. Use count_words when asked to count words. "
             "When asked to plan and run a supported workflow, write the DAG to-do list with write_todos "
