@@ -6,15 +6,15 @@ services:
       - "127.0.0.1:${LANGFUSE_LAB_WEB_PORT:-18320}:3000"
     environment:
       HOSTNAME: "0.0.0.0"
-      LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST: agent-fixture
-      LANGFUSE_LLM_CONNECTION_ALLOWED_HOSTS: agent-fixture
+      LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST: ${LANGFUSE_LAB_UPSTREAM:-agent-fixture}
+      LANGFUSE_LLM_CONNECTION_ALLOWED_HOSTS: ${LANGFUSE_LAB_UPSTREAM:-agent-fixture}
   langfuse-ai-gateway:
     restart: "no"
     ports: !override
       - "127.0.0.1:${LANGFUSE_LAB_GATEWAY_PORT:-18321}:3031"
     environment:
-      LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST: agent-fixture
-      LANGFUSE_LLM_CONNECTION_ALLOWED_HOSTS: agent-fixture
+      LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST: ${LANGFUSE_LAB_UPSTREAM:-agent-fixture}
+      LANGFUSE_LLM_CONNECTION_ALLOWED_HOSTS: ${LANGFUSE_LAB_UPSTREAM:-agent-fixture}
   langfuse-worker:
     restart: "no"
     ports: !reset []

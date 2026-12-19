@@ -30,6 +30,7 @@ MODELS = {
 class Lab:
     project: str
     port: int
+    live_model: str | None = None
 
     @property
     def state(self) -> Path:
@@ -70,8 +71,12 @@ def prepare(lab: Lab) -> None:
     original = lab.state / "official.yml"
     if not original.exists():
         url = f"https://raw.githubusercontent.com/langfuse/langfuse/v{VERSION}/docker-compose.yml"
-        with urlopen(url, timeout=30) as response:
-            original.write_bytes(response.read())
+        cached = STATE / "official.yml"
+        if cached.exists() and lab.live_model:
+            original.write_bytes(cached.read_bytes())
+        else:
+            with urlopen(url, timeout=30) as response:
+                original.write_bytes(response.read())
 
     env_file = lab.state / ".env"
     if env_file.exists():
@@ -111,6 +116,9 @@ def compose(lab: Lab, *args: str) -> None:
     }
     env = {key: value for key, value in os.environ.items() if key not in variables}
     env.update(
+        LANGFUSE_LAB_UPSTREAM="host.docker.internal"
+        if lab.live_model
+        else "agent-fixture",
         LANGFUSE_LAB_WEB_PORT=str(lab.port),
         LANGFUSE_LAB_GATEWAY_PORT=str(lab.port + 1),
         LANGFUSE_LAB_OBJECT_PORT=str(lab.port + 2),
@@ -215,15 +223,22 @@ def provision(lab: Lab) -> None:
             item["name"]: item
             for item in call("listConnections", {}, read=True)["data"]
         }
-        for name, (provider, model) in MODELS.items():
+        models = (
+            {"local-llama": ("OPENAI", lab.live_model)} if lab.live_model else MODELS
+        )
+        for name, (provider, model) in models.items():
             if name not in connections:
                 connections[name] = call(
                     "createConnection",
                     {
                         "name": name,
                         "provider": provider,
-                        "credential": "fixture-key",
-                        "baseURL": "http://agent-fixture:8080/v1",
+                        "credential": "local-no-auth"
+                        if lab.live_model
+                        else "fixture-key",
+                        "baseURL": "http://host.docker.internal:18368/v1"
+                        if lab.live_model
+                        else "http://agent-fixture:8080/v1",
                     },
                 )
             conn = connections[name]
@@ -236,7 +251,7 @@ def provision(lab: Lab) -> None:
                         "expectedUpdatedAt": conn["updatedAt"],
                     },
                 )
-        allowed = [f"{name}:{model}" for name, (_, model) in MODELS.items()]
+        allowed = [f"{name}:{model}" for name, (_, model) in models.items()]
         policies = call("modelAccessPolicies.list", {}, read=True)
         call(
             "modelAccessPolicies.update",
