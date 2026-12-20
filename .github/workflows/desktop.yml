@@ -8,6 +8,12 @@ on:
       - .github/workflows/desktop.yml
       - apps/api/fastapi/**
       - apps/ui/tauri/**
+      # The installer bundles the Vue UI and the workspace packages it imports.
+      - apps/ui/vue/**
+      - packages/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - core/**
       - scripts/build_sidecar.py
       - scripts/check_desktop.py
