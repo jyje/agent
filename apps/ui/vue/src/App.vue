@@ -232,6 +232,10 @@ function useExample(text: string) {
         <HomeDashboard :ui="ui" :t="t" :ready="ready" @navigate="show" @new-session="newSession" @open-session="openSession" />
       </div>
       <div v-else-if="view === 'settings'" class="workbench-page">
+        <div v-if="!ready" role="status" class="mx-auto flex w-full max-w-[46rem] flex-wrap items-center gap-3 px-6 pt-4 text-sm">
+          <p :class="{ 'text-destructive': startupError }">{{ startupError || t.startup }}</p>
+          <Button v-if="startupError" variant="outline" size="sm" :disabled="starting" @click="connect">{{ t.retryConnection }}</Button>
+        </div>
         <ModelSettings :ui="ui" :api="workbench" :t="t" :disabled="!ready || state.busy || active" />
       </div>
       <div v-else-if="view === 'observe'" class="workbench-page">
