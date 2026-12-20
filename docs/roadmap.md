@@ -45,8 +45,8 @@ Cover each behavior where it originates. SDK tests exercise the behavior itself.
 - [x] Deploy the [Helm chart](../charts/agent/) on kind with two FastAPI and two Aegra Pods sharing PostgreSQL and Redis. Verify approval, resume, cancellation and SSE replay across Pod loss in [six scenarios](../README.md#helm-on-kind). Node and datastore failover remain outside this check.
 - [x] Connect stable PostgreSQL and Redis HA writer endpoints with Helm. Verify approval, resume and SSE replay across CloudNativePG and Sentinel failover on kind. [Reproduction](kind-ha.md)
 - [x] Add a PVC-backed OpenTelemetry Collector queue. Recover all three approval observations after a 332.29 s Langfuse outage with both Collector Pods replaced during the outage. [Reproduction](kind-ha.md)
-- [x] Add one build, install and launch check for the macOS and Windows desktop bundles, and a [workflow](../.github/workflows/desktop.yml) that runs it on both. The check passed on macOS ARM64. [Commands](../README.md#desktop)
-- [ ] Run the desktop workflow on Windows x64 for the first time and fix what it finds. Sign and notarize the installers.
+- [x] Add one build, install and launch check for the macOS and Windows desktop bundles, and a [workflow](../.github/workflows/desktop.yml) that runs it on both. The check passed on macOS ARM64 and [Windows x64](https://github.com/jyje/agent/actions/runs/50560387804). [Commands](../README.md#desktop)
+- [ ] Sign and notarize the desktop installers.
 - [x] Add an Ink TUI under `apps/ui/tui/` as an interactive client of the shared HTTP API. Typer remains the direct SDK interface for scripting and one-shot commands.
 - [x] Add OpenAI-compatible and Anthropic-compatible gateway adapters.
 - [x] Override the to-do middleware with a dependency-aware DAG (`DagTodoMiddleware`), render the shared `Progress` artifact in DAG and dashed-elbow list views across Next.js, Vue, and Gallery, and add shared Gallery auto-play controls.

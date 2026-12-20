@@ -47,7 +47,7 @@ A full-stack LLM agent template for Kubernetes, local development, and installab
 
 ## Overview
 
-The template combines conversational Deep Agents and LangGraph pipelines with human approval. The deployment targets are high-availability Kubernetes via Helm, local development, and installable desktop apps. Local execution and macOS ARM64 packaging have been verified. The Helm chart has passed API and worker Pod recovery tests on kind. Windows packaging is pending.
+The template combines conversational Deep Agents and LangGraph pipelines with human approval. The deployment targets are high-availability Kubernetes via Helm, local development, and installable desktop apps. Local execution and desktop packaging on macOS ARM64 and Windows x64 have been verified. The Helm chart has passed API and worker Pod recovery tests on kind.
 
 Use the chat to ask a question, see tool activity, and continue the conversation. Select **Workflow** to submit text, inspect its draft, and approve, reject, or cancel the run. Next.js, Vue, and the macOS and Windows Tauri targets use the same FastAPI contract. Tauri bundles the Vue interface.
 
@@ -340,7 +340,7 @@ uv run --group sidecar python -m scripts.check_desktop sidecar
 uv run --group sidecar python -m scripts.check_desktop install
 ```
 
-The desktop workflow is configured for macOS ARM64 and Windows x64 and retains installers for 14 days. Windows x64 execution and installer signing and notarization are pending. [Desktop workflow](.github/workflows/desktop.yml)
+The desktop workflow is configured for macOS ARM64 and Windows x64 and retains installers for 14 days. Both passed the build, install and launch check in [GitHub Actions](https://github.com/jyje/agent/actions/runs/50560387804). Installer signing and notarization are pending. [Desktop workflow](.github/workflows/desktop.yml)
 
 Tauri packages the Vue + Vite build from `apps/ui/vue/dist`, including the same shadcn-vue AI Elements used by Vue web. At launch, the frontend invokes the Rust `local_api` command, which starts the bundled FastAPI sidecar and returns its loopback port and per-launch token. Vue web uses the shared API through `/api`. macOS ARM64 bundling and sidecar startup have been verified. Windows packaging remains unverified. [Tauri Vite integration](https://v2.tauri.app/start/frontend/vite/)
 

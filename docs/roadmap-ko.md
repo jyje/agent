@@ -45,8 +45,8 @@
 - [x] [Helm 차트](../charts/agent/)를 kind에 배포했습니다. FastAPI 2개와 Aegra 2개가 PostgreSQL과 Redis를 공유합니다. 승인 대기·실행 중 담당 Pod 종료, 재개, 취소, SSE 재연결을 [6개 시나리오](../README-ko.md#kind에서-helm-검증)로 검증했습니다. 노드 및 저장소 장애 복구는 별도 범위입니다.
 - [x] Helm에서 고가용 PostgreSQL·Redis의 쓰기 주소를 연결하고, kind에서 CloudNativePG·Sentinel 주 서버 전환 후 승인·재개와 SSE 재연결을 검증했습니다. [재현](kind-ha-ko.md)
 - [x] OTel Collector의 PVC 전송 큐를 추가했습니다. Langfuse Web 중단이 332.29초 이어지는 동안 Collector Pod 2개를 교체한 뒤, 승인 트레이스의 관측 3건을 모두 조회했습니다. [재현](kind-ha-ko.md)
-- [x] macOS와 Windows 데스크톱 번들을 빌드·설치·실행하는 공통 검사와, 두 OS에서 이를 실행하는 [워크플로우](../.github/workflows/desktop.yml)를 추가했습니다. macOS ARM64에서 검사를 통과했습니다. [명령](../README-ko.md#데스크톱)
-- [ ] Windows x64에서 데스크톱 워크플로우를 처음 실행해 발견한 문제를 고칩니다. 설치 파일에 서명과 공증을 적용합니다.
+- [x] macOS와 Windows 데스크톱 번들을 빌드·설치·실행하는 공통 검사와, 두 OS에서 이를 실행하는 [워크플로우](../.github/workflows/desktop.yml)를 추가했습니다. macOS ARM64와 [Windows x64](https://github.com/jyje/agent/actions/runs/50560387804)에서 검사를 통과했습니다. [명령](../README-ko.md#데스크톱)
+- [ ] 데스크톱 설치 파일에 서명과 공증을 적용합니다.
 - [x] `apps/ui/tui/`에 공통 HTTP API를 사용하는 Ink TUI를 추가했습니다. Typer는 스크립트와 단건 실행을 위한 직접 SDK 진입점입니다.
 - [x] OpenAI 호환과 Anthropic 호환 게이트웨이 어댑터를 추가했습니다.
 - [x] 종속성 기반 DAG To-do 미들웨어(`DagTodoMiddleware`)를 도입하고, Next.js·Vue 워크벤치와 갤러리 전반에서 공통 `진행도(Progress)` 아티팩트(DAG·점선 꺾은 화살표 리스트 뷰)와 자동 재생 제어를 재사용하도록 통합했습니다.

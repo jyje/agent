@@ -47,7 +47,7 @@ Kubernetes 배포, 로컬 개발, 설치형 데스크톱 앱을 위한 풀스택
 
 ## 개요
 
-대화형 Deep Agents와 사용자 승인형 LangGraph 파이프라인을 한 템플릿에 담습니다. 배포 목표는 Helm을 통한 고가용성 Kubernetes 운영, 로컬 개발, 설치형 데스크톱 앱입니다. 로컬 실행과 macOS ARM64 패키징을 검증했습니다. Helm 차트로 kind에서 API와 워커 Pod 장애 복구를 검증했습니다. Windows 패키징은 후속 범위입니다.
+대화형 Deep Agents와 사용자 승인형 LangGraph 파이프라인을 한 템플릿에 담습니다. 배포 목표는 Helm을 통한 고가용성 Kubernetes 운영, 로컬 개발, 설치형 데스크톱 앱입니다. 로컬 실행과 macOS ARM64, Windows x64 데스크톱 패키징을 검증했습니다. Helm 차트로 kind에서 API와 워커 Pod 장애 복구를 검증했습니다.
 
 **Chat**에서 질문을 보내고 도구 사용 내역을 확인하며 대화를 이어갈 수 있습니다. **Workflow**에서 텍스트를 보내면 초안을 검토한 뒤 승인, 거절 또는 취소할 수 있습니다. Next.js, Vue, macOS·Windows용 Tauri 앱은 같은 FastAPI 계약을 사용합니다. Tauri에는 Vue 화면을 번들링합니다.
 
@@ -340,7 +340,7 @@ uv run --group sidecar python -m scripts.check_desktop sidecar
 uv run --group sidecar python -m scripts.check_desktop install
 ```
 
-데스크톱 워크플로우는 macOS ARM64와 Windows x64를 대상으로 하며 설치 파일을 14일간 보관합니다. Windows x64 실측과 설치 파일 서명·공증은 남아 있습니다. [Desktop 워크플로우](.github/workflows/desktop.yml)
+데스크톱 워크플로우는 macOS ARM64와 Windows x64를 대상으로 하며 설치 파일을 14일간 보관합니다. 두 환경 모두 [GitHub Actions](https://github.com/jyje/agent/actions/runs/50560387804)에서 빌드·설치·실행 검사를 통과했습니다. 설치 파일 서명과 공증은 남아 있습니다. [Desktop 워크플로우](.github/workflows/desktop.yml)
 
 Tauri는 Vue 웹과 동일한 shadcn-vue AI Elements를 포함한 Vue + Vite 빌드 `apps/ui/vue/dist`를 번들링합니다. 앱이 시작되면 Vue가 Rust의 `local_api`를 호출합니다. 이 명령은 내장 FastAPI 사이드카를 띄우고 루프백 포트와 실행별 토큰을 반환합니다. Vue 웹은 `/api`를 통해 공용 API에 연결됩니다. macOS ARM64 번들링과 사이드카 시작을 검증했습니다. Windows 패키징은 추가 검증이 필요합니다. [Tauri Vite 연동](https://v2.tauri.app/start/frontend/vite/)
 
