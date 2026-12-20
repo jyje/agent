@@ -125,6 +125,17 @@ export function workflowProgress(run: Run, labels?: { waiting: string; reviewing
   return [run.model_label, count, activity].filter(Boolean).join(" · ");
 }
 
+// Browsers report an unreachable server only as "TypeError: Failed to fetch".
+export async function fetchApi(url: string, init: RequestInit) {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new Error("Could not reach the API. Check that it is running, then retry.");
+  }
+}
+
+export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+
 export function createClient(baseUrl: string, token?: string, initial: ModelChoice = "server") {
   let choice = initial;
   let key = "";
@@ -140,7 +151,7 @@ export function createClient(baseUrl: string, token?: string, initial: ModelChoi
       if (model) modelHeaders["X-Agent-Model"] = model;
       if (effort) modelHeaders["X-Agent-Effort"] = effort;
     }
-    const response = await fetch(base + path, body === undefined ? { headers: authorization } : {
+    const response = await fetchApi(base + path, body === undefined ? { headers: authorization } : {
       method: "POST",
       redirect: "error",
       headers: { "Content-Type": "application/json", ...authorization, ...modelHeaders },
@@ -261,7 +272,7 @@ export function createWorkbench(baseUrl: string, update: (state: WorkbenchState)
       await action();
       return true;
     } catch (error) {
-      publish({ error: error instanceof Error ? error.message : String(error) });
+      publish({ error: errorMessage(error) });
     } finally {
       publish({ busy: false });
     }

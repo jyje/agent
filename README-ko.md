@@ -130,7 +130,7 @@ pnpm dev
 | LLM 없음 | 워크플로우 전용입니다. 모델 요약 없이 초안 작성, 검사, 승인을 실행합니다. |
 | OpenAI / NVIDIA NIM | 임시 키를 각각 입력합니다. 각 공급자의 `/v1/models`에서 알려진 비대화형 모델을 제외합니다. 모델마다 도구 지원, 잔여 한도와 실제 추론 권한이 다를 수 있습니다. |
 | Codex | API 호스트에 Codex CLI를 설치하고 [OpenAI 기기 로그인](https://developers.openai.com/codex/auth/)을 승인합니다. 별도 임시 홈에서 앱 서버를 실행하고 모델 목록을 가져옵니다. |
-| GitHub Copilot | 로컬에서는 API 호스트에 GitHub Copilot CLI를 설치하면 별도 임시 홈에서 기기 로그인을 시작합니다. 공유 키체인을 사용하지 않으며, 로컬 API의 전용 경로에 CLI 인증 상태를 보존합니다. 자체 앱을 사용하려면 [기기 로그인을 활성화한 OAuth 앱](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)의 ID를 API 환경 변수 `GITHUB_COPILOT_CLIENT_ID`에 지정합니다. Copilot 권한이 있는 계정으로 로그인하면 SDK에서 정책상 허용된 모델을 가져옵니다. |
+| GitHub Copilot | 로컬에서는 API 호스트에서 `uv run python -m copilot download-runtime`을 실행해 SDK에 맞는 런타임을 받습니다. 체크섬도 함께 확인합니다. 로그인에 쓰는 GitHub Copilot CLI도 설치합니다. 그다음 별도 임시 홈에서 기기 로그인을 시작합니다. 공유 키체인을 사용하지 않으며, 로컬 API의 전용 경로에 CLI 인증 상태를 보존합니다. 자체 앱을 사용하려면 [기기 로그인을 활성화한 OAuth 앱](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)의 ID를 API 환경 변수 `GITHUB_COPILOT_CLIENT_ID`에 지정합니다. Copilot 권한이 있는 계정으로 로그인하면 SDK에서 정책상 허용된 모델을 가져옵니다. |
 | 서버 기본값 | 호스트 설정을 사용합니다. Aegra는 원격 서버에서 모델을 관리합니다. 갤러리는 별도 서버 설정을 사용합니다. |
 
 신뢰할 수 있는 API와 localhost 또는 HTTPS에서 계정을 연결하세요. `AGENT_USER_TOKENS`(`alice=token1,bob=token2` 또는 JSON)나 `AGENT_API_TOKEN`을 설정하면 웹·TUI·API 전반에서 사용자별 인증을 강제하며, 로그에서 `X-Agent-Key`를 제외하세요. 별도 토큰 설정이 없을 때도 브라우저마다 격리된 `HttpOnly` 세션 쿠키를 발급해 다른 브라우저나 기기에서 실행·승인·관측 기록에 접근할 수 없습니다. 체크를 해제하거나 새로고침하면 브라우저의 공급자 인증 정보가 지워집니다. API의 기기 연결은 승인 후 최대 한 시간 유지됩니다. 이 기능은 직접 모드의 단일 API 워커에서 사용하세요. CLI 어댑터는 구조화된 응답을 반환하고 도구 실행은 Agent에 요청합니다. 실제 모델은 계획 생성과 승인 후 실행 모두 비용이 발생할 수 있습니다.
@@ -332,6 +332,15 @@ pnpm build:sidecar
 pnpm --filter @workbench/tauri tauri dev
 pnpm --filter @workbench/tauri tauri build
 ```
+
+빌드한 기기에서 결과를 검사합니다. `sidecar`는 패키징된 API로 FakeLLM 대화, 재시작 후 워크플로우 승인, 종료를 확인합니다. `install`은 DMG 또는 NSIS 번들을 임시 폴더에 설치하고 앱을 실행해 로컬 API가 뜨는지, 강제 종료 후 남는 프로세스가 없는지 확인합니다. 두 검사 모두 임시 홈 폴더를 사용합니다.
+
+```sh
+uv run --group sidecar python -m scripts.check_desktop sidecar
+uv run --group sidecar python -m scripts.check_desktop install
+```
+
+데스크톱 워크플로우는 macOS ARM64와 Windows x64를 대상으로 하며 설치 파일을 14일간 보관합니다. Windows x64 실측과 설치 파일 서명·공증은 남아 있습니다. [Desktop 워크플로우](.github/workflows/desktop.yml)
 
 Tauri는 Vue 웹과 동일한 shadcn-vue AI Elements를 포함한 Vue + Vite 빌드 `apps/ui/vue/dist`를 번들링합니다. 앱이 시작되면 Vue가 Rust의 `local_api`를 호출합니다. 이 명령은 내장 FastAPI 사이드카를 띄우고 루프백 포트와 실행별 토큰을 반환합니다. Vue 웹은 `/api`를 통해 공용 API에 연결됩니다. macOS ARM64 번들링과 사이드카 시작을 검증했습니다. Windows 패키징은 추가 검증이 필요합니다. [Tauri Vite 연동](https://v2.tauri.app/start/frontend/vite/)
 

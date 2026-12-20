@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages.ai import add_usage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
@@ -114,10 +115,21 @@ class DeviceModel(BaseChatModel):
 
     async def _agenerate(self, messages, **kwargs):
         prompt = self._format_prompt(messages)
+        usage = None
         async with asyncio.timeout(120):
-            reply = await self.backend.complete(self.model_name, prompt)
-        calls = self._validated_calls(reply)
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=reply.text, tool_calls=calls, usage_metadata=reply._usage))])
+            for last in (False, True):
+                reply = await self.backend.complete(self.model_name, prompt)
+                usage = add_usage(usage, reply._usage) if reply._usage else usage
+                # Some models leave the text or the arguments blank now and then. Ask once more.
+                try:
+                    calls = self._validated_calls(reply)
+                except json.JSONDecodeError:
+                    if last:
+                        raise
+                    continue
+                if calls or reply.text.strip():
+                    break
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=reply.text, tool_calls=calls, usage_metadata=usage))])
 
     async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
         if not hasattr(self.backend, "stream_complete"):
@@ -304,9 +316,46 @@ class Codex:
         self.home.cleanup()
 
 
+class IncompatibleCLI(Exception):
+    """The Copilot CLI and the pinned SDK speak different protocol versions."""
+
+    def __init__(self):
+        super().__init__(
+            "This Copilot CLI does not match the installed SDK. Run "
+            "`python -m copilot download-runtime` in the API environment, restart the API, then reconnect."
+        )
+
+
+def copilot_cli() -> str | None:
+    return os.getenv("COPILOT_CLI_PATH") or shutil.which("copilot")
+
+
+def copilot_runtime() -> str | None:
+    """Prefer the runtime built for the pinned SDK. It runs models but has no login command."""
+    from copilot._cli_download import get_cache_dir
+    from copilot._cli_version import CLI_VERSION
+
+    if path := os.getenv("COPILOT_CLI_PATH"):
+        return path
+    for name in ("copilot-runtime", "copilot-runtime.exe"):
+        # The SDK moves a complete bundle into place, so the file implies the rest of it.
+        for runtime in get_cache_dir(CLI_VERSION).glob(f"prebuilds/*/{name}"):
+            return str(runtime)
+    return copilot_cli()
+
+
+def check_cli_version(installed: str, required: str | None) -> None:
+    def release(version: str) -> tuple[int, ...]:
+        return tuple(int(part) for part in re.findall(r"\d+", version.partition("-")[0]))
+
+    # Older CLIs sign in and list models, but their replies never reach the SDK.
+    if required and release(installed) < release(required):
+        raise IncompatibleCLI
+
+
 class Copilot:
     def __init__(self, token=None, directory=None):
-        from copilot import CopilotClient
+        from copilot import CopilotClient, RuntimeConnection
 
         self.directory = directory
         self.home = TemporaryDirectory(prefix="jyje-agent-copilot-")
@@ -321,18 +370,18 @@ class Copilot:
         self.env = {
             "HOME": self.home.name, "COPILOT_HOME": base, "PATH": os.environ["PATH"],
             "COPILOT_DISABLE_KEYTAR": "1", "NO_COLOR": "1", "BROWSER": "false", "TERM": "dumb",
-            "COPILOT_CLI_PATH": os.getenv("COPILOT_CLI_PATH") or shutil.which("copilot") or "",
         }
         self.client = CopilotClient(
             github_token=token, use_logged_in_user=token is None, working_directory=self.home.name,
             base_directory=base, env=self.env,
+            connection=RuntimeConnection.for_stdio(path=copilot_runtime()),
         )
 
     async def login(self):
         # The SDK uses the same private COPILOT_HOME as the login process.
         # The keychain stays disabled so logins never mix through a shared store. The CLI then
         # offers plaintext storage in that private home, but only on a terminal, so run it on one.
-        command = (self.env["COPILOT_CLI_PATH"] or "copilot", "login")
+        command = (copilot_cli() or "copilot", "login")
         try:
             import pty
         except ImportError:
@@ -398,7 +447,16 @@ class Copilot:
             write_private(self.directory / "connected", b"cli")
 
     async def models(self):
-        await self.client.start()
+        from copilot._cli_version import CLI_VERSION
+
+        try:
+            await self.client.start()
+        except RuntimeError as exc:
+            # A newer CLI is refused during the handshake.
+            if "protocol version" in str(exc):
+                raise IncompatibleCLI from exc
+            raise
+        check_cli_version((await self.client.get_status()).version, CLI_VERSION)
         if not (await self.client.get_auth_status()).isAuthenticated:
             raise PermissionError("Copilot SDK has no active login")
         return {m.id: m.name for m in await self.client.list_models()

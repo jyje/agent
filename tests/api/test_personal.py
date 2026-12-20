@@ -1,6 +1,7 @@
 """Exercise personal settings without paid or authenticated service calls."""
 
 import asyncio
+import json
 import os
 
 import httpx
@@ -188,6 +189,90 @@ def test_device_login_failure_keeps_only_safe_stage(monkeypatch):
             assert handle not in models.grants
 
     asyncio.run(verify())
+
+
+def test_incompatible_copilot_cli_is_reported_on_connect(monkeypatch):
+    from apps.api.fastapi import session_model as models
+    from apps.api.fastapi.device_models import IncompatibleCLI, check_cli_version
+
+    for installed in ("1.0.112", "1.0.112-1", "1.1.0"):
+        check_cli_version(installed, "1.0.112")
+    check_cli_version("1.0.69", None)
+    with pytest.raises(IncompatibleCLI):
+        check_cli_version("1.0.69", "1.0.112")
+
+    class OldCLI:
+        async def login(self):
+            return "https://github.com/login/device", "TEST-CODE"
+
+        async def authorize(self):
+            pass
+
+        async def models(self):
+            check_cli_version("1.0.69", "1.0.112")
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(models, "Copilot", OldCLI)
+    monkeypatch.delenv("GITHUB_COPILOT_CLIENT_ID", raising=False)
+
+    async def verify():
+        async with client() as api:
+            handle = (await api.post("/providers/copilot/device")).json()["handle"]
+            await asyncio.sleep(0)
+            failure = await api.post("/providers/device/status", headers={"x-agent-key": handle})
+            assert failure.status_code == 409
+            assert "copilot download-runtime" in failure.json()["detail"]
+
+    asyncio.run(verify())
+
+
+def test_copilot_prefers_the_runtime_built_for_the_sdk(tmp_path, monkeypatch):
+    from apps.api.fastapi import device_models
+
+    monkeypatch.setattr(device_models.shutil, "which", lambda name: "/usr/bin/copilot")
+    monkeypatch.delenv("COPILOT_CLI_PATH", raising=False)
+    monkeypatch.setenv("COPILOT_CLI_EXTRACT_DIR", str(tmp_path))
+    assert device_models.copilot_runtime() == "/usr/bin/copilot"
+    runtime = tmp_path / "prebuilds" / "any-platform" / "copilot-runtime"
+    runtime.parent.mkdir(parents=True)
+    runtime.touch()
+    assert device_models.copilot_runtime() == str(runtime)
+    # The runtime cannot sign in, so login still uses the CLI.
+    assert device_models.copilot_cli() == "/usr/bin/copilot"
+    monkeypatch.setenv("COPILOT_CLI_PATH", "/opt/copilot")
+    assert device_models.copilot_runtime() == device_models.copilot_cli() == "/opt/copilot"
+
+
+def test_incomplete_device_reply_is_requested_once_more():
+    from apps.api.fastapi.device_models import DeviceModel, Reply
+
+    function = {"name": "count_words", "description": "", "parameters": {"type": "object", "properties": {}}}
+    usage = {"inputTokens": 10, "outputTokens": 2}
+
+    class Backend:
+        def __init__(self, *replies):
+            self.replies = list(replies)
+
+        async def complete(self, model, prompt):
+            text, tool, arguments = self.replies.pop(0)
+            return Reply.parse_reply(json.dumps({"text": text, "tool": tool, "arguments_json": arguments}), usage)
+
+    def ask(*replies):
+        backend = Backend(*replies)
+        model = DeviceModel(backend=backend, model_name="test", functions=[function])
+        return asyncio.run(model.ainvoke("hello")), backend.replies
+
+    for blank in (("", "", ""), ("", "count_words", "")):
+        message, unused = ask(blank, ("", "count_words", '{"text": "a b"}'), ("unused", "", ""))
+        assert message.tool_calls[0]["args"] == {"text": "a b"}
+        assert message.usage_metadata["total_tokens"] == 24
+        assert len(unused) == 1
+    message, unused = ask(("hi", "", ""), ("unused", "", ""))
+    assert message.content == "hi" and len(unused) == 1
+    with pytest.raises(json.JSONDecodeError):
+        ask(("", "count_words", ""), ("", "count_words", ""))
 
 
 def test_device_store_is_loopback_only(tmp_path, monkeypatch):

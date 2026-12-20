@@ -1,5 +1,5 @@
 import type { Overview } from "./observability";
-import { privateHttpOrigin, canEnterKey, createWorkbench, isTerminal, type Kind, type ModelChoice, type Run, type WorkbenchState } from "./index";
+import { privateHttpOrigin, canEnterKey, createWorkbench, errorMessage, fetchApi, isTerminal, type Kind, type ModelChoice, type Run, type WorkbenchState } from "./index";
 
 export const apiGroups = ["openai", "anthropic", "gemini"] as const;
 export type ProviderType = typeof apiGroups[number];
@@ -411,7 +411,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     if (body) headers["Content-Type"] = "application/json";
     if (local) headers["X-Agent-Local"] = "1";
     const resolvedMethod = method ?? (body ? "POST" : "GET");
-    const response = await fetch((local ? localDevices : base) + path, { headers, method: resolvedMethod,
+    const response = await fetchApi((local ? localDevices : base) + path, { headers, method: resolvedMethod,
       credentials: local ? "omit" : "same-origin",
       keepalive: path === "/providers/device/disconnect",
       redirect: "error", cache: "no-store", body: body ? JSON.stringify(body) : undefined });
@@ -593,7 +593,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
         (m.provider === ui.reconnect?.provider || m.providerType === ui.reconnect?.provider) && m.id === ui.reconnect?.id);
       if (original) choose(original);
     } catch (err) {
-      if (!stale()) connection(saved.id, { enabled: true, error: err instanceof Error ? err.message : String(err) });
+      if (!stale()) connection(saved.id, { enabled: true, error: errorMessage(err) });
     }
   }
 
@@ -626,7 +626,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       void connectSaved(created);
       return { ok: true, provider: created };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      return { ok: false, error: errorMessage(err) };
     }
   }
 
@@ -647,7 +647,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       }
       return { ok: true, provider: updated };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      return { ok: false, error: errorMessage(err) };
     }
   }
 
@@ -667,7 +667,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       });
       return true;
     } catch (err) {
-      update({ error: err instanceof Error ? err.message : String(err) });
+      update({ error: errorMessage(err) });
       return false;
     }
   }
@@ -723,7 +723,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       const original = models.find(m => m.provider === ui.reconnect?.provider && m.id === ui.reconnect.id);
       if (original) choose(original);
     } catch (err) {
-      if (!stale()) connection(provider, { enabled: true, error: String(err) });
+      if (!stale()) connection(provider, { enabled: true, error: errorMessage(err) });
     }
   }
 
@@ -739,7 +739,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
           traceError: "",
         });
       }
-    } catch (err) { if (sequence === inspection) update({ traceError: String(err) }); }
+    } catch (err) { if (sequence === inspection) update({ traceError: errorMessage(err) }); }
   }
 
   // Only the visible running trace needs polling. SSE status changes trigger a final read.
@@ -815,7 +815,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       if (ui.server?.persistent) void syncSavedProviders();
       return true;
     } catch (err) {
-      update({ auth: { required: true, authenticated: false, user: null, error: err instanceof Error ? err.message : String(err) } });
+      update({ auth: { required: true, authenticated: false, user: null, error: errorMessage(err) } });
       return false;
     }
   }
@@ -849,7 +849,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       try {
         await request<{ ok: boolean }>(`/sessions/${id}`, { title: cleaned }, undefined, false, "PATCH");
       } catch (err) {
-        update({ sessions: previous, error: err instanceof Error ? err.message : String(err) });
+        update({ sessions: previous, error: errorMessage(err) });
         return false;
       }
     }
@@ -866,7 +866,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       try {
         await request<{ ok: boolean }>(`/sessions/${id}`, { pinned }, undefined, false, "PATCH");
       } catch (err) {
-        update({ sessions: previous, error: err instanceof Error ? err.message : String(err) });
+        update({ sessions: previous, error: errorMessage(err) });
         return false;
       }
     }
@@ -881,7 +881,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       try {
         await request<{ ok: boolean }>(`/sessions/${id}`, undefined, undefined, false, "DELETE");
       } catch (err) {
-        update({ error: err instanceof Error ? err.message : String(err) });
+        update({ error: errorMessage(err) });
         return false;
       }
     }
@@ -907,7 +907,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       await open(forked.session_id);
       return forked.session_id;
     } catch (err) {
-      update({ error: err instanceof Error ? err.message : String(err) });
+      update({ error: errorMessage(err) });
       return null;
     }
   }
@@ -966,7 +966,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
         const result = await request<Rating>("/runs/" + id + "/feedback", { value });
         update({ ratings: { ...ui.ratings, [id]: result } });
         if (ui.server?.persistent) void syncSessions(false);
-      } catch (err) { update({ error: String(err) }); }
+      } catch (err) { update({ error: errorMessage(err) }); }
       finally { update({ pending: undefined }); }
     },
     close() {

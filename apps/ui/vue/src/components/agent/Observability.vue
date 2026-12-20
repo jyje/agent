@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ExternalLinkIcon, RefreshCwIcon, XIcon } from "@lucide/vue";
-import type { Run } from "@workbench/api-client";
+import { errorMessage, type Run } from "@workbench/api-client";
 import {
   emptyOverview, filterRows, formatLatency, formatTime, formatTokens, observeTabs, overviewTotals, related, shortId,
   type ObserveSelection, type ObserveTab, type Overview, type SpanRow,
@@ -34,7 +34,7 @@ async function load() {
     data.value = next;
     error.value = "";
   } catch (err) {
-    if (current === sequence) error.value = String(err);
+    if (current === sequence) error.value = errorMessage(err);
   } finally {
     if (current === sequence) loading.value = false;
   }

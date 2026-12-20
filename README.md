@@ -130,7 +130,7 @@ Open **Settings** in the sidebar of [Next.js](http://localhost:3000) or [Vue](ht
 | No LLM | Workflow only. Draft, checks and approval run without a generated progress summary. |
 | OpenAI / NVIDIA NIM | Enter temporary keys separately. The API requests each provider's `/v1/models` and filters out known non-chat models. Listing does not guarantee tool support, quota or inference access. |
 | Codex | Install the Codex CLI on the API host. Approve the code at the [OpenAI device login](https://developers.openai.com/codex/auth/). The app server runs in an isolated home and supplies the model list. |
-| GitHub Copilot | For local use, install the GitHub Copilot CLI on the API host. Agent starts device login with a private temporary Copilot home and disables the shared keychain. The local API keeps CLI login state in a private directory. To use your own app instead, set `GITHUB_COPILOT_CLIENT_ID` on the API to your [device-enabled OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps). Sign in with a Copilot-enabled account. The Copilot SDK lists models allowed by policy. |
+| GitHub Copilot | For local use, run `uv run python -m copilot download-runtime` on the API host. It downloads the runtime that matches the SDK and verifies its checksum. Also install the GitHub Copilot CLI, which handles sign-in. Agent starts device login with a private temporary Copilot home and disables the shared keychain. The local API keeps CLI login state in a private directory. To use your own app instead, set `GITHUB_COPILOT_CLIENT_ID` on the API to your [device-enabled OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps). Sign in with a Copilot-enabled account. The Copilot SDK lists models allowed by policy. |
 | Server default | Use the host configuration. Aegra manages model selection remotely. Gallery uses its own server configuration. |
 
 Use a trusted API and localhost or HTTPS for credentials. Set `AGENT_USER_TOKENS` (`alice=token1,bob=token2` or JSON) or `AGENT_API_TOKEN` to require per-user authentication across Web, TUI, and API calls, and redact `X-Agent-Key` in logs. Without configured tokens, each browser receives an isolated `HttpOnly` session cookie so separate browsers and devices cannot inspect or approve one another's runs. Unchecking a provider or reloading clears its browser credentials. The API keeps device sessions for up to one hour after authorization. Use a single direct API worker for these sessions. The CLI adapters return structured replies and request tools through Agent. Live calls can incur charges during planning and after approval.
@@ -332,6 +332,15 @@ pnpm build:sidecar
 pnpm --filter @workbench/tauri tauri dev
 pnpm --filter @workbench/tauri tauri build
 ```
+
+Check the result on the same machine. `sidecar` runs the packaged API through a FakeLLM chat, a workflow approval after a restart, and shutdown. `install` installs the DMG or NSIS bundle to a temporary folder, launches the app, waits for its local API, and checks that a forced exit leaves no process behind. Both use a temporary home folder.
+
+```sh
+uv run --group sidecar python -m scripts.check_desktop sidecar
+uv run --group sidecar python -m scripts.check_desktop install
+```
+
+The desktop workflow is configured for macOS ARM64 and Windows x64 and retains installers for 14 days. Windows x64 execution and installer signing and notarization are pending. [Desktop workflow](.github/workflows/desktop.yml)
 
 Tauri packages the Vue + Vite build from `apps/ui/vue/dist`, including the same shadcn-vue AI Elements used by Vue web. At launch, the frontend invokes the Rust `local_api` command, which starts the bundled FastAPI sidecar and returns its loopback port and per-launch token. Vue web uses the shared API through `/api`. macOS ARM64 bundling and sidecar startup have been verified. Windows packaging remains unverified. [Tauri Vite integration](https://v2.tauri.app/start/frontend/vite/)
 

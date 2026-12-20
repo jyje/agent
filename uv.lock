@@ -52,6 +52,7 @@ observability = [
     { name = "opentelemetry-sdk" },
 ]
 sidecar = [
+    { name = "psutil" },
     { name = "pyinstaller" },
 ]
 
@@ -84,7 +85,10 @@ observability = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1,<2" },
 ]
-sidecar = [{ name = "pyinstaller", specifier = ">=6,<7" }]
+sidecar = [
+    { name = "psutil", specifier = ">=7,<8" },
+    { name = "pyinstaller", specifier = ">=6,<7" },
+]
 
 [[package]]
 name = "agent-workbench-cli"

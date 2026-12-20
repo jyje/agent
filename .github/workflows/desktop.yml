@@ -1,0 +1,68 @@
+name: Desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/desktop.yml
+      - apps/api/fastapi/**
+      - apps/ui/tauri/**
+      - core/**
+      - scripts/build_sidecar.py
+      - scripts/check_desktop.py
+      - uv.lock
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: macOS ARM64, os: macos-latest, bundle: dmg, files: "dmg/*.dmg"}
+          - {name: Windows x64, os: windows-latest, bundle: nsis, files: "nsis/*-setup.exe"}
+    env:
+      UV_PYTHON: "3.13"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/ui/tauri/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - name: Build the sidecar
+        run: uv run --locked --group sidecar python -m scripts.build_sidecar
+      - name: Check the sidecar
+        run: uv run --locked --group sidecar python -m scripts.check_desktop sidecar
+      - name: Build the installer
+        run: pnpm --filter @workbench/tauri tauri build --ci --bundles ${{ matrix.bundle }} -- --locked
+      - name: Install, launch and remove the app
+        run: uv run --locked --group sidecar python -m scripts.check_desktop install
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.bundle }}
+          path: apps/ui/tauri/src-tauri/target/release/bundle/${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 14

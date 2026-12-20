@@ -13,6 +13,41 @@ The original default, `gpt-5.5`, returned HTTP 400 with `model_not_in_accessible
 | SDK tool call | Called `count_words`, executed locally, returned 3 | | 1,143 ms |
 | FastAPI → Deep Agents → Codex | Tool ran, final response was 3, four SSE snapshots observed | 2,685 ms | 2,781 ms |
 
+### Saved device login, full workflow
+
+Measured on 2026-12-19 with the login saved by Settings, after an API restart. `gpt-6-luna` ran through FastAPI and Deep Agents.
+
+| Step | First text | Total |
+| --- | ---: | ---: |
+| Chat that calls `count_words` | 5.0 s | 5.1 s |
+| Follow-up in the same session | 2.6 s | 2.7 s |
+| AI review plan until it waits for approval | 13.7 s | 13.8 s |
+| Approved workflow, all four tasks | | 2.4 s |
+
+Model spans recorded the provider, model and token counts. In a separate run the model counted the words itself and skipped the tool once, so the check names the tool in its prompt.
+
+## GitHub Copilot device login
+
+Measured on 2026-12-19 with the saved device login, SDK 1.0.35 and the runtime that the SDK downloads (1.0.112). The account listed 15 models. Both models passed every step. The Haiku column shows the range of three concurrent runs.
+
+| Step, total time | `gpt-6-luna` | `claude-haiku-5.5` |
+| --- | ---: | ---: |
+| Chat that calls `count_words` | 11.6 s | 8.0 to 8.6 s |
+| Follow-up in the same session | 3.6 s | 3.5 to 3.6 s |
+| AI review plan until it waits for approval | 15.3 s | 12.6 to 16.1 s |
+| Approved workflow, all four tasks | 4.3 s | 3.8 to 7.7 s |
+
+The runtime must match the SDK. CLI 1.0.69 returned a reply that the SDK never matched to the request, and CLI 1.0.129 uses protocol 4 while the SDK accepts only 3. The API therefore prefers the downloaded runtime, and Settings reports a mismatch. That runtime has no login command, so a new sign-in still uses the Copilot CLI.
+
+`claude-haiku-5.5` sometimes returned blank text or blank tool arguments. The adapter asks once more and counts the tokens of both calls.
+
+```sh
+uv run python -m scripts.check_device_login codex --model gpt-6-luna
+uv run python -m scripts.check_device_login copilot --model gpt-6-luna
+```
+
+Omit `--model` to list the models without inference.
+
 ## Local LiteLLM Proxy
 
 A real LiteLLM Proxy 1.113.2 ran over loopback with a deterministic HTTP fixture as its upstream. All listed requests returned HTTP 200. Tool-call tests decoded the returned arguments and executed the local word-count tool. No external inference was involved.

@@ -26,7 +26,8 @@
 - [x] 로컬 Codex 기기 로그인을 저장하고 Next.js와 Vue에서 새로고침 후 선택한 모델 권한을 다시 확인합니다. 연결할 때 추론은 실행하지 않습니다.
 - [x] 관측성 패널에서 세션별 트레이스, 계층형 스팬, 모델 호출과 사용자 평가를 확인합니다. 실행 중인 트레이스를 자동으로 갱신합니다.
 - [x] 직접 모드에서 API 재시작 후에도 대화, 승인 대기 상태와 관측 기록을 복구하고 사용자별 접근을 분리합니다.
-- [ ] GitHub Copilot 기기 로그인과 실제 추론을 검증합니다. 현재는 Codex만 활성화해 검증합니다.
+- [x] GitHub Copilot 기기 로그인, 저장된 로그인 복원, 모델 목록을 검증했습니다. SDK와 맞지 않는 Copilot CLI는 연결할 때 안내합니다.
+- [x] 고정된 SDK에 맞는 런타임으로 GitHub Copilot 실제 추론, 도구 호출, 워크플로우 승인을 검증했습니다. [실측 결과](provider-measurements.md#github-copilot-device-login)
 - [ ] NVIDIA NIM, OpenRouter, OpenAI API를 자격 증명과 실제 모델로 검증합니다.
 - [x] Langfuse Rust Gateway의 API 범위와 OTLP 연동 시나리오를 정리했습니다. [Gateway 시나리오](gateway-langfuse-ko.md)
 - [x] 로컬 Rust Gateway에서 Chat Completions, Responses, Messages의 도구 호출·SSE·사용량을 확인했습니다. [실측 기록](provider-measurements.md#local-langfuse-ai-gateway-and-otel)
@@ -44,7 +45,8 @@
 - [x] [Helm 차트](../charts/agent/)를 kind에 배포했습니다. FastAPI 2개와 Aegra 2개가 PostgreSQL과 Redis를 공유합니다. 승인 대기·실행 중 담당 Pod 종료, 재개, 취소, SSE 재연결을 [6개 시나리오](../README-ko.md#kind에서-helm-검증)로 검증했습니다. 노드 및 저장소 장애 복구는 별도 범위입니다.
 - [x] Helm에서 고가용 PostgreSQL·Redis의 쓰기 주소를 연결하고, kind에서 CloudNativePG·Sentinel 주 서버 전환 후 승인·재개와 SSE 재연결을 검증했습니다. [재현](kind-ha-ko.md)
 - [x] OTel Collector의 PVC 전송 큐를 추가했습니다. Langfuse Web 중단이 332.29초 이어지는 동안 Collector Pod 2개를 교체한 뒤, 승인 트레이스의 관측 3건을 모두 조회했습니다. [재현](kind-ha-ko.md)
-- [ ] Windows 패키징을 검증하고 macOS·Windows 빌드 및 설치형 스모크 테스트를 자동화합니다.
+- [x] macOS와 Windows 데스크톱 번들을 빌드·설치·실행하는 공통 검사와, 두 OS에서 이를 실행하는 [워크플로우](../.github/workflows/desktop.yml)를 추가했습니다. macOS ARM64에서 검사를 통과했습니다. [명령](../README-ko.md#데스크톱)
+- [ ] Windows x64에서 데스크톱 워크플로우를 처음 실행해 발견한 문제를 고칩니다. 설치 파일에 서명과 공증을 적용합니다.
 - [x] `apps/ui/tui/`에 공통 HTTP API를 사용하는 Ink TUI를 추가했습니다. Typer는 스크립트와 단건 실행을 위한 직접 SDK 진입점입니다.
 - [x] OpenAI 호환과 Anthropic 호환 게이트웨이 어댑터를 추가했습니다.
 - [x] 종속성 기반 DAG To-do 미들웨어(`DagTodoMiddleware`)를 도입하고, Next.js·Vue 워크벤치와 갤러리 전반에서 공통 `진행도(Progress)` 아티팩트(DAG·점선 꺾은 화살표 리스트 뷰)와 자동 재생 제어를 재사용하도록 통합했습니다.

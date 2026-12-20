@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, RefreshCw, X } from "lucide-react";
-import type { Run } from "@workbench/api-client";
+import { errorMessage, type Run } from "@workbench/api-client";
 import {
   emptyOverview, filterRows, formatLatency, formatTime, formatTokens, observeTabs, overviewTotals, related, shortId,
   type ObserveSelection, type ObserveTab, type Overview, type SpanRow,
@@ -34,7 +34,7 @@ export function Observability({ ui, api, t, focus, onOpen }:
       next = await api.overview();
       if (current === sequence.current) { setData(next); setError(""); }
     } catch (err) {
-      if (current === sequence.current) setError(String(err));
+      if (current === sequence.current) setError(errorMessage(err));
     } finally {
       if (current === sequence.current) setLoading(false);
     }

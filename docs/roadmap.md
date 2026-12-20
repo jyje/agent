@@ -26,7 +26,8 @@ Cover each behavior where it originates. SDK tests exercise the behavior itself.
 - [x] Persist local Codex device login and check access to the selected model again on tab reload in Next.js and Vue. Reconnecting starts no inference.
 - [x] Display session traces, nested spans, model calls and feedback in Observability. Refresh the selected running trace automatically.
 - [x] Restore conversations, pending approvals and observations after a direct-mode API restart with per-user access controls.
-- [ ] Verify GitHub Copilot device login and live inference. Current testing uses Codex alone.
+- [x] Verify GitHub Copilot device login, its saved login and model list. Report a Copilot CLI that does not match the SDK when connecting.
+- [x] Verify live GitHub Copilot inference, tool calls and workflow approval with the runtime built for the pinned SDK. [Measurements](provider-measurements.md#github-copilot-device-login)
 - [ ] Verify live NVIDIA NIM, OpenRouter and OpenAI API calls with credentials.
 - [x] Research the Langfuse Rust Gateway API and document the OTLP integration scenario. [Gateway scenario](gateway-langfuse.md)
 - [x] Verify tool calls, SSE, and usage through the local Rust Gateway for Chat Completions, Responses, and Messages. [Measurements](provider-measurements.md#local-langfuse-ai-gateway-and-otel)
@@ -44,7 +45,8 @@ Cover each behavior where it originates. SDK tests exercise the behavior itself.
 - [x] Deploy the [Helm chart](../charts/agent/) on kind with two FastAPI and two Aegra Pods sharing PostgreSQL and Redis. Verify approval, resume, cancellation and SSE replay across Pod loss in [six scenarios](../README.md#helm-on-kind). Node and datastore failover remain outside this check.
 - [x] Connect stable PostgreSQL and Redis HA writer endpoints with Helm. Verify approval, resume and SSE replay across CloudNativePG and Sentinel failover on kind. [Reproduction](kind-ha.md)
 - [x] Add a PVC-backed OpenTelemetry Collector queue. Recover all three approval observations after a 332.29 s Langfuse outage with both Collector Pods replaced during the outage. [Reproduction](kind-ha.md)
-- [ ] Verify Windows packaging and add automated build and smoke checks for macOS and Windows.
+- [x] Add one build, install and launch check for the macOS and Windows desktop bundles, and a [workflow](../.github/workflows/desktop.yml) that runs it on both. The check passed on macOS ARM64. [Commands](../README.md#desktop)
+- [ ] Run the desktop workflow on Windows x64 for the first time and fix what it finds. Sign and notarize the installers.
 - [x] Add an Ink TUI under `apps/ui/tui/` as an interactive client of the shared HTTP API. Typer remains the direct SDK interface for scripting and one-shot commands.
 - [x] Add OpenAI-compatible and Anthropic-compatible gateway adapters.
 - [x] Override the to-do middleware with a dependency-aware DAG (`DagTodoMiddleware`), render the shared `Progress` artifact in DAG and dashed-elbow list views across Next.js, Vue, and Gallery, and add shared Gallery auto-play controls.

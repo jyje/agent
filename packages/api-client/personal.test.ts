@@ -32,6 +32,15 @@ function fixture(options: { managed?: boolean; missing?: boolean; denied?: boole
   return { tab, paths, open, state: () => state };
 }
 
+test("an unreachable API is explained instead of showing the browser's fetch error", async () => {
+  const f = fixture();
+  const ui = f.open();
+  globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
+  await ui.connect("codex", "", true);
+  assert.equal(f.state().connections.codex?.error, "Could not reach the API. Check that it is running, then retry.");
+  ui.close();
+});
+
 test("reload restores only the chosen local Codex model and never submits a prompt", async () => {
   const f = fixture();
   const first = f.open();
