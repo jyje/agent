@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { Check, Copy as CopyIcon, Pencil, Plus, Trash2 } from "@lucide/vue";
 import { canEnterKey } from "@workbench/api-client";
 import {
   apiGroups, authLocked, copyDeviceCode, defaultBaseUrls, names, standaloneProviders,
-  type Personal, type PersonalState, type ProviderType, type SavedProvider, type StandaloneProvider,
+  type Personal, type PersonalState, type ProviderType, type RuntimeTestResult, type SavedProvider, type StandaloneProvider,
 } from "@workbench/api-client/personal";
 import type { Copy } from "@workbench/design-tokens/locale";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,81 @@ const editBaseUrl = ref("");
 const editKey = ref("");
 const editBusy = ref(false);
 const editError = ref("");
+
+const runtimeMode = ref<"local" | "remote">(props.ui.runtime?.mode ?? (props.ui.server?.managed ? "remote" : "local"));
+const runtimeUrl = ref(props.ui.runtime?.remote_url || "http://127.0.0.1:2026");
+const runtimeKey = ref("");
+const runtimeTesting = ref(false);
+const runtimeApplying = ref(false);
+const runtimeTest = ref<RuntimeTestResult | null>(null);
+const runtimeFeedback = ref<{ status: "ok" | "error"; text: string } | null>(null);
+
+watch(
+  () => props.ui.runtime,
+  next => {
+    if (!next) return;
+    runtimeMode.value = next.mode;
+    if (next.remote_url) runtimeUrl.value = next.remote_url;
+  },
+  { immediate: true },
+);
+
+const allowLocalRuntime = computed(() => props.ui.runtime?.capabilities.allow_local_runtime ?? true);
+const allowRemoteSwitch = computed(() => props.ui.runtime?.capabilities.allow_remote_switch ?? true);
+const detectedAegraVersion = computed(
+  () => runtimeTest.value?.version || props.ui.runtime?.remote_version || props.ui.server?.remote_version || null,
+);
+const remoteLabel = computed(() =>
+  detectedAegraVersion.value
+    ? `${props.t.runtimeRemote} (Aegra v${detectedAegraVersion.value})`
+    : `${props.t.runtimeRemote} (Aegra)`,
+);
+
+async function runRuntimeTest() {
+  if (!props.api) return;
+  runtimeTesting.value = true;
+  runtimeFeedback.value = null;
+  const res = await props.api.testRuntime(
+    runtimeUrl.value,
+    runtimeKey.value.trim() ? runtimeKey.value.trim() : undefined,
+  );
+  runtimeTesting.value = false;
+  if (res.ok && res.result) {
+    runtimeTest.value = res.result;
+    if (res.result.connected) {
+      const ver = res.result.version ? `Aegra v${res.result.version}` : "Aegra";
+      const ms = res.result.latency_ms != null ? ` · ${Math.round(res.result.latency_ms)}ms` : "";
+      const prov = res.result.provider_count != null ? ` · ${res.result.provider_count} ${props.t.runtimeProvidersCount}` : "";
+      runtimeFeedback.value = { status: "ok", text: `${props.t.runtimeConnectedLabel} (${ver}${ms}${prov})` };
+    } else {
+      runtimeFeedback.value = { status: "error", text: res.result.error || props.t.runtimeDisconnectedLabel };
+    }
+  } else {
+    runtimeFeedback.value = { status: "error", text: res.error || props.t.runtimeDisconnectedLabel };
+  }
+}
+
+async function applyRuntime() {
+  if (!props.api) return;
+  runtimeApplying.value = true;
+  runtimeFeedback.value = null;
+  const res = await props.api.switchRuntime({
+    mode: runtimeMode.value,
+    ...(runtimeMode.value === "remote"
+      ? {
+          remote_url: runtimeUrl.value.trim(),
+          ...(runtimeKey.value.trim() ? { remote_api_key: runtimeKey.value.trim() } : {}),
+        }
+      : {}),
+  });
+  runtimeApplying.value = false;
+  if (res.ok) {
+    runtimeKey.value = "";
+    runtimeFeedback.value = { status: "ok", text: props.t.runtimeApplied };
+  } else {
+    runtimeFeedback.value = { status: "error", text: res.error || "Failed to switch runtime." };
+  }
+}
 
 function copy(p: StandaloneProvider) {
   const code = props.ui.connections[p]?.code;
@@ -150,6 +225,87 @@ function connect(event: Event, provider: StandaloneProvider) {
           </form>
           <p v-if="ui.auth.error" role="alert">{{ ui.auth.error }}</p>
         </div>
+
+        <section class="agent-runtime-card" :aria-label="t.runtimeConnection">
+          <div class="agent-runtime-head">
+            <h3>{{ t.runtimeConnection }}</h3>
+            <span
+              class="agent-runtime-badge"
+              :data-status="ui.runtime?.mode === 'remote' ? (ui.runtime?.remote_connected ? 'online' : 'offline') : 'online'"
+            >
+              {{
+                ui.runtime?.mode === "remote"
+                  ? (ui.runtime?.remote_connected ? `${t.runtimeConnectedLabel}${detectedAegraVersion ? ` · v${detectedAegraVersion}` : ""}` : t.runtimeDisconnectedLabel)
+                  : t.runtimeLocal
+              }}
+            </span>
+          </div>
+          <div class="agent-runtime-modes" role="group" :aria-label="t.runtimeConnection">
+            <button
+              type="button"
+              class="agent-runtime-mode"
+              :aria-pressed="runtimeMode === 'local'"
+              :disabled="!allowLocalRuntime || authLocked(ui)"
+              @click="runtimeMode = 'local'; runtimeFeedback = null"
+            >
+              <strong>{{ t.runtimeLocal }}</strong>
+              <small>{{ t.runtimeLocalDesc }}</small>
+            </button>
+            <button
+              type="button"
+              class="agent-runtime-mode"
+              :aria-pressed="runtimeMode === 'remote'"
+              :disabled="authLocked(ui)"
+              @click="runtimeMode = 'remote'; runtimeFeedback = null"
+            >
+              <strong>{{ remoteLabel }}</strong>
+              <small>{{ runtimeUrl || "http://127.0.0.1:2026" }}</small>
+            </button>
+          </div>
+          <p v-if="!allowLocalRuntime" class="agent-runtime-status">{{ t.runtimeCloudLocked }}</p>
+          <form v-if="runtimeMode === 'remote'" class="agent-runtime-form" @submit.prevent="applyRuntime">
+            <Input
+              v-model="runtimeUrl"
+              :placeholder="t.runtimeRemoteUrl"
+              :aria-label="t.runtimeRemoteUrl"
+              :disabled="!allowRemoteSwitch || authLocked(ui)"
+              required
+            />
+            <Input
+              v-model="runtimeKey"
+              type="password"
+              autocomplete="off"
+              :placeholder="ui.runtime?.has_remote_api_key ? t.runtimeApiKeySaved : t.runtimeApiKey"
+              :aria-label="t.runtimeApiKey"
+              :disabled="!allowRemoteSwitch || authLocked(ui)"
+            />
+            <p v-if="runtimeFeedback" class="agent-runtime-status" :data-status="runtimeFeedback.status" role="status">
+              {{ runtimeFeedback.text }}
+            </p>
+            <div class="agent-runtime-actions">
+              <Button type="button" variant="outline" size="sm" :disabled="runtimeTesting || authLocked(ui)" @click="runRuntimeTest">
+                {{ runtimeTesting ? t.runtimeTesting : t.runtimeTest }}
+              </Button>
+              <Button type="submit" size="sm" :disabled="runtimeApplying || authLocked(ui)">
+                {{ runtimeApplying ? t.runtimeApplying : t.runtimeApply }}
+              </Button>
+            </div>
+          </form>
+          <div v-else class="agent-runtime-actions">
+            <p v-if="runtimeFeedback" class="agent-runtime-status" :data-status="runtimeFeedback.status" role="status">
+              {{ runtimeFeedback.text }}
+            </p>
+            <Button
+              v-if="ui.runtime?.mode !== 'local'"
+              type="button"
+              size="sm"
+              :disabled="runtimeApplying || !allowLocalRuntime || authLocked(ui)"
+              @click="applyRuntime"
+            >
+              {{ runtimeApplying ? t.runtimeApplying : t.runtimeApply }}
+            </Button>
+          </div>
+        </section>
 
         <div class="agent-providers-head">
           <h3>{{ t.providers }}</h3>

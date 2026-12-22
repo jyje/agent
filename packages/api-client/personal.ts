@@ -148,6 +148,36 @@ export type WorkspaceStats = {
 export type AuthStatus = {
   required: boolean; authenticated: boolean; user?: string | null; busy?: boolean; error?: string;
 };
+export type RuntimeCapabilities = {
+  profile: "local" | "cloud";
+  allow_local_runtime: boolean;
+  allow_remote_switch: boolean;
+  can_switch_mode: boolean;
+  local_bin_dir?: string | null;
+};
+export type RuntimeStatus = {
+  mode: "local" | "remote";
+  remote_url: string;
+  has_remote_api_key: boolean;
+  remote_connected?: boolean | null;
+  remote_server?: string;
+  remote_version?: string | null;
+  remote_graphs?: string[];
+  remote_latency_ms?: number | null;
+  remote_error?: string | null;
+  capabilities: RuntimeCapabilities;
+};
+export type RuntimeTestResult = {
+  mode: "remote";
+  connected: boolean;
+  url: string;
+  server?: string;
+  version?: string | null;
+  graphs?: string[];
+  latency_ms?: number;
+  provider_count?: number;
+  error?: string;
+};
 export type Span = {
   id: string; name: string; parent?: string; duration_ms: number; failed: boolean;
   inference?: { model: string; provider: string; input_tokens?: number; output_tokens?: number; characters?: number; tools: string[] };
@@ -230,7 +260,9 @@ export interface PersonalState {
   efforts?: string[];
   server?: Record<Kind, "fake" | "live" | "none" | "server"> & {
     managed: boolean; persistent?: boolean; auth_required?: boolean; authenticated?: boolean; user?: string | null;
+    execution_mode?: "local" | "remote"; deployment_profile?: "local" | "cloud"; remote_connected?: boolean; remote_version?: string | null;
   };
+  runtime?: RuntimeStatus;
   reconnect?: Model;
   pending?: string;
   error?: string;
@@ -403,7 +435,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     body?: object,
     key?: string,
     local = false,
-    method?: "GET" | "POST" | "PATCH" | "DELETE",
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   ): Promise<T> {
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = "Bearer " + token;
@@ -472,6 +504,59 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     onRun(state);
   }, token, "fake");
 
+  async function refreshRuntime() {
+    if (authLocked(ui)) return null;
+    try {
+      const status = await request<RuntimeStatus>("/runtime");
+      if (!closed) update({ runtime: status });
+      return status;
+    } catch {
+      return null;
+    }
+  }
+
+  async function testRuntime(remoteUrl: string, remoteApiKey?: string) {
+    if (authLocked(ui)) return { ok: false as const, error: "Sign in required." };
+    try {
+      const result = await request<RuntimeTestResult>("/runtime/test", {
+        remote_url: remoteUrl.trim(),
+        ...(remoteApiKey !== undefined ? { remote_api_key: remoteApiKey } : {}),
+      });
+      return { ok: true as const, result };
+    } catch (err) {
+      return { ok: false as const, error: errorMessage(err) };
+    }
+  }
+
+  async function switchRuntime(input: {
+    mode: "local" | "remote";
+    remote_url?: string;
+    remote_api_key?: string;
+    clear_api_key?: boolean;
+  }) {
+    if (authLocked(ui)) return { ok: false as const, error: "Sign in required." };
+    try {
+      const runtimeStatus = await request<RuntimeStatus>("/runtime", input, undefined, false, "PUT");
+      if (closed) return { ok: false as const };
+      update({ runtime: runtimeStatus });
+      const server = await request<NonNullable<PersonalState["server"]>>("/providers/default");
+      if (closed) return { ok: false as const };
+      if (server.managed) {
+        const model = fixed.find(m => m.provider === "server")!;
+        update({ server, models: [model], connections: {} });
+        choose(model);
+      } else {
+        update({ server, models: fixed });
+        if (ui.model.provider === "server") choose(fake);
+        if (server.persistent) void syncSavedProviders();
+      }
+      if (server.persistent) void syncSessions(false);
+      return { ok: true as const, runtime: runtimeStatus };
+    } catch (err) {
+      return { ok: false as const, error: errorMessage(err) };
+    }
+  }
+
   const restoreSelection = ui.reconnect;
   void request<NonNullable<PersonalState["server"]>>("/providers/default").then(async server => {
     if (closed) {
@@ -487,6 +572,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       const model = fixed.find(m => m.provider === "server")!;
       update({ server, auth, models: [model], connections: {} });
       choose(model);
+      if (auth.authenticated) void refreshRuntime();
       if (server.persistent && auth.authenticated) {
         void syncSavedProviders();
         await syncSessions(true);
@@ -497,6 +583,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
         auth,
         ...(auth.required && !auth.authenticated ? { sessions: [], ratings: {}, stats: undefined } : {}),
       });
+      if (auth.authenticated) void refreshRuntime();
       if (server.persistent && auth.authenticated) {
         void syncSavedProviders();
         await syncSessions(true);
@@ -924,6 +1011,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     ...client, choose, setEffort, connect, inspect, followTrace, open, signIn, signOut, syncSessions,
     renameSession, pinSession, deleteSession, forkSession,
     addProvider, updateProvider, deleteProvider, toggleSaved, connectSaved, syncSavedProviders,
+    refreshRuntime, testRuntime, switchRuntime,
     overview: () => request<Overview>("/observability"),
     runDetail: (id: string) => request<Run>("/runs/" + id),
     sessionDetail: (id: string) => request<SessionDetail>("/sessions/" + encodeURIComponent(id)),

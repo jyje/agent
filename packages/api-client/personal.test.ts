@@ -85,7 +85,7 @@ test("skip local credentials on managed and remote servers", async () => {
     f.tab.set("agent:codex-model:v1", "model1");
     const api = f.open();
     await wait(0);
-    assert.deepEqual(f.paths, ["/api/providers/default"]);
+    assert.deepEqual(f.paths, ["/api/providers/default", "/api/runtime"]);
     assert.equal(f.state().model.provider, options.managed ? "server" : "fake");
     api.close();
   }

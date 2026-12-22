@@ -28,10 +28,11 @@ export function HomeDashboard({ ui, t, ready, onNavigate, onNewSession, onOpenSe
 
   return (
     <div className="agent-home">
-      <section className="agent-home-hero" aria-label="jyje/agent">
+      <section className="agent-home-hero" aria-label={t.homeTitle}>
         <div className="agent-home-hero-head">
           <span className="workbench-logo" aria-hidden="true" />
-          <h2>jyje/agent</h2>
+          <h2>{t.homeTitle}</h2>
+          <span className="agent-home-eyebrow">jyje/agent</span>
         </div>
         <p>{t.homeTagline}</p>
         <div className="agent-home-cta">
@@ -47,7 +48,13 @@ export function HomeDashboard({ ui, t, ready, onNavigate, onNewSession, onOpenSe
           <div className="agent-home-kpi" data-status={ready ? "online" : undefined}>
             <span>{t.homeRuntime}</span>
             <strong>{ready ? t.homeConnected : t.homeOffline}</strong>
-            <small>{ui.server?.managed ? t.homeManagedAegra : t.homeDirectSqlite}</small>
+            <small>
+              {ui.server?.managed
+                ? (ui.runtime?.remote_version || ui.server?.remote_version
+                    ? `${t.runtimeRemote} (Aegra v${ui.runtime?.remote_version || ui.server?.remote_version})`
+                    : t.homeManagedAegra)
+                : t.homeDirectSqlite}
+            </small>
           </div>
           <button type="button" className="agent-home-kpi" onClick={() => onNavigate("settings")}>
             <span>{t.homeProvidersLabel}</span>

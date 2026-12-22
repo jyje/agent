@@ -1180,3 +1180,106 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
     transition: none !important; animation: none !important; scroll-behavior: auto !important;
   }
 }
+
+/* Agent server connection card (Settings) */
+.agent-runtime-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+.agent-runtime-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.agent-runtime-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.agent-runtime-badge {
+  font-size: 0.75rem;
+  font-weight: 500;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted-ink);
+}
+.agent-runtime-badge[data-status="online"] {
+  color: #15803d;
+  border-color: rgba(21, 128, 61, 0.35);
+  background: rgba(21, 128, 61, 0.08);
+}
+.agent-runtime-badge[data-status="offline"] {
+  color: #b91c1c;
+  border-color: rgba(185, 28, 28, 0.35);
+  background: rgba(185, 28, 28, 0.08);
+}
+.agent-runtime-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.agent-runtime-mode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.agent-runtime-mode[aria-pressed="true"] {
+  border-color: var(--accent, currentColor);
+  background: color-mix(in srgb, var(--accent, #7c3aed) 8%, transparent);
+}
+.agent-runtime-mode:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.agent-runtime-mode strong {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.agent-runtime-mode small {
+  font-size: 0.75rem;
+  color: var(--muted-ink);
+}
+.agent-runtime-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.agent-runtime-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.agent-runtime-status {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted-ink);
+}
+.agent-runtime-status[data-status="error"] {
+  color: #b91c1c;
+}
+.agent-runtime-status[data-status="ok"] {
+  color: #15803d;
+}
+.agent-home-eyebrow {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--muted-ink);
+  margin-left: 0.35rem;
+}
