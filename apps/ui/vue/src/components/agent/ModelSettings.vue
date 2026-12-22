@@ -235,7 +235,7 @@ function connect(event: Event, provider: StandaloneProvider) {
             >
               {{
                 ui.runtime?.mode === "remote"
-                  ? (ui.runtime?.remote_connected ? `${t.runtimeConnectedLabel}${detectedAegraVersion ? ` · v${detectedAegraVersion}` : ""}` : t.runtimeDisconnectedLabel)
+                  ? `${t.runtimeRemote} · ${ui.runtime?.remote_connected ? t.runtimeConnectedLabel : t.runtimeDisconnectedLabel}`
                   : t.runtimeLocal
               }}
             </span>

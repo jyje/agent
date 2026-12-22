@@ -17,7 +17,7 @@ async function proxy(request: NextRequest) {
     if (value !== null) headers.set(name, value);
   }
 
-  const body = request.method === "POST" || request.method === "PATCH" ? await request.arrayBuffer() : undefined;
+  const body = request.method === "POST" || request.method === "PUT" || request.method === "PATCH" ? await request.arrayBuffer() : undefined;
   let upstream: Response;
   try {
     upstream = await fetch(target, {
@@ -42,4 +42,4 @@ async function proxy(request: NextRequest) {
   });
 }
 
-export { proxy as GET, proxy as POST, proxy as PATCH, proxy as DELETE };
+export { proxy as GET, proxy as POST, proxy as PUT, proxy as PATCH, proxy as DELETE };
