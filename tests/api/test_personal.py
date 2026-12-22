@@ -330,18 +330,35 @@ def test_inference_is_child_of_review(monkeypatch):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="The CLI offers plaintext storage only on a POSIX terminal")
-def test_copilot_login_accepts_private_plaintext_storage(tmp_path, monkeypatch):
+@pytest.mark.parametrize("together", [False, True], ids=["prompt-after-code", "prompt-with-code"])
+def test_copilot_login_accepts_private_plaintext_storage(tmp_path, monkeypatch, together):
     # The CLI skips its plaintext prompt without a terminal and then discards the token.
+    # The prompt can also arrive in the same read as the device code.
+    code = "To authenticate, visit https://github.com/login/device and enter code ABCD-1234."
+    ask = "System keychain unavailable. Store token in plaintext config file? (y/N) "
+    terminal = (
+        "if not (sys.stdin.isatty() and sys.stdout.isatty()):\n"
+        "    print('Login succeeded, but the token was not saved.', file=sys.stderr); sys.exit(1)\n"
+    )
+    if together:
+        script = (
+            terminal
+            + f"sys.stdout.write({code!r} + '\\nWaiting for authorization...\\n' + {ask!r}); sys.stdout.flush()\n"
+            "answer = sys.stdin.readline()\n"
+        )
+    else:
+        script = (
+            f"print({code!r}, flush=True)\n"
+            "print('Waiting for authorization...', flush=True)\n"
+            + terminal
+            + f"answer = input({ask!r})\n"
+        )
     cli = tmp_path / "copilot"
     cli.write_text(
         "#!/usr/bin/env python3\n"
         "import os, sys\n"
-        "print('To authenticate, visit https://github.com/login/device and enter code ABCD-1234.', flush=True)\n"
-        "print('Waiting for authorization...', flush=True)\n"
-        "if not (sys.stdin.isatty() and sys.stdout.isatty()):\n"
-        "    print('Login succeeded, but the token was not saved.', file=sys.stderr); sys.exit(1)\n"
-        "answer = input('System keychain unavailable. Store token in plaintext config file? (y/N) ')\n"
-        "if answer.strip().lower() != 'y': sys.exit(1)\n"
+        + script
+        + "if answer.strip().lower() != 'y': sys.exit(1)\n"
         "open(os.path.join(os.environ['COPILOT_HOME'], 'config.json'), 'w').write('{}')\n"
         "print('Signed in successfully.', flush=True)\n"
     )

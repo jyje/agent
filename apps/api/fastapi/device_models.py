@@ -422,13 +422,17 @@ class Copilot:
     async def authorize(self):
         # Keep the terminal open until the CLI has finished writing credentials.
         answered = False
-        while chunk := await self._read_login():
-            self.login_output = (self.login_output + chunk)[-4096:]
+        while True:
+            # login() may already have read the prompt together with the device code.
             if not answered and self.login_terminal is not None and re.search(
                 rb"Store token in plaintext config file\?", self.login_output
             ):
                 os.write(self.login_terminal, b"y\n")
                 answered = True
+            chunk = await self._read_login()
+            if not chunk:
+                break
+            self.login_output = (self.login_output + chunk)[-4096:]
         code = await self.login_process.wait()
         self._close_terminal()
         if code:
