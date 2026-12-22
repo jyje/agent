@@ -37,3 +37,5 @@ members = ["core", "apps/cli"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Tests import apps/, scripts/ and examples/ from the repository root.
+pythonpath = ["."]
