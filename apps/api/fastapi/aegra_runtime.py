@@ -361,6 +361,53 @@ class AegraRuntime:
         except httpx.HTTPError:
             return {"mode": "remote", "connected": False, "url": self.url}
 
+    async def server_info(self) -> dict[str, object]:
+        """Probe remote Aegra /health and /runtime/info to detect server version and graphs."""
+        headers = {"X-Api-Key": self.api_key} if self.api_key else {}
+        started = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=5) as client:
+                health_resp = await client.get(f"{self.url}/health", headers=headers)
+                health_resp.raise_for_status()
+                latency_ms = round((time.perf_counter() - started) * 1000, 1)
+                server = "aegra"
+                version: str | None = None
+                graphs: list[str] = []
+                try:
+                    info_resp = await client.get(f"{self.url}/runtime/info", headers=headers)
+                    if info_resp.status_code == 200:
+                        payload = info_resp.json()
+                        if isinstance(payload, dict):
+                            if isinstance(payload.get("server"), str):
+                                server = payload["server"]
+                            if isinstance(payload.get("version"), str):
+                                version = payload["version"]
+                            raw_graphs = payload.get("graphs")
+                            if isinstance(raw_graphs, list):
+                                graphs = [str(g) for g in raw_graphs]
+                except (httpx.HTTPError, ValueError):
+                    pass
+                return {
+                    "mode": "remote",
+                    "connected": True,
+                    "url": self.url,
+                    "server": server,
+                    "version": version,
+                    "graphs": graphs,
+                    "latency_ms": latency_ms,
+                }
+        except httpx.HTTPError as exc:
+            return {
+                "mode": "remote",
+                "connected": False,
+                "url": self.url,
+                "server": "aegra",
+                "version": None,
+                "graphs": [],
+                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                "error": str(exc),
+            }
+
     async def remote_catalog(self, *, depth: int = 0) -> dict[str, object]:
         """Fetch the remote Aegra server's provider catalog with depth-1 recursion cap."""
         if depth >= MAX_DISCOVERY_DEPTH:

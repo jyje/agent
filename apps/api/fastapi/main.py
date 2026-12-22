@@ -70,6 +70,7 @@ from apps.api.fastapi.auth import (
     token_digest,
 )
 from apps.api.fastapi.device_store import LOCAL_ORIGINS, agent_header
+from apps.api.fastapi.runtime_manager import RuntimeManager, runtime_capabilities
 from apps.api.fastapi.observability import (
     ToolSpans,
     default_tracer,
@@ -112,20 +113,6 @@ from apps.api.fastapi.session_model import model_label, selected_model, session_
 logger = logging.getLogger(__name__)
 trace_context = TraceContextTextMapPropagator()
 
-execution_mode = normalize_execution_mode(os.getenv("AGENT_EXECUTION_MODE", "local"))
-aegra: AegraRuntime | None = None
-if execution_mode == "remote":
-    url = os.getenv("AEGRA_URL")
-    if not url:
-        raise ValueError("AEGRA_URL is required in remote/aegra mode.")
-    aegra = AegraRuntime(url)
-
-database_url = os.getenv("AGENT_RUN_DATABASE_URL") if aegra else None
-store: PostgresRuns | SqliteRuns | None = (
-    PostgresRuns(database_url, recovery=os.getenv("AGENT_AEGRA_RECOVERY") == "1")
-    if database_url
-    else None
-)
 pipeline_graph = default_pipeline
 plan_executor = build_workflow_executor(BUILTIN_TASK_HANDLERS).compile()
 
@@ -145,7 +132,21 @@ local_runtime = LocalRuntime(
     get_pipeline_graph=lambda: pipeline_graph,
     get_checkpointer=lambda: getattr(store, "checkpointer", None) if store is not None else None,
 )
-runtime: AegraRuntime | LocalRuntime = aegra if aegra is not None else local_runtime
+runtime_manager = RuntimeManager(local_runtime=local_runtime)
+database_url = os.getenv("AGENT_RUN_DATABASE_URL") if runtime_manager.aegra_runtime() else None
+store: PostgresRuns | SqliteRuns | None = (
+    PostgresRuns(database_url, recovery=os.getenv("AGENT_AEGRA_RECOVERY") == "1")
+    if database_url
+    else None
+)
+
+
+def _active_runtime() -> AegraRuntime | LocalRuntime:
+    return runtime_manager.current()
+
+
+def _active_aegra() -> AegraRuntime | None:
+    return runtime_manager.aegra_runtime()
 
 
 class CreateRun(BaseModel):
@@ -191,6 +192,7 @@ class Run(StoredRun):
     remote_cancellation: asyncio.Event | None = None
     model: BaseChatModel | None = field(default=None, repr=False)
     callbacks: ToolSpans | None = field(default=None, repr=False)
+    active_runtime: AegraRuntime | LocalRuntime | None = field(default=None, repr=False)
 
     def agent(self):
         return session_agent(self.model) if self.model is not None else chat_agent()
@@ -366,8 +368,9 @@ class Run(StoredRun):
         )
         thread_id = str(snapshot.thread_id)
         updates = {"todos": [todo.model_dump() for todo in todos]}
-        if runtime.mode == "remote":
-            await runtime.update_thread_state(
+        active_rt = self.active_runtime or _active_runtime()
+        if active_rt.mode == "remote":
+            await active_rt.update_thread_state(
                 thread_id,
                 {
                     **updates,
@@ -449,7 +452,8 @@ async def device_cleanup():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.store = store
-    app.state.runtime = runtime
+    app.state.runtime = _active_runtime()
+    app.state.runtime_manager = runtime_manager
     recent.set_sink(store)
     async with tracing_lifespan(app), device_cleanup():
         if isinstance(store, PostgresRuns):
@@ -486,11 +490,12 @@ app.include_router(session_model.router)
 
 
 def configure_direct_store(path: str | Path | None = ...) -> SqliteRuns | None:
-    """Configure or swap the SQLite store (and local checkpointers when in local mode)."""
+    """Configure or swap the SQLite store (and local checkpointers for live local switching)."""
     global store, pipeline_graph
     if isinstance(store, PostgresRuns):
         app.state.store = store
-        app.state.runtime = runtime
+        app.state.runtime = _active_runtime()
+        app.state.runtime_manager = runtime_manager
         recent.set_sink(store)
         return None
     target = default_state_path() if path is ... else path
@@ -498,18 +503,16 @@ def configure_direct_store(path: str | Path | None = ...) -> SqliteRuns | None:
         store.close()
     if target is None:
         store = None
-        if not aegra:
-            session_model.set_chat_checkpointer(None)
-            pipeline_graph = default_pipeline
+        session_model.set_chat_checkpointer(None)
+        pipeline_graph = default_pipeline
     else:
         store = SqliteRuns(target)
-        if not aegra:
-            session_model.set_chat_checkpointer(store.checkpointer)
-            pipeline_graph = build_pipeline(checkpointer=store.checkpointer)
-    if not aegra:
-        chat_agent.cache_clear()
+        session_model.set_chat_checkpointer(store.checkpointer)
+        pipeline_graph = build_pipeline(checkpointer=store.checkpointer)
+    chat_agent.cache_clear()
     app.state.store = store
-    app.state.runtime = runtime
+    app.state.runtime = _active_runtime()
+    app.state.runtime_manager = runtime_manager
     recent.set_sink(store)
     return store if isinstance(store, SqliteRuns) else None
 
@@ -523,7 +526,7 @@ origins = os.getenv(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[*origins.split(","), *LOCAL_ORIGINS],
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
 sidecar_token = os.getenv("AGENT_SIDECAR_TOKEN")
@@ -540,25 +543,69 @@ if sidecar_token:
         return await call_next(request)
 
 
+class RuntimeUpdateRequest(BaseModel):
+    mode: Literal["local", "direct", "remote", "aegra"]
+    remote_url: str | None = None
+    remote_api_key: str | None = None
+    clear_api_key: bool = False
+
+
+class RuntimeTestRequest(BaseModel):
+    remote_url: str
+    remote_api_key: str | None = None
+
+
+@app.get("/runtime")
+async def get_runtime_status(request: Request) -> dict[str, object]:
+    await require_principal(request, store)
+    return await runtime_manager.status(probe=True)
+
+
+@app.put("/runtime")
+async def update_runtime_mode(body: RuntimeUpdateRequest, request: Request) -> dict[str, object]:
+    await require_principal(request, store)
+    result = await runtime_manager.update(
+        body.mode,
+        remote_url=body.remote_url,
+        remote_api_key=body.remote_api_key,
+        clear_api_key=body.clear_api_key,
+    )
+    app.state.runtime = _active_runtime()
+    return result
+
+
+@app.post("/runtime/test")
+async def test_runtime_connection(body: RuntimeTestRequest, request: Request) -> dict[str, object]:
+    await require_principal(request, store)
+    return await runtime_manager.test_remote(
+        body.remote_url,
+        api_key=body.remote_api_key,
+    )
+
+
 @app.get("/providers/default")
 async def default_mode(request: Request):
     principal = await resolve_principal(request, store)
+    active_aegra = _active_aegra()
+    caps = runtime_capabilities()
     auth_fields = {
         "persistent": store is not None,
         "auth_required": principal.auth_required,
         "authenticated": principal.authenticated,
         "user": principal.user,
-        "execution_mode": runtime.mode,
+        "execution_mode": runtime_manager.mode,
+        "deployment_profile": caps["profile"],
         "recovery_enabled": bool(isinstance(store, PostgresRuns) and store.recovery),
         "max_discovery_depth": MAX_DISCOVERY_DEPTH,
     }
-    if aegra:
-        status = await aegra.health()
+    if active_aegra:
+        info = await active_aegra.server_info()
         return {
             "chat": "server",
             "pipeline": "server",
             "managed": True,
-            "remote_connected": bool(status.get("connected")),
+            "remote_connected": bool(info.get("connected")),
+            "remote_version": info.get("version") or runtime_manager.config.remote_version,
             **auth_fields,
         }
     legacy = os.getenv("AGENT_MODEL", "").strip().partition(":")
@@ -646,8 +693,9 @@ async def get_session_detail(
         detail = _build_session_detail(thread_id, snapshots)
     if detail is None:
         raise HTTPException(404, "Session not found.")
-    if runtime.mode == "remote":
-        cp_id, values = await runtime.get_thread_state(str(thread_id))
+    active_rt = _active_runtime()
+    if active_rt.mode == "remote":
+        cp_id, values = await active_rt.get_thread_state(str(thread_id))
         if values:
             meta = (detail.session.title, detail.session.pinned, str(detail.session.forked_from) if detail.session.forked_from else None)
             hydrated = _build_session_detail(
@@ -728,12 +776,13 @@ async def fork_session_endpoint(
     )
     if result is None:
         raise HTTPException(404, "Session or checkpoint not found.")
-    if runtime.mode == "remote":
+    active_rt = _active_runtime()
+    if active_rt.mode == "remote":
         source_cp = None
         if body.run_id is not None:
             saved = await store.get(body.run_id, owner=principal.owner)
             source_cp = saved.snapshot.checkpoint_id if saved else None
-        remote_cp = await runtime.fork_thread(
+        remote_cp = await active_rt.fork_thread(
             str(thread_id),
             str(result["session_id"]),
             up_to_checkpoint_id=source_cp,
@@ -750,7 +799,7 @@ async def health():
             await conn.execute("SELECT 1")
     elif isinstance(store, SqliteRuns):
         await asyncio.to_thread(lambda: store.conn.execute("SELECT 1").fetchone())
-    return {"status": "ok", "execution_mode": runtime.mode}
+    return {"status": "ok", "execution_mode": runtime_manager.mode}
 
 
 async def get_run(run_id: UUID, owner: str | None = None) -> StoredRun:
@@ -808,9 +857,10 @@ async def execute_claimed(run: Run, payload):
             run.snapshot = saved.snapshot
             run.remote_run_id = saved.remote_run_id
             run.owner = saved.owner
-            assert isinstance(store, PostgresRuns) and aegra is not None
+            active_aegra = _active_aegra()
+            assert isinstance(store, PostgresRuns) and active_aegra is not None
             await execute_operation(
-                store, aegra, run, lambda: execute(run, payload, approved=run.approved)
+                store, active_aegra, run, lambda: execute(run, payload, approved=run.approved)
             )
     except RetryRun:
         logger.info("Operation %s is still stopping", run.operation_id)
@@ -880,9 +930,11 @@ async def execute(run: Run, payload, *, approved: bool | None = None):
         if approved is None:
             run.execution_context = trace.set_span_in_context(span)
             trace_context.inject(run.trace_headers, context=run.execution_context)
+        active_rt = run.active_runtime or _active_runtime()
+        run.active_runtime = active_rt
         tools = (
             ToolSpans(tracer, run.snapshot.model_label, run.snapshot.provider)
-            if not aegra and span.is_recording()
+            if active_rt.mode != "remote" and span.is_recording()
             else None
         )
         run.callbacks = tools
@@ -998,8 +1050,10 @@ async def execute_graph(
     run: Run, payload, tool_spans: ToolSpans | None, approved: bool | None
 ):
     try:
-        if aegra:
-            await aegra.execute(
+        active_rt = run.active_runtime or _active_runtime()
+        run.active_runtime = active_rt
+        if isinstance(active_rt, AegraRuntime):
+            await active_rt.execute(
                 run,
                 payload,
                 approved,
@@ -1066,14 +1120,15 @@ async def create_run(request: CreateRun, http_request: Request) -> Snapshot:
             )
         ):
             raise HTTPException(422, "This operation requires a model.")
+        active_aegra = _active_aegra()
         requested_model = agent_header(http_request, "model").strip() or None
         return await schedule_run(
             request,
-            selected_model(http_request, bool(aegra), principal.owner),
+            selected_model(http_request, bool(active_aegra), principal.owner),
             provider,
             effort=agent_header(http_request, "effort").strip() or None,
             owner=principal.owner,
-            requested_model=requested_model if aegra else None,
+            requested_model=requested_model if active_aegra else None,
         )
 
 
@@ -1121,7 +1176,7 @@ async def schedule_run(
 ) -> Snapshot:
     if previous := await previous_submission(request, owner):
         return previous
-    if request.kind == "chat" and not aegra and model is None:
+    if request.kind == "chat" and not _active_aegra() and model is None:
         try:
             async with chat_initialization:
                 await asyncio.to_thread(chat_agent)
@@ -1202,7 +1257,7 @@ async def schedule_run(
                 follow_up=request.thread_id is not None,
                 plan_update=request.workflow_plan_update,
                 owner=owner,
-                check_model=not bool(aegra),
+                check_model=not bool(_active_aegra()),
                 active_ids=active_run_ids(),
             )
         elif request.kind == "chat":
@@ -1352,7 +1407,7 @@ async def resume(run_id: UUID, decision: Decision, http_request: Request) -> Sna
             raise HTTPException(409, "Run is not ready for approval") from exc
         return run.snapshot
     if decision.approved and run.snapshot.model_label:
-        model = selected_model(http_request, bool(aegra), principal.owner)
+        model = selected_model(http_request, bool(_active_aegra()), principal.owner)
         if (
             model_label(model) != run.snapshot.model_label
             or (agent_header(http_request, "provider") or None) != run.snapshot.provider
@@ -1410,13 +1465,14 @@ async def cancel(run_id: UUID, http_request: Request) -> Snapshot:
     if run is None:
         raise HTTPException(409, "Active run cancellation requires the executing replica")
     if run.snapshot.status not in TERMINAL:
-        if aegra and run.snapshot.status != "waiting":
+        cancel_rt = run.active_runtime or _active_runtime()
+        if isinstance(cancel_rt, AegraRuntime) and run.snapshot.status != "waiting":
             if run.remote_cancellation is not None:
                 await run.remote_cancellation.wait()
                 return run.snapshot
             cancellation = run.remote_cancellation = asyncio.Event()
             try:
-                if not await aegra.cancel(run):
+                if not await cancel_rt.cancel(run):
                     raise RunConflict
                 if run.snapshot.status not in TERMINAL:
                     await run.update(status="cancelled", approval=None)

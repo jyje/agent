@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.metadata
+import json
 import os
 from pathlib import Path
 
@@ -17,6 +19,34 @@ from agent_workbench_core import (
 
 app = FastAPI(title="jyje/agent Aegra extensions")
 _cache = DiscoveryCache(ttl_seconds=300.0)
+
+
+def _aegra_version() -> str:
+    try:
+        return importlib.metadata.version("aegra-api")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _configured_graphs() -> list[str]:
+    config_path = Path(__file__).with_name("aegra.json")
+    try:
+        payload = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    graphs = payload.get("graphs")
+    return sorted(graphs.keys()) if isinstance(graphs, dict) else []
+
+
+@app.get("/runtime/info")
+async def runtime_info() -> dict[str, object]:
+    """Expose server identity, version, and registered graphs for live UI discovery."""
+    return {
+        "server": "aegra",
+        "version": _aegra_version(),
+        "graphs": _configured_graphs(),
+        "max_discovery_depth": MAX_DISCOVERY_DEPTH,
+    }
 
 
 def _data_dir() -> Path | None:
