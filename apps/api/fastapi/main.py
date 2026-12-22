@@ -70,6 +70,7 @@ from apps.api.fastapi.auth import (
     token_digest,
 )
 from apps.api.fastapi.device_store import LOCAL_ORIGINS, agent_header
+from apps.api.fastapi.local_launcher import LocalLauncher, build_local_runtime_router
 from apps.api.fastapi.runtime_manager import RuntimeManager, runtime_capabilities
 from apps.api.fastapi.observability import (
     ToolSpans,
@@ -133,6 +134,7 @@ local_runtime = LocalRuntime(
     get_checkpointer=lambda: getattr(store, "checkpointer", None) if store is not None else None,
 )
 runtime_manager = RuntimeManager(local_runtime=local_runtime)
+local_launcher = LocalLauncher()
 database_url = os.getenv("AGENT_RUN_DATABASE_URL") if runtime_manager.aegra_runtime() else None
 store: PostgresRuns | SqliteRuns | None = (
     PostgresRuns(database_url, recovery=os.getenv("AGENT_AEGRA_RECOVERY") == "1")
@@ -476,17 +478,28 @@ async def lifespan(app: FastAPI):
             try:
                 yield
             finally:
+                await local_launcher.shutdown()
                 tasks = [run.task for run in runs.values() if run.task and not run.task.done()]
                 for task in tasks:
                     task.cancel()
                 if tasks:
                     await asyncio.gather(*tasks, return_exceptions=True)
         else:
-            yield
+            try:
+                yield
+            finally:
+                await local_launcher.shutdown()
 
 
 app = FastAPI(title="jyje/agent", lifespan=lifespan)
 app.include_router(session_model.router)
+if runtime_capabilities()["allow_local_runtime"]:
+    app.include_router(
+        build_local_runtime_router(
+            local_launcher,
+            require_access=lambda req: require_principal(req, store),
+        )
+    )
 
 
 def configure_direct_store(path: str | Path | None = ...) -> SqliteRuns | None:
