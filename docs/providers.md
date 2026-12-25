@@ -37,3 +37,12 @@ LLM_PROVIDER=fake uv run uvicorn apps.api.fastapi.main:app --host 127.0.0.1 --po
 ```
 
 In Chat, send `Count words in one two three` to exercise actual tool execution and its streamed result without an external model call.
+
+## A2UI example
+
+```sh
+uv run python -m examples.a2ui_form
+uv run python -m examples.a2ui_form --wire
+```
+
+An offline agent shows a form as [A2UI](https://a2ui.org/specification/v1.0-a2ui/) v1.0 messages and answers the user's action. The `render_surface` tool checks the components against the basic catalog with `a2ui-core`. It returns the error to the model instead of sending an invalid surface. A renderer without a screen applies the messages, takes the typed name and the button click, and sends the action back with its bindings resolved. `--wire` prints the messages as JSON lines.

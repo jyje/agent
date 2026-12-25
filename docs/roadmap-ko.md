@@ -10,7 +10,7 @@
 | `apps/api/fastapi/` | HTTP 계약, 실행 수명, SSE, 데스크톱 사이드카 진입점 | `tests/api/`에서 ASGI 응답과 이벤트 검증 |
 | `apps/cli/` | SDK를 직접 호출하는 Typer 앱. | `tests/cli/`에서 명령, 출력, 종료 코드, 승인 입력 검증 |
 | `apps/ui/` | HTTP 계약을 사용하는 Next.js, Vue, Tauri, Ink TUI | 빌드와 화면별 대표 워크플로 검증 |
-| `examples/` | 실행 가능한 LangChain·LangGraph·Deep Agents 단건 예제 | FakeLLM으로 스트리밍과 일반 응답 예제 검증 |
+| `examples/` | 실행 가능한 LangChain·LangGraph·Deep Agents·A2UI 단건 예제 | FakeLLM으로 스트리밍과 일반 응답 예제 검증. A2UI는 서피스 검증과 액션 왕복 검증 |
 | `notebooks/` | 셀 단위로 실험하고 결과를 설명하는 개발자용 노트북 | 빈 커널에서 셀 실행 검증 |
 | `scripts/` | OpenAPI 생성, 사이드카 패키징 같은 저장소 개발 작업 | 생성 파일 또는 빌드 산출물 검증 |
 

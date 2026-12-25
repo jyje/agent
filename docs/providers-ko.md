@@ -37,3 +37,12 @@ LLM_PROVIDER=fake uv run uvicorn apps.api.fastapi.main:app --host 127.0.0.1 --po
 ```
 
 Chat에서 `Count words in one two three`를 입력하면 외부 모델 없이 실제 도구 실행과 SSE 결과를 확인할 수 있습니다.
+
+## A2UI 예제
+
+```sh
+uv run python -m examples.a2ui_form
+uv run python -m examples.a2ui_form --wire
+```
+
+오프라인 에이전트가 [A2UI](https://a2ui.org/specification/v1.0-a2ui/) v1.0 메시지로 입력 폼을 보여 주고 사용자의 액션에 응답합니다. `render_surface` 도구는 `a2ui-core`로 컴포넌트를 기본 카탈로그에 맞춰 검사하고, 잘못된 서피스는 보내지 않고 오류를 모델에 돌려줍니다. 화면이 없는 렌더러가 메시지를 적용하고, 입력한 이름과 버튼 클릭을 받아 바인딩을 풀어 액션으로 돌려보냅니다. `--wire`를 붙이면 메시지를 JSON 줄로 출력합니다.

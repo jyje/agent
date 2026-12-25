@@ -10,7 +10,7 @@
 | `apps/api/fastapi/` | HTTP contract, run lifecycle, SSE and desktop sidecar startup. | `tests/api/` checks the ASGI contract and event payloads. |
 | `apps/cli/` | Typer commands that import the SDK directly. | `tests/cli/` checks commands, streams, exit codes and approval prompts. |
 | `apps/ui/` | Next.js, Vue, Tauri and Ink terminal interfaces using the HTTP contract. | Build each client and verify a small end-to-end flow through the visible UI. |
-| `examples/` | Small, runnable examples for LangChain, LangGraph and Deep Agents. | Core scenarios exercise streamed and single-response paths with FakeLLM. |
+| `examples/` | Small, runnable examples for LangChain, LangGraph, Deep Agents and A2UI. | Core scenarios exercise streamed and single-response paths with FakeLLM. The A2UI example checks surface validation and an action round trip. |
 | `notebooks/` | Interactive walkthroughs for developers. | Execute the offline notebook from a clean kernel. Assertions that enforce the contract belong in pytest. |
 | `scripts/` | Repository tasks such as OpenAPI generation and sidecar packaging. | Verify each script through its actual output or build artifact. |
 
