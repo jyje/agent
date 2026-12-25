@@ -13,16 +13,25 @@ export function createA2uiSession(onAction: (action: A2uiAction) => void) {
   let generation = 0;
   let errors: string[] = [];
   const listeners = new Set<() => void>();
+  const keys = new WeakMap<object, number>();
+  let created = 0;
 
   function create() {
     return new MessageProcessor([basicCatalog], action => onAction(action as unknown as A2uiAction));
   }
 
   return {
-    // Changes whenever the surfaces were rebuilt, so a renderer can key on it.
+    // Changes whenever the surfaces were rebuilt.
     get generation() { return generation; },
+    // Why a message was not applied. A renderer should show these, because the agent does not hear of them.
     get errors() { return errors; },
-    surfaces() { return [...processor.getSurfaces().values()]; },
+    // A replaced surface keeps its id but gets a new key, so a renderer that keys on it starts over.
+    surfaces() {
+      return [...processor.getSurfaces().values()].map(surface => {
+        if (!keys.has(surface)) keys.set(surface, created++);
+        return { key: keys.get(surface)!, surface };
+      });
+    },
     apply(messages: readonly A2uiMessage[]) {
       const next = messages.map(message => JSON.stringify(message));
       const grows = applied.length <= next.length && applied.every((item, index) => item === next[index]);
@@ -35,7 +44,7 @@ export function createA2uiSession(onAction: (action: A2uiAction) => void) {
         generation += 1;
       }
       const failed = processor.processMessagesWithErrors(messages.slice(applied.length));
-      errors = [...errors, ...failed.map(item => JSON.stringify(item))];
+      errors = [...errors, ...failed.map(item => "error" in item ? item.error.message : JSON.stringify(item))];
       applied = next;
       listeners.forEach(listener => listener());
     },

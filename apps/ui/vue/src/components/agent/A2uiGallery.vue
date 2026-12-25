@@ -19,7 +19,7 @@ const props = defineProps<{ active: boolean; step?: number }>();
 const emit = defineEmits<{ select: [index: number] }>();
 const state = shallowRef<GalleryPlaybackState>({ index: 0, playing: false, items: [], error: "", recording: "empty", scenarios: a2uiTurns, recordings: [] });
 const actions = ref<A2uiAction[]>([]);
-const surfaces = shallowRef<{ generation: number; list: ReturnType<A2uiSession["surfaces"]> }>({ generation: 0, list: [] });
+const surfaces = shallowRef<{ list: ReturnType<A2uiSession["surfaces"]>; errors: string[] }>({ list: [], errors: [] });
 const session = createA2uiSession(action => { actions.value = [...actions.value, action]; });
 let playback: ReturnType<typeof createA2uiPlayback> | undefined;
 let disposed = false;
@@ -46,7 +46,7 @@ watch(messages, value => {
   session.apply(value);
   // The surfaces were rebuilt, so what the user typed into them is gone with them.
   if (session.generation !== before) actions.value = [];
-  surfaces.value = { generation: session.generation, list: session.surfaces() };
+  surfaces.value = { list: session.surfaces(), errors: session.errors };
 }, { immediate: true });
 </script>
 
@@ -64,10 +64,13 @@ watch(messages, value => {
         <span v-if="latest" role="status" class="text-sm text-muted-foreground">{{ runLabels[latest.status] }}</span>
       </header>
       <p v-if="state.error" role="alert" class="px-4 py-2 text-sm text-destructive">{{ state.error }}</p>
+      <div v-if="surfaces.errors.length" role="alert" class="px-4 py-2 text-sm text-destructive">
+        <p v-for="(message, i) in surfaces.errors" :key="i">A2UI message rejected: {{ message }}</p>
+      </div>
       <div class="min-w-0 divide-y">
         <section aria-label="Surface" class="min-h-40 min-w-0 p-4">
           <h3 class="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">Surface</h3>
-          <A2uiSurface v-for="surface in surfaces.list" :key="`${surfaces.generation}:${surface.id}`" :surface="surface" />
+          <A2uiSurface v-for="{ key, surface } in surfaces.list" :key="key" :surface="surface" />
           <p v-if="!surfaces.list.length" class="text-sm text-muted-foreground">
             {{ state.playing ? "Waiting for the agent…" : state.items.length ? "The agent has not shown a surface." : "Select a scenario or press Play to start." }}
           </p>

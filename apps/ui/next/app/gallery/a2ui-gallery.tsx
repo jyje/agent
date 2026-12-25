@@ -14,7 +14,7 @@ export function A2uiGallery({ active, step, select }: { active: boolean; step?: 
   const [state, setState] = useState<GalleryPlaybackState>({ index: 0, playing: false, items: [], error: "", recording: "empty", scenarios: a2uiTurns, recordings: [] });
   const playback = useRef<ReturnType<typeof createA2uiPlayback>>(null);
   const [session, setSession] = useState<A2uiSession>();
-  const [surfaces, setSurfaces] = useState<{ generation: number; list: ReturnType<A2uiSession["surfaces"]> }>({ generation: 0, list: [] });
+  const [surfaces, setSurfaces] = useState<{ list: ReturnType<A2uiSession["surfaces"]>; errors: string[] }>({ list: [], errors: [] });
   const [actions, setActions] = useState<A2uiAction[]>([]);
 
   const routeStep = useRef(step);
@@ -46,7 +46,7 @@ export function A2uiGallery({ active, step, select }: { active: boolean; step?: 
     session.apply(messages);
     // The surfaces were rebuilt, so what the user typed into them is gone with them.
     if (session.generation !== before) setActions([]);
-    setSurfaces({ generation: session.generation, list: session.surfaces() });
+    setSurfaces({ list: session.surfaces(), errors: session.errors });
   }, [session, messages]);
 
   return (
@@ -66,11 +66,14 @@ export function A2uiGallery({ active, step, select }: { active: boolean; step?: 
           {items.length > 0 && <RunStatus status={items[items.length - 1].status} />}
         </CardHeader>
         {error && <p role="alert" className="px-4 py-2 text-sm text-destructive">{error}</p>}
+        {surfaces.errors.length > 0 && <div role="alert" className="px-4 py-2 text-sm text-destructive">
+          {surfaces.errors.map((message, i) => <p key={i}>A2UI message rejected: {message}</p>)}
+        </div>}
         <div className="min-w-0 divide-y">
           <section aria-label="Surface" className="a2ui-theme min-h-40 min-w-0 p-4">
             <h3 className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">Surface</h3>
-            {surfaces.list.length ? surfaces.list.map(surface => (
-              <A2uiSurface key={`${surfaces.generation}:${surface.id}`} surface={surface} />
+            {surfaces.list.length ? surfaces.list.map(({ key, surface }) => (
+              <A2uiSurface key={key} surface={surface} />
             )) : (
               <p className="text-sm text-muted-foreground">
                 {playing ? "Waiting for the agent…" : items.length ? "The agent has not shown a surface." : "Select a scenario or press Play to start."}

@@ -18,6 +18,9 @@ function navigate(tab: string, index?: number) {
   route.value = pushGalleryRoute(tab, index);
 }
 
+// Every tab stays mounted, so only the tab that the route names follows its step.
+function stepOf(tab: string) { return route.value.tab === tab ? route.value.step : undefined; }
+
 onMounted(() => {
   window.addEventListener("hashchange", sync);
   window.addEventListener("popstate", sync);
@@ -47,11 +50,11 @@ onUnmounted(() => {
       </TabsContent>
 
       <TabsContent value="chat" force-mount class="data-[state=inactive]:hidden">
-        <LiveChatGallery :step="route.step" @select="navigate('chat', $event)" :active="route.tab === 'chat'" />
+        <LiveChatGallery :step="stepOf('chat')" @select="navigate('chat', $event)" :active="route.tab === 'chat'" />
       </TabsContent>
 
       <TabsContent value="a2ui" force-mount class="data-[state=inactive]:hidden">
-        <A2uiGallery v-if="a2uiOpened" :step="route.step" @select="navigate('a2ui', $event)" :active="route.tab === 'a2ui'" />
+        <A2uiGallery v-if="a2uiOpened" :step="stepOf('a2ui')" @select="navigate('a2ui', $event)" :active="route.tab === 'a2ui'" />
       </TabsContent>
     </TabsRoot>
   </div>

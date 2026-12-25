@@ -26,6 +26,8 @@ export function Gallery() {
     };
   }, []);
 
+  // Every tab stays mounted, so only the tab that the route names follows its step.
+  const stepOf = (name: string) => tab === name ? route?.step : undefined;
   const selectChat = useCallback((index: number) => setRoute(pushGalleryRoute("chat", index)), []);
   const selectWorkflow = useCallback((index: number) => setRoute(pushGalleryRoute("pipeline", index)), []);
   const selectA2ui = useCallback((index: number) => setRoute(pushGalleryRoute("a2ui", index)), []);
@@ -43,13 +45,13 @@ export function Gallery() {
             </TabsList>
           </div>
           <TabsContent value="chat" forceMount className="min-w-0 data-[state=inactive]:hidden">
-            {route && <LiveChatGallery active={tab === "chat"} step={route.step} select={selectChat} />}
+            {route && <LiveChatGallery active={tab === "chat"} step={stepOf("chat")} select={selectChat} />}
           </TabsContent>
           <TabsContent value="pipeline" forceMount className="min-w-0 data-[state=inactive]:hidden">
             {route && <DagGallery id={route.id} active={tab === "pipeline"} select={selectWorkflow} />}
           </TabsContent>
           <TabsContent value="a2ui" forceMount className="min-w-0 data-[state=inactive]:hidden">
-            {route && <A2uiGallery active={tab === "a2ui"} step={route.step} select={selectA2ui} />}
+            {route && <A2uiGallery active={tab === "a2ui"} step={stepOf("a2ui")} select={selectA2ui} />}
           </TabsContent>
         </Tabs>
       </div>

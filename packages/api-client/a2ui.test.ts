@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NodeResolver, peekValue } from "@a2ui/web_core";
 import { createA2uiSession, type A2uiAction, type A2uiMessage } from "./a2ui";
-import { a2uiMessages, a2uiTurns } from "./a2ui-gallery";
-import type { Run } from "./index";
+import { a2uiMessages, a2uiPlayback, a2uiTurns } from "./a2ui-gallery";
+import { chatPlayback, createGalleryPlayback } from "./gallery-playback";
+import type { createClient, Run } from "./index";
 
 const catalogId = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 const form = [
@@ -48,12 +49,12 @@ test("a growing list is applied as a delta and a shorter one rebuilds the surfac
   session.onChange(() => { changes += 1; });
 
   session.apply(shown);
-  const [first] = session.surfaces();
+  const [{ surface: first, key }] = session.surfaces();
   assert.equal(first.id, "welcome");
   assert.equal(session.generation, 0);
 
   session.apply([...shown, ...answered]);
-  assert.equal(session.surfaces()[0], first);
+  assert.deepEqual(session.surfaces()[0], { key, surface: first });
   assert.equal(session.generation, 0);
   assert.equal(first.dataModel.get("/greeting"), "Welcome aboard, Ada!");
 
@@ -62,8 +63,8 @@ test("a growing list is applied as a delta and a shorter one rebuilds the surfac
 
   session.apply(shown);
   assert.equal(session.generation, 1);
-  assert.notEqual(session.surfaces()[0], first);
-  assert.equal(session.surfaces()[0].dataModel.get("/greeting"), "");
+  assert.notEqual(session.surfaces()[0].key, key);
+  assert.equal(session.surfaces()[0].surface.dataModel.get("/greeting"), "");
   assert.deepEqual(session.errors, []);
   assert.deepEqual(actions, []);
   session.dispose();
@@ -73,7 +74,7 @@ test("a button resolves its bindings before the action leaves the renderer", () 
   const actions: A2uiAction[] = [];
   const session = createA2uiSession(action => actions.push(action));
   session.apply(shown);
-  const resolver = new NodeResolver(session.surfaces()[0]);
+  const resolver = new NodeResolver(session.surfaces()[0].surface);
   const layout = peekValue(peekValue(resolver.rootNode)!.props).child as { props: never };
   const children = (peekValue(layout.props) as { children: { componentId: string; props: never }[] }).children;
   const field = peekValue(children.find(node => node.componentId === "name_field")!.props) as { value: { set(value: string): void } };
@@ -95,7 +96,58 @@ test("a surface that the catalog rejects is reported and not shown", () => {
     shown[0],
     { version: "1.0", updateComponents: { surfaceId: "welcome", components: [{ id: "root", component: "Chart" }] } },
   ]);
-  const root = peekValue(new NodeResolver(session.surfaces()[0]).rootNode);
+  const root = peekValue(new NodeResolver(session.surfaces()[0].surface).rootNode);
   assert.equal(root?.state, "unknown-type");
+  session.dispose();
+});
+
+test("a rejected message is reported and a replaced surface starts over", () => {
+  const session = createA2uiSession(() => {});
+  session.apply([...shown, { version: "1.0", updateDataModel: { surfaceId: "ghost", path: "/a", value: 1 } }]);
+  assert.deepEqual(session.errors, ["Surface not found for message: ghost"]);
+
+  const replaced = [...shown, ...answered, { version: "1.0" as const, deleteSurface: { surfaceId: "welcome" } }, ...shown.slice(0, 2)];
+  session.apply(replaced.slice(0, 5));
+  assert.deepEqual(session.errors, []);
+  const { key } = session.surfaces()[0];
+  session.apply(replaced);
+  assert.deepEqual(session.errors, []);
+  assert.equal(session.surfaces().length, 1);
+  assert.notEqual(session.surfaces()[0].key, key);
+  assert.equal(session.surfaces()[0].surface.dataModel.get("/greeting"), undefined);
+  session.dispose();
+});
+
+test("only the A2UI tab asks for the surface tools", async () => {
+  const sent: unknown[] = [];
+  Object.assign(globalThis, { localStorage: { getItem: () => null, setItem() {} } });
+  const client = {
+    create: async (...args: unknown[]) => { sent.push(args[4]); return { id: "r" }; },
+    subscribe: () => () => {},
+  } as unknown as ReturnType<typeof createClient>;
+  for (const options of [a2uiPlayback, chatPlayback]) {
+    const playback = createGalleryPlayback(client, () => {}, undefined, undefined, options);
+    playback.play();
+    await Promise.resolve();
+    playback.close();
+  }
+  assert.deepEqual(sent, [{ surfaces: true }, { surfaces: undefined }]);
+});
+
+test("checks and accessibility reach the renderer as resolved props", () => {
+  const session = createA2uiSession(() => {});
+  session.apply([shown[0], { version: "1.0", updateComponents: { surfaceId: "welcome", components: [{
+    id: "root", component: "TextField", label: "", value: { "@path": "/name" }, accessibility: { label: "Your name" },
+    checks: [{ condition: { "@call": "required", args: { value: { "@path": "/name" } } }, message: "Name is required" }],
+  }] } }]);
+  const resolver = new NodeResolver(session.surfaces()[0].surface);
+  type Field = { value: { set(value: string): void }; isValid: boolean; validationErrors: string[]; accessibility: { label: { value: string } } };
+  const field = () => peekValue(peekValue(resolver.rootNode)!.props) as unknown as Field;
+  assert.equal(field().accessibility.label.value, "Your name");
+  assert.equal(field().isValid, false);
+  assert.deepEqual(field().validationErrors, ["Name is required"]);
+  field().value.set("Ada");
+  assert.equal(field().isValid, true);
+  resolver.dispose();
   session.dispose();
 });
