@@ -1,7 +1,22 @@
 name: Desktop
 
+# macOS builds on a GitHub-hosted runner, or on a Mac registered as a self-hosted runner labelled
+# "agent-mac". Set the CI_MAC_RUNNER repository variable to "self" or "github" (the default), or pick
+# one when starting a run by hand. Pull requests from Dependabot and forks are skipped while the
+# self-hosted Mac is selected, so that their code never runs on it. Windows needs a GitHub-hosted
+# runner and builds only when a run is started by hand with "windows" checked.
 on:
   workflow_dispatch:
+    inputs:
+      windows:
+        description: Also build the Windows installer on a GitHub-hosted runner.
+        type: boolean
+        default: false
+      mac_runner:
+        description: Where to build macOS. "default" follows the CI_MAC_RUNNER variable.
+        type: choice
+        options: [default, self, github]
+        default: default
   push:
     branches: [main]
     paths: &paths
@@ -29,20 +44,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  bundle:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+  macos:
+    name: macOS ARM64
+    if: >-
+      ((inputs.mac_runner != 'default' && inputs.mac_runner) || vars.CI_MAC_RUNNER) != 'self'
+      || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)
+    runs-on: >-
+      ${{ ((inputs.mac_runner != 'default' && inputs.mac_runner) || vars.CI_MAC_RUNNER) == 'self'
+      && 'agent-mac' || 'macos-latest' }}
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: macOS ARM64, os: macos-latest, bundle: dmg, files: "dmg/*.dmg"}
-          - {name: Windows x64, os: windows-latest, bundle: nsis, files: "nsis/*-setup.exe"}
     env:
       UV_PYTHON: "3.13"
       PYTHONUTF8: "1"
-    steps:
+      BUNDLE: dmg
+      FILES: dmg/*.dmg
+    steps: &steps
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -50,11 +66,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
+          # A self-hosted runner keeps its own caches between runs.
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
+          enable-cache: ${{ runner.environment == 'github-hosted' }}
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: apps/ui/tauri/src-tauri
       - run: pnpm install --frozen-lockfile
@@ -63,12 +81,24 @@ jobs:
       - name: Check the sidecar
         run: uv run --locked --group sidecar python -m scripts.check_desktop sidecar
       - name: Build the installer
-        run: pnpm --filter @workbench/tauri tauri build --ci --bundles ${{ matrix.bundle }} -- --locked
+        run: pnpm --filter @workbench/tauri tauri build --ci --bundles ${{ env.BUNDLE }} -- --locked
       - name: Install, launch and remove the app
         run: uv run --locked --group sidecar python -m scripts.check_desktop install
       - uses: actions/upload-artifact@v7
         with:
-          name: desktop-${{ matrix.bundle }}
-          path: apps/ui/tauri/src-tauri/target/release/bundle/${{ matrix.files }}
+          name: desktop-${{ env.BUNDLE }}
+          path: apps/ui/tauri/src-tauri/target/release/bundle/${{ env.FILES }}
           if-no-files-found: error
           retention-days: 14
+
+  windows:
+    name: Windows x64
+    if: inputs.windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      UV_PYTHON: "3.13"
+      PYTHONUTF8: "1"
+      BUNDLE: nsis
+      FILES: nsis/*-setup.exe
+    steps: *steps

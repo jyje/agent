@@ -342,7 +342,7 @@ uv run --group sidecar python -m scripts.check_desktop sidecar
 uv run --group sidecar python -m scripts.check_desktop install
 ```
 
-The desktop workflow is configured for macOS ARM64 and Windows x64 and retains installers for 14 days. Both passed the build, install and launch check in [GitHub Actions](https://github.com/jyje/agent/actions/runs/50560387804). Installer signing and notarization are pending. [Desktop workflow](.github/workflows/desktop.yml)
+The desktop workflow builds macOS ARM64 for pushes and pull requests that touch the app, on a GitHub-hosted runner or on a Mac registered as a self-hosted runner (label `agent-mac`, `CI_MAC_RUNNER=self`). Windows x64 builds only when a run is started by hand with `windows` checked. Installers are retained for 14 days. Both passed the build, install and launch check in [GitHub Actions](https://github.com/jyje/agent/actions/runs/50560387804). Installer signing and notarization are pending. [Desktop workflow](.github/workflows/desktop.yml)
 
 Tauri packages the Vue + Vite build from `apps/ui/vue/dist`, including the same shadcn-vue AI Elements used by Vue web. At launch, the frontend invokes the Rust `local_api` command, which starts the bundled FastAPI sidecar and returns its loopback port and per-launch token. Vue web uses the shared API through `/api`. [Tauri Vite integration](https://v2.tauri.app/start/frontend/vite/)
 
