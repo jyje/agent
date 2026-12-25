@@ -154,11 +154,13 @@ uv run --locked --group observability python -m scripts.check_personal_observabi
 uv run --locked python -m scripts.langfuse_lab stop --project agent-langfuse-verify --port-base 18340
 ```
 
-Next.js와 Vue의 **Gallery**에서 실제 대화와 워크플로우를 재생합니다. 두 탭 모두 같은 탐색 및 녹화 컨트롤을 사용하며 미리보기 아래에서 시나리오 ID, **Agent state**, **Source paths**를 확인할 수 있습니다.
+Next.js와 Vue의 **Gallery**에서 실제 대화, 워크플로우, A2UI 실행을 재생합니다. 모든 탭이 같은 탐색 및 녹화 컨트롤을 사용하며 미리보기 아래에서 시나리오 ID, **Agent state**, **Source paths**를 확인할 수 있습니다.
 
 **Workflow DAG** 섹션은 Next.js의 React Flow와 Vue·Tauri의 Vue Flow에서 시나리오 ID와 소스 경로를 공유합니다. [병렬 실행 시나리오](http://127.0.0.1:3000/gallery?scenario=pipeline.dag.parallel#workflow-dag)나 [Vue 갤러리](http://localhost:1420/gallery?scenario=pipeline.dag.parallel)를 열어볼 수 있습니다. Tauri에서는 **Gallery**를 열고 **Workflow** 탭을 선택합니다.
 
-대화는 `/gallery?tab=chat#2`, 워크플로우는 `/gallery?tab=workflow#2`로 엽니다. 기존 `/gallery#2` 링크는 워크플로우로 연결됩니다. 이전·다음 화살표는 재생을 멈추고 선택한 단계의 시작 위치로 이동합니다. 시나리오를 클릭하면 해당 단계까지만 재생하고, **Play**는 이후 단계까지 진행합니다. 두 탭 모두 실제 실행 이벤트를 브라우저에 저장하며 리플레이에 재사용합니다. **Download OTLP JSON**은 워크플로우 이벤트를 스팬 이벤트로 내보냅니다. 공통 조작과 재생 규칙은 [Gallery Design 스킬](.claude/skills/gallery-design/SKILL.md)에 있습니다.
+대화는 `/gallery?tab=chat#2`, 워크플로우는 `/gallery?tab=workflow#2`, A2UI는 `/gallery?tab=a2ui#2`로 엽니다. 기존 `/gallery#2` 링크는 워크플로우로 연결됩니다. 이전·다음 화살표는 재생을 멈추고 선택한 단계의 시작 위치로 이동합니다. 시나리오를 클릭하면 해당 단계까지만 재생하고, **Play**는 이후 단계까지 진행합니다. 모든 탭이 실제 실행 이벤트를 브라우저에 저장하며 리플레이에 재사용합니다. **Download OTLP JSON**은 워크플로우 이벤트를 스팬 이벤트로 내보냅니다. 공통 조작과 재생 규칙은 [Gallery Design 스킬](.claude/skills/gallery-design/SKILL.md)에 있습니다.
+
+A2UI 탭은 에이전트가 `render_surface`와 `update_surface_data` 도구로 그린 화면을 보여 줍니다. Next.js는 `@a2ui/react`로, Vue는 `@a2ui/web_core` 위에 직접 만든 렌더러로 그립니다. 폼에 입력하고 버튼을 누르면 렌더러가 에이전트에 돌려보내는 액션을 확인할 수 있고, 잘못된 화면이 거부되는 과정도 볼 수 있습니다.
 
 Workflow 탭의 **Execute a workflow plan**을 선택하면 FastAPI 직접 모드 또는 Aegra로 의존성 그래프를 실행합니다. DAG에서 실시간 작업 상태, 로그, JSON 결과를 확인할 수 있습니다. 다른 에이전트에서 자체 작업 핸들러를 등록하는 방법은 [에이전트 WorkflowPlan 계약](docs/agent-workflow-plan.md)에 있습니다.
 

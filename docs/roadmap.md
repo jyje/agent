@@ -53,6 +53,7 @@ Cover each behavior where it originates. SDK tests exercise the behavior itself.
 - [x] Persist grouped OpenAI, Anthropic, and Google AI (Gemini) API providers with unique editable names in the local app folder, allow trusted private LAN origins to persist device logins, and auto-reconnect saved accounts on session open.
 - [x] Add durable session controls (inline rename, pin, search, delete), LangGraph SQLite/PostgreSQL checkpoint forking with parent lineage, and three-tier run-end response telemetry (latency, TTFT, TPS, tokens, effort). [Design doc](telemetry-and-checkpoints.md)
 - [x] Add routes for home, sessions, observability, settings and Gallery. Restore checkpoint `state.messages` on session deep links and migrate legacy Orbit data to `jyje/agent`.
+- [x] Add `render_surface` and `update_surface_data` agent tools that validate A2UI v1.0 messages before they are shown, and a Gallery A2UI tab that renders them in Next.js (`@a2ui/react`) and Vue (own renderer on `@a2ui/web_core`).
 - [x] Stream reasoning deltas, render collapsible reasoning and tool cards, group models by provider and generate titles from the first turn. Record Langfuse and OTel GenAI attributes on model and tool spans.
 - [x] Share the [execution contract](../apps/api/fastapi/execution_runtime.py) across local LangChain and remote Aegra. The [standalone Aegra server](../compose.aegra-server.yml) and FastAPI expose `/providers/catalog` with configuration-hash merging of static and discovered models and a one-hop discovery limit.
 

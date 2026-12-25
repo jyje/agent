@@ -154,11 +154,13 @@ uv run --locked --group observability python -m scripts.check_personal_observabi
 uv run --locked python -m scripts.langfuse_lab stop --project agent-langfuse-verify --port-base 18340
 ```
 
-Open **Gallery** in Next.js or Vue to play real conversation and workflow runs. Both tabs share navigation and recording controls. Find the scenario ID, **Agent state** and **Source paths** below the preview.
+Open **Gallery** in Next.js or Vue to play real conversation, workflow and A2UI runs. All tabs share navigation and recording controls. Find the scenario ID, **Agent state** and **Source paths** below the preview.
 
 The **Workflow DAG** section shares scenario IDs and source paths between React Flow (Next.js) and Vue Flow (Vue and Tauri). Open [the parallel scenario](http://127.0.0.1:3000/gallery?scenario=pipeline.dag.parallel#workflow-dag) or [the Vue gallery](http://localhost:1420/gallery?scenario=pipeline.dag.parallel). In Tauri, open **Gallery** and select **Workflow**.
 
-Use `/gallery?tab=chat#2` for chat or `/gallery?tab=workflow#2` for workflows. Existing `/gallery#2` links still open Workflow. Arrows pause at the start of the selected step. Clicking a scenario plays through that scenario. **Play** continues through the remaining scenarios. Both tabs save actual execution events in the browser and reuse them on replay. **Download OTLP JSON** exports workflow events as span events. The [Gallery Design skill](.claude/skills/gallery-design/SKILL.md) defines the shared controls and playback behavior.
+Use `/gallery?tab=chat#2` for chat, `/gallery?tab=workflow#2` for workflows or `/gallery?tab=a2ui#2` for A2UI. Existing `/gallery#2` links still open Workflow. Arrows pause at the start of the selected step. Clicking a scenario plays through that scenario. **Play** continues through the remaining scenarios. Every tab saves actual execution events in the browser and reuses them on replay. **Download OTLP JSON** exports workflow events as span events. The [Gallery Design skill](.claude/skills/gallery-design/SKILL.md) defines the shared controls and playback behavior.
+
+The A2UI tab shows the surfaces the agent draws with the `render_surface` and `update_surface_data` tools. Next.js renders them with `@a2ui/react` and Vue with its own renderer on `@a2ui/web_core`. Type into the form and press the button to see the action the renderer sends back, and watch an invalid surface get rejected.
 
 In the Workflow tab, select **Execute a workflow plan** to run a dependency graph via FastAPI direct mode or Aegra. The DAG shows live task status, logs, and JSON outputs. The [agent workflow plan contract](docs/agent-workflow-plan.md) describes how other agents can reuse the executor with their own task handlers.
 

@@ -53,6 +53,7 @@
 - [x] OpenAI·Anthropic·Google AI(Gemini) 다중 API 공급자를 고유한 수정 가능 이름으로 앱 폴더에 영구 저장하고, 신뢰된 사설 LAN 기기 로그인 저장 및 세션 열기 시 자동 재연결을 지원합니다.
 - [x] 영구 세션 제어(인라인 이름 변경·고정·검색·삭제), SQLite·PostgreSQL 체크포인트 기반 세션 포크(원본 세션 연결 포함), 3단 응답 메타데이터(응답시간·TTFT·TPS·토큰·추론 강도)를 추가했습니다. [설계 문서](telemetry-and-checkpoints-ko.md)
 - [x] 홈, 세션, 관측성, 설정, 갤러리를 경로로 구분하고, 세션 링크를 열 때 체크포인트의 `state.messages`를 복원합니다. 기존 Orbit 사용자 데이터를 `jyje/agent`로 이전합니다.
+- [x] A2UI v1.0 메시지를 검증한 뒤 보여 주는 `render_surface`, `update_surface_data` 에이전트 도구를 추가하고, Gallery에 A2UI 탭을 만들어 Next.js(`@a2ui/react`)와 Vue(`@a2ui/web_core` 위의 자체 렌더러)에서 그립니다.
 - [x] 추론 델타 스트리밍, 접이식 추론·도구 카드, 공급자별 모델 목록과 첫 발화 기반 자동 제목을 지원합니다. 모델·도구 스팬에 Langfuse와 OTel GenAI 속성을 기록합니다.
 - [x] 로컬 LangChain과 원격 Aegra가 [공통 실행 계약](../apps/api/fastapi/execution_runtime.py)을 사용합니다. [독립 Aegra 서버](../compose.aegra-server.yml)와 FastAPI의 `/providers/catalog`는 설정 해시를 기준으로 고정·탐색 모델을 병합하고 원격 탐색을 한 단계로 제한합니다.
 
