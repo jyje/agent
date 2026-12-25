@@ -3,15 +3,20 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "scripts": { "test": "node --import tsx --test personal.test.ts" },
+  "scripts": {
+    "test": "node --import tsx --test personal.test.ts a2ui.test.ts"
+  },
   "exports": {
     ".": "./index.ts",
     "./personal": "./personal.ts",
     "./observability": "./observability.ts",
+    "./a2ui": "./a2ui.ts",
+    "./a2ui-gallery": "./a2ui-gallery.ts",
     "./gallery-playback": "./gallery-playback.ts",
     "./workflow-gallery-playback": "./workflow-gallery-playback.ts"
   },
   "dependencies": {
+    "@a2ui/web_core": "^0.19.1",
     "eventsource": "^4"
   },
   "devDependencies": {

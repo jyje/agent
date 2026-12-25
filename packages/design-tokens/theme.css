@@ -1120,6 +1120,27 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
   padding: .8rem; margin-block: .4rem; background: var(--color-muted); border-radius: .5rem;
   max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem;
 }
+/* The A2UI basic catalog reads --a2ui-* variables. Point them at the workspace tokens. */
+.a2ui-theme {
+  --a2ui-color-primary: var(--color-primary);
+  --a2ui-color-primary-hover: color-mix(in srgb, var(--color-primary) 85%, black);
+  --a2ui-color-primary-dark: color-mix(in srgb, var(--color-primary) 75%, black);
+  --a2ui-color-primary-light: var(--color-accent);
+  --a2ui-color-on-primary: var(--color-primary-foreground);
+  --a2ui-color-secondary: var(--color-secondary);
+  --a2ui-color-secondary-hover: color-mix(in srgb, var(--color-secondary) 90%, black);
+  --a2ui-color-on-secondary: var(--color-secondary-foreground);
+  --a2ui-color-background: var(--color-background);
+  --a2ui-color-on-background: var(--color-foreground);
+  --a2ui-color-surface: var(--color-card);
+  --a2ui-color-on-surface: var(--color-foreground);
+  --a2ui-color-input: var(--color-card);
+  --a2ui-color-on-input: var(--color-foreground);
+  --a2ui-color-border: var(--color-border);
+  --a2ui-text-color-text: var(--color-foreground);
+  --a2ui-text-caption-color: var(--color-muted-foreground);
+  --a2ui-border-radius: .6rem;
+}
 @media (min-width: 360px) and (max-width: 1023px) {
   .scenario-list { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .scenario-list button { font-size: .8rem; padding: .5rem; }

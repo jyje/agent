@@ -7,7 +7,7 @@ const legacyTurns = [
   { id: "chat.progress", title: "Update task progress", prompt: "Mark the first task in that list complete and start the second." },
 ] as const;
 
-type Scenario = { id?: string; title: string; prompt: string; dependencies?: readonly (readonly [number, number])[] };
+export type Scenario = { id?: string; title: string; prompt: string; dependencies?: readonly (readonly [number, number])[] };
 
 const diamond = [[0, 1], [0, 2], [1, 3], [2, 3]] as const;
 export const galleryTurns: readonly Scenario[] = [
@@ -67,14 +67,24 @@ type SavedPlayback = {
   turns: Omit<Turn, "requested">[];
 };
 
-const recordingKey = "workbench.gallery.live-chat.v1";
+// Each Gallery tab keeps its own recording and archive under its own key.
+export type GalleryPlaybackOptions = {
+  key: string;
+  scenarios: readonly Scenario[];
+  // Recordings saved before scenarios were stored with them used this list.
+  legacy?: readonly Scenario[];
+};
 
-function restoreRecording(): SavedPlayback | undefined {
+export const chatPlayback: GalleryPlaybackOptions = {
+  key: "workbench.gallery.live-chat.v1", scenarios: galleryTurns, legacy: legacyTurns,
+};
+
+function restoreRecording({ key, scenarios, legacy = scenarios }: GalleryPlaybackOptions): SavedPlayback | undefined {
   try {
-    const raw = localStorage.getItem(recordingKey);
+    const raw = localStorage.getItem(key);
     if (!raw) return;
     const saved = JSON.parse(raw) as SavedPlayback;
-    if (saved.turns?.length !== (saved.scenarios ?? legacyTurns).length || !Number.isInteger(saved.index)
+    if (saved.turns?.length !== (saved.scenarios ?? legacy).length || !Number.isInteger(saved.index)
       || !saved.turns[saved.index] || !Number.isInteger(saved.cursor)
       || saved.cursor < -1 || saved.cursor >= saved.turns[saved.index].frames?.length
       || !saved.turns.every(turn => typeof turn.id === "string" && Array.isArray(turn.frames))) return;
@@ -93,12 +103,13 @@ export function newGalleryRunId() {
 }
 
 export function createGalleryPlayback(connection: string | ReturnType<typeof createClient>, publish: (state: GalleryPlaybackState) => void,
-  navigate?: (step: number) => void, initial?: number) {
+  navigate?: (step: number) => void, initial?: number, options: GalleryPlaybackOptions = chatPlayback) {
   const client = typeof connection === "string" ? createClient(connection) : connection;
-  const saved = restoreRecording();
-  const archive = galleryArchive<SavedPlayback>(recordingKey);
-  const freshTurns = () => galleryTurns.map(() => ({ id: newGalleryRunId(), frames: [], requested: false, accepted: false }));
-  let scenarios: readonly Scenario[] = saved ? saved.scenarios ?? legacyTurns : galleryTurns;
+  const { key, scenarios: current, legacy = current } = options;
+  const saved = restoreRecording(options);
+  const archive = galleryArchive<SavedPlayback>(key);
+  const freshTurns = () => current.map(() => ({ id: newGalleryRunId(), frames: [], requested: false, accepted: false }));
+  let scenarios: readonly Scenario[] = saved ? saved.scenarios ?? legacy : current;
   let turns: Turn[] = saved?.turns.map(turn => ({ ...turn, requested: false })) ?? freshTurns();
   let generation = 0;
   let index = initial !== undefined && scenarios[initial] ? initial : saved?.index ?? 0;
@@ -117,7 +128,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
 
   function persist() {
     try {
-      localStorage.setItem(recordingKey, JSON.stringify(snapshot()));
+      localStorage.setItem(key, JSON.stringify(snapshot()));
       recording = turns.some(turn => turn.frames.length) ? "saved" : "empty";
     } catch {
       recording = "unavailable";
@@ -255,7 +266,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
     generation += 1;
     unsubscribe?.();
     unsubscribe = undefined;
-    scenarios = saved ? saved.scenarios ?? legacyTurns : galleryTurns;
+    scenarios = saved ? saved.scenarios ?? legacy : current;
     turns = saved?.turns.map(turn => ({ ...turn, requested: false })) ?? freshTurns();
     index = saved?.index ?? 0;
     navigate?.(index);

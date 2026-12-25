@@ -309,6 +309,7 @@ export function galleryRoute(url: URL) {
   const tab = url.searchParams.get("tab");
   const id = url.searchParams.get("scenario");
   const index = /^#[1-9]\d*$/.test(url.hash) ? Number(url.hash.slice(1)) - 1 : undefined;
+  if (tab === "a2ui") return { tab: "a2ui", step: index };
   const workflow = tab !== "chat" && (tab === "workflow" || id || url.hash === "#workflow-dag"
     || index !== undefined || url.searchParams.get("view") === "workflow-gallery");
   return workflow
@@ -321,6 +322,7 @@ export function pushGalleryRoute(tab: string, index?: number) {
   if (url.searchParams.get("view") === "workflow-gallery") url.searchParams.set("view", "gallery");
   url.searchParams.delete("scenario");
   if (tab === "pipeline") url.searchParams.set("tab", "workflow");
+  else if (tab === "a2ui") url.searchParams.set("tab", "a2ui");
   else if (index !== undefined) url.searchParams.set("tab", "chat");
   else url.searchParams.delete("tab");
   url.hash = index === undefined ? "" : String(index + 1);

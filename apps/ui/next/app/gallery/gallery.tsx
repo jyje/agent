@@ -1,11 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { GitBranch, Sparkles } from "lucide-react";
+import dynamic from "next/dynamic";
+import { GitBranch, LayoutTemplate, Sparkles } from "lucide-react";
 import { galleryRoute, pushGalleryRoute } from "@workbench/design-tokens/workflow";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DagGallery } from "./dag-gallery";
 import { LiveChatGallery } from "./live-chat-gallery";
+
+// The A2UI renderer registers browser custom elements, so it only loads in the browser.
+const A2uiGallery = dynamic(() => import("./a2ui-gallery").then(module => module.A2uiGallery), { ssr: false });
 
 export function Gallery() {
   const [route, setRoute] = useState<ReturnType<typeof galleryRoute>>();
@@ -24,16 +28,18 @@ export function Gallery() {
 
   const selectChat = useCallback((index: number) => setRoute(pushGalleryRoute("chat", index)), []);
   const selectWorkflow = useCallback((index: number) => setRoute(pushGalleryRoute("pipeline", index)), []);
+  const selectA2ui = useCallback((index: number) => setRoute(pushGalleryRoute("a2ui", index)), []);
 
   return (
       <div className="workbench-gallery mx-auto max-w-7xl px-4 py-7 sm:px-8 sm:py-10">
         <h2 className="workbench-heading">Gallery</h2>
-        <p className="mt-3 text-sm text-muted-foreground">Try conversation, tools, and workflow scenarios from the workbench.</p>
+        <p className="mt-3 text-sm text-muted-foreground">Try conversation, tools, workflow and A2UI surface scenarios from the workbench.</p>
         <Tabs className="mt-7 gap-0" value={tab} onValueChange={next => setRoute(pushGalleryRoute(next))}>
           <div className="border-b border-border pb-3">
             <TabsList aria-label="Agent surfaces">
               <TabsTrigger value="chat"><Sparkles /> Agent</TabsTrigger>
               <TabsTrigger value="pipeline"><GitBranch /> Workflow (To Do List)</TabsTrigger>
+              <TabsTrigger value="a2ui"><LayoutTemplate /> A2UI</TabsTrigger>
             </TabsList>
           </div>
           <TabsContent value="chat" forceMount className="min-w-0 data-[state=inactive]:hidden">
@@ -41,6 +47,9 @@ export function Gallery() {
           </TabsContent>
           <TabsContent value="pipeline" forceMount className="min-w-0 data-[state=inactive]:hidden">
             {route && <DagGallery id={route.id} active={tab === "pipeline"} select={selectWorkflow} />}
+          </TabsContent>
+          <TabsContent value="a2ui" forceMount className="min-w-0 data-[state=inactive]:hidden">
+            {route && <A2uiGallery active={tab === "a2ui"} step={route.step} select={selectA2ui} />}
           </TabsContent>
         </Tabs>
       </div>
