@@ -1,7 +1,16 @@
 name: Test
 
+# Jobs run on a GitHub-hosted runner or on the in-cluster ARC runner (ARM64). Set the CI_RUNNER
+# repository variable to "arc" or "github" (the default), or pick one when starting a run by hand.
+# Pull requests from Dependabot and forks always stay on GitHub-hosted runners.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Where to run. "default" follows the CI_RUNNER variable.
+        type: choice
+        options: [default, arc, github]
+        default: default
   push:
     branches: [main]
   pull_request:
@@ -16,7 +25,10 @@ concurrency:
 jobs:
   python:
     name: pytest
-    runs-on: ubuntu-latest
+    runs-on: &runner >-
+      ${{ ((inputs.runner != 'default' && inputs.runner) || vars.CI_RUNNER) == 'arc'
+      && github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork
+      && 'r4spi-agent' || 'ubuntu-latest' }}
     timeout-minutes: 15
     env:
       UV_PYTHON: "3.13"
@@ -31,7 +43,7 @@ jobs:
 
   client:
     name: api-client
-    runs-on: ubuntu-latest
+    runs-on: *runner
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
