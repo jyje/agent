@@ -1,0 +1,79 @@
+name: Images
+
+# Builds the ARM64 container images, and publishes them to GHCR from main. Jobs run on a GitHub-hosted
+# ARM64 runner or on the in-cluster ARC runner. Set the CI_RUNNER repository variable to "arc" or
+# "github" (the default), or pick one when starting a run by hand. Pull requests from Dependabot and
+# forks always stay on GitHub-hosted runners.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Where to run. "default" follows the CI_RUNNER variable.
+        type: choice
+        options: [default, arc, github]
+        default: default
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/images.yml
+      - apps/api/**
+      - apps/cli/pyproject.toml
+      - apps/ui/next/**
+      - core/**
+      - packages/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - pyproject.toml
+      - uv.lock
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: ${{ matrix.name }}
+    runs-on: >-
+      ${{ ((inputs.runner != 'default' && inputs.runner) || vars.CI_RUNNER) == 'arc'
+      && github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork
+      && 'r4spi-agent' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: api, dockerfile: apps/api/fastapi/Dockerfile}
+          - {name: next, dockerfile: apps/ui/next/Dockerfile}
+          - {name: aegra, dockerfile: apps/api/aegra/Dockerfile}
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/agent-workbench-${{ matrix.name }}
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@v4
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/arm64
+          push: ${{ env.PUBLISH }}
+          provenance: false
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
