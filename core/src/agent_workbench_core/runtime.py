@@ -11,7 +11,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from .a2ui import A2UI_TOOLS
+from .a2ui import SurfaceMiddleware
 from .providers import make_chat_model
 from .todo_dag import DagTodoMiddleware
 from .workflow_proposal import propose_workflow
@@ -96,11 +96,11 @@ def build_chat_agent(
     checkpointer=True,
     middleware: Sequence[AgentMiddleware[Any, Any, Any]] = (),
 ):
-    chain: list[AgentMiddleware[Any, Any, Any]] = [DagTodoMiddleware()]
+    chain: list[AgentMiddleware[Any, Any, Any]] = [DagTodoMiddleware(), SurfaceMiddleware()]
     chain.extend(middleware)
     return create_deep_agent(
         model=model,
-        tools=[count_words, propose_workflow, *A2UI_TOOLS],
+        tools=[count_words, propose_workflow],
         middleware=chain,
         system_prompt=(
             "Respond in the user's language. Use count_words when asked to count words. "
@@ -110,10 +110,7 @@ def build_chat_agent(
             "uppercase and collect. Bind the original text to index 0, make 1 and 2 depend on 0, "
             "and make 3 depend on both 1 and 2. Never execute the proposed tasks yourself. "
             "For 'Plan and run an AI review', follow the same steps but use llm_review instead of uppercase. "
-            "Wait for the application to obtain human approval before execution. "
-            "To show the user a form or other interface, call render_surface with a flat A2UI v1.0 basic catalog "
-            "component list that includes the id root, and call update_surface_data to change a shown surface. "
-            "If render_surface reports an error, explain it and do not claim that anything was shown."
+            "Wait for the application to obtain human approval before execution."
         ),
         checkpointer=InMemorySaver() if checkpointer is True else checkpointer,
     )

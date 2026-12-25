@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessageChunk
 
 from agent_workbench_core import (
     MAX_DISCOVERY_DEPTH,
+    SURFACES_KEY,
     extract_message_text,
     extract_reasoning_text,
     normalize_role,
@@ -224,6 +225,8 @@ class LocalRuntime:
         graph = self._get_pipeline_graph() if state.kind == "pipeline" else run.agent()
         modes = ["updates", "custom"] if state.kind == "pipeline" else ["messages", "updates"]
         config: dict[str, Any] = {"configurable": {"thread_id": str(state.thread_id)}}
+        if state.surfaces:
+            config["configurable"][SURFACES_KEY] = True
         if tool_spans:
             config["callbacks"] = [tool_spans]
         approval = None

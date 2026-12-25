@@ -439,6 +439,11 @@ export interface components {
             workflow_tasks?: components["schemas"]["WorkflowTask"][] | null;
             workflow_plan_update?: components["schemas"]["WorkflowPlanUpdate"] | null;
             workflow_execution?: components["schemas"]["WorkflowExecution"] | null;
+            /**
+             * Surfaces
+             * @default false
+             */
+            surfaces: boolean;
         };
         /** Decision */
         Decision: {
@@ -740,6 +745,11 @@ export interface components {
             };
             /** Effort */
             effort?: string | null;
+            /**
+             * Surfaces
+             * @default false
+             */
+            surfaces: boolean;
             metrics?: components["schemas"]["RunMetrics"] | null;
             /** Checkpoint Id */
             checkpoint_id?: string | null;

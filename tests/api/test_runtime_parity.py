@@ -195,6 +195,8 @@ def test_aegra_runtime_forwards_trace_headers_model_configurable_and_forks():
         cfg = captured["run_create"]["config"]["configurable"]
         assert cfg == {"provider": "prov_shared01", "model": "gpt-5-mini", "effort": "high"}
         assert "api_key" not in cfg
+        run.snapshot = run.snapshot.model_copy(update={"surfaces": True})
+        assert runtime._model_configurable(run) == {**cfg, "surfaces": True}
         assert captured["run_create"]["headers"] == run.trace_headers
         assert captured["join_stream_headers"] == run.trace_headers
         assert run.snapshot.status == "completed"

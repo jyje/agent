@@ -175,7 +175,7 @@ export function createClient(baseUrl: string, token?: string, initial: ModelChoi
     setEffort(level: string) {
       effort = level;
     },
-    create: (kind: Kind, prompt: string, thread_id?: string, request_id?: string, plan?: { workflow_plan_update?: WorkflowPlanUpdate; workflow_tasks?: WorkflowTask[]; workflow_execution?: WorkflowExecution }) =>
+    create: (kind: Kind, prompt: string, thread_id?: string, request_id?: string, plan?: { workflow_plan_update?: WorkflowPlanUpdate; workflow_tasks?: WorkflowTask[]; workflow_execution?: WorkflowExecution; surfaces?: boolean }) =>
       request("/runs", { kind, prompt, thread_id, request_id, ...plan }),
     read: (id: string) => request(`/runs/${id}`),
     resume: (id: string, approved: boolean) => request(`/runs/${id}/resume`, { approved }),

@@ -13,12 +13,11 @@ from a2ui.core.basic_catalog.v1_0 import BasicCatalog
 from agent_workbench_core import (
     A2UI_RULES,
     A2UI_TOOLS,
-    SURFACE_TOOLS,
     FakeLLM,
-    surface_messages,
+    shown_messages,
 )
 from langchain.agents import create_agent
-from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_core.messages import HumanMessage
 
 
 class Renderer:
@@ -60,14 +59,6 @@ class Renderer:
         surface.dispatch_action({"event": {**action["event"], "context": context}}, component_id)
 
 
-def shown_since(history: list[BaseMessage], start: int) -> list[dict[str, Any]]:
-    """The A2UI messages that surface tools returned after `start`. A rejected surface returns none."""
-    return [
-        item for message in history[start:] if message.type == "tool" and message.name in SURFACE_TOOLS
-        for item in surface_messages(message.text)
-    ]
-
-
 def run() -> dict[str, Any]:
     """Play one round trip. The agent shows a form, the user answers, and the agent reacts."""
     renderer = Renderer()
@@ -75,7 +66,7 @@ def run() -> dict[str, Any]:
     agent = create_agent(FakeLLM(rules=A2UI_RULES), tools=A2UI_TOOLS)
 
     history = agent.invoke({"messages": [HumanMessage("Ask the new teammate for their name.")]})["messages"]
-    shown = shown_since(history, 0)
+    shown = shown_messages(history)
     trace.extend(("agent -> renderer", item) for item in shown)
     renderer.receive(shown)
 
@@ -87,7 +78,7 @@ def run() -> dict[str, Any]:
     prompt = f"A2UI action {action['name']} on surface {action['surfaceId']}: {json.dumps(action['context'])}"
     seen = len(history)
     history = agent.invoke({"messages": [*history, HumanMessage(prompt)]})["messages"]
-    shown = shown_since(history, seen)
+    shown = shown_messages(history[seen:])
     trace.extend(("agent -> renderer", item) for item in shown)
     renderer.receive(shown)
     return {

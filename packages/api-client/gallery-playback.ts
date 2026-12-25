@@ -73,6 +73,8 @@ export type GalleryPlaybackOptions = {
   scenarios: readonly Scenario[];
   // Recordings saved before scenarios were stored with them used this list.
   legacy?: readonly Scenario[];
+  // The tab draws A2UI surfaces, so its runs may use the surface tools.
+  surfaces?: boolean;
 };
 
 export const chatPlayback: GalleryPlaybackOptions = {
@@ -105,7 +107,7 @@ export function newGalleryRunId() {
 export function createGalleryPlayback(connection: string | ReturnType<typeof createClient>, publish: (state: GalleryPlaybackState) => void,
   navigate?: (step: number) => void, initial?: number, options: GalleryPlaybackOptions = chatPlayback) {
   const client = typeof connection === "string" ? createClient(connection) : connection;
-  const { key, scenarios: current, legacy = current } = options;
+  const { key, scenarios: current, legacy = current, surfaces } = options;
   const saved = restoreRecording(options);
   const archive = galleryArchive<SavedPlayback>(key);
   const freshTurns = () => current.map(() => ({ id: newGalleryRunId(), frames: [], requested: false, accepted: false }));
@@ -214,7 +216,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
       } : undefined;
       const result = turn.accepted
         ? await client.read(turn.id)
-        : await client.create("chat", scenario.prompt, step ? turns[0].id : undefined, turn.id, update);
+        : await client.create("chat", scenario.prompt, step ? turns[0].id : undefined, turn.id, { ...update, surfaces });
       if (closed || session !== generation) return;
       turn.accepted = true;
       persist();

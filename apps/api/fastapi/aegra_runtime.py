@@ -12,6 +12,7 @@ import httpx
 from agent_workbench_core import (
     DISCOVERY_DEPTH_HEADER,
     MAX_DISCOVERY_DEPTH,
+    SURFACES_KEY,
 )
 from agent_workbench_core.workflow_execution import WORKFLOW_RECURSION_LIMIT
 from langgraph.pregel.remote import RemoteGraph
@@ -67,8 +68,8 @@ class AegraRuntime:
         )
 
     @staticmethod
-    def _model_configurable(run: "Run") -> dict[str, str]:
-        cfg: dict[str, str] = {}
+    def _model_configurable(run: "Run") -> dict[str, Any]:
+        cfg: dict[str, Any] = {}
         if run.snapshot.provider and run.snapshot.provider != "server":
             cfg["provider"] = run.snapshot.provider
         if run.snapshot.model_label and run.snapshot.model_label != "FakeLLM":
@@ -77,6 +78,8 @@ class AegraRuntime:
             cfg["provider"] = "fake"
         if run.snapshot.effort:
             cfg["effort"] = run.snapshot.effort
+        if run.snapshot.surfaces:
+            cfg[SURFACES_KEY] = True
         return cfg
 
     async def execute(

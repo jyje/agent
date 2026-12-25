@@ -58,10 +58,13 @@ A2UI_RULES = (
     FakeRule(r"^Show a chart of last week's builds\.$", tool="render_surface", arguments=json.dumps({
         "surface_id": "builds", "components": CHART_SURFACE,
     })),
-    FakeRule(r'^\[\{"version": "1\.0", "createSurface": \{"surfaceId": "(\w+)"',
+    FakeRule(r'^\[(?:\{"version": "1\.0", "deleteSurface": \{[^}]*\}\}, )?'
+             r'\{"version": "1\.0", "createSurface": \{"surfaceId": "(\w+)"',
              "The {1} surface is on screen. I am waiting for the user.", role="tool"),
     FakeRule(r'^\[\{"version": "1\.0", "updateDataModel": \{"surfaceId": "(\w+)"',
              "I updated the {1} surface.", role="tool"),
+    FakeRule(r"^Invalid A2UI, nothing was shown: Surface not found",
+             "That surface is not on screen, so I changed nothing.", role="tool"),
     FakeRule(r"^Invalid A2UI, nothing was shown",
              "The catalog has no such component, so I showed nothing. I can use the components it offers.", role="tool"),
 )

@@ -9,7 +9,7 @@ export const a2uiTurns = [
   { id: "a2ui.invalid", title: "Reject an invalid surface", prompt: "Show a chart of last week's builds." },
 ] as const;
 
-export const a2uiPlayback: GalleryPlaybackOptions = { key: "workbench.gallery.a2ui.v1", scenarios: a2uiTurns };
+export const a2uiPlayback: GalleryPlaybackOptions = { key: "workbench.gallery.a2ui.v1", scenarios: a2uiTurns, surfaces: true };
 
 export const a2uiSources = [
   "packages/api-client/a2ui-gallery.ts",

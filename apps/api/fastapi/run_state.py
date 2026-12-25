@@ -165,6 +165,7 @@ class Snapshot(BaseModel):
     workflow_nodes: dict[str, str] = Field(default_factory=dict)
     workflow_artifacts: dict[str, str] = Field(default_factory=dict)
     effort: str | None = None
+    surfaces: bool = False
     metrics: RunMetrics | None = None
     checkpoint_id: str | None = None
 

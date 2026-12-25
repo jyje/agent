@@ -162,6 +162,8 @@ class CreateRun(BaseModel):
     workflow_tasks: list[WorkflowTask] | None = None
     workflow_plan_update: WorkflowPlanUpdate | None = None
     workflow_execution: WorkflowExecution | None = None
+    # The client draws A2UI surfaces, so the agent may use the surface tools in this run.
+    surfaces: bool = False
 
 
 class Decision(BaseModel):
@@ -1252,6 +1254,7 @@ async def schedule_run(
         prompt=request.prompt,
         model_label=model_label(model) or requested_model,
         effort=effort,
+        surfaces=request.surfaces,
         todos=request.todos if request.kind == "chat" else None,
         workflow_tasks=request.workflow_tasks,
     )
