@@ -18,6 +18,7 @@ subprocess.run(
         "--specpath", str(root / "dist" / "sidecar"),
         "--paths", str(root),
         "--collect-all", "deepagents",
+        "--collect-submodules", "a2ui",
         "--collect-submodules", "uvicorn",
         "--copy-metadata", "langchain-openai",
         "--collect-submodules", "langchain_openai",

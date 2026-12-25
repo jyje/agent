@@ -51,7 +51,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "a2ui-core" },
     { name = "agent-workbench-cli" },
     { name = "httpx" },
     { name = "pytest" },
@@ -86,7 +85,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "a2ui-core", specifier = ">=0.10,<0.11" },
     { name = "agent-workbench-cli", editable = "apps/cli" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "pytest", specifier = ">=8,<10" },
@@ -128,6 +126,7 @@ name = "agent-workbench-core"
 version = "0.1.0"
 source = { editable = "core" }
 dependencies = [
+    { name = "a2ui-core" },
     { name = "deepagents" },
     { name = "httpx" },
     { name = "httpx2" },
@@ -144,6 +143,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "a2ui-core", specifier = ">=0.10,<0.11" },
     { name = "deepagents", specifier = ">=0.4,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "httpx2", specifier = ">=2,<3" },

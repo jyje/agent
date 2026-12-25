@@ -1,3 +1,14 @@
+from .a2ui import (
+    A2UI_TOOLS,
+    CATALOG_ID,
+    INVALID_PREFIX,
+    SURFACE_TOOLS,
+    a2ui_message,
+    render_surface,
+    surface_messages,
+    update_surface_data,
+    validate_messages,
+)
 from .checkpoints import SqliteCheckpointSaver, open_private_sqlite
 from .events import (
     extract_message_text,
@@ -8,7 +19,7 @@ from .events import (
     summarize_message_usage,
     tool_result_text,
 )
-from .fake_llm import FakeLLM, FakeRule
+from .fake_llm import A2UI_RULES, CHART_SURFACE, WELCOME_FORM, FakeLLM, FakeRule
 from .provider_registry import (
     DEFAULT_PROVIDER_BASE_URLS,
     DISCOVERY_DEPTH_HEADER,
@@ -29,12 +40,24 @@ from .provider_registry import (
 )
 from .providers import ProviderConfigurationError, make_chat_model
 from .runtime import build_chat_agent, build_pipeline, chat_agent, pipeline
-from .todo_dag import DagTodoItem, DagTodoMiddleware, normalize_dag_todos, stable_task_uuid
+from .todo_dag import (
+    DagTodoItem,
+    DagTodoMiddleware,
+    normalize_dag_todos,
+    stable_task_uuid,
+)
 
 __all__ = [
+    "A2UI_RULES",
+    "A2UI_TOOLS",
+    "CATALOG_ID",
+    "CHART_SURFACE",
     "DEFAULT_PROVIDER_BASE_URLS",
     "DISCOVERY_DEPTH_HEADER",
+    "INVALID_PREFIX",
     "MAX_DISCOVERY_DEPTH",
+    "SURFACE_TOOLS",
+    "WELCOME_FORM",
     "DagTodoItem",
     "DagTodoMiddleware",
     "DiscoveryCache",
@@ -45,6 +68,7 @@ __all__ = [
     "ProviderConfigurationError",
     "ProviderSpec",
     "SqliteCheckpointSaver",
+    "a2ui_message",
     "build_chat_agent",
     "build_chat_model",
     "build_pipeline",
@@ -65,8 +89,12 @@ __all__ = [
     "normalize_tool_call",
     "open_private_sqlite",
     "pipeline",
+    "render_surface",
     "selectable_model",
     "stable_task_uuid",
     "summarize_message_usage",
+    "surface_messages",
     "tool_result_text",
+    "update_surface_data",
+    "validate_messages",
 ]

@@ -28,7 +28,46 @@ class FakeRule:
 WORKFLOW_PROMPT = r"^Plan and run (?:a text|an AI) review:\s*(.+)$"
 WORKFLOW_TITLES = ["Normalize text", "Count words", "Format uppercase", "Collect results"]
 
+# A flat A2UI v1.0 component list that a model could write. Text and inputs read the data model
+# through {"@path": ...}, and the button sends an action event with its context resolved.
+WELCOME_FORM = [
+    {"id": "root", "component": "Card", "child": "layout"},
+    {"id": "layout", "component": "Column", "children": ["title", "name_field", "submit", "greeting"]},
+    {"id": "title", "component": "Text", "text": "Welcome to the team"},
+    {"id": "name_field", "component": "TextField", "label": "Your name", "value": {"@path": "/teammate/name"}},
+    {"id": "submit_label", "component": "Text", "text": "Say hello"},
+    {"id": "submit", "component": "Button", "child": "submit_label", "variant": "primary",
+     "action": {"event": {"name": "submit", "context": {"name": {"@path": "/teammate/name"}}}}},
+    {"id": "greeting", "component": "Text", "text": {"@path": "/greeting"}},
+]
+
+# The catalog has no Chart, so a strict check rejects this surface before anything is shown.
+CHART_SURFACE = [{"id": "root", "component": "Chart", "title": "Builds last week"}]
+
+A2UI_RULES = (
+    FakeRule(r"^Ask the new teammate for their name\.$", tool="render_surface", arguments=json.dumps({
+        "surface_id": "welcome",
+        "components": WELCOME_FORM,
+        "data": {"teammate": {"name": ""}, "greeting": ""},
+    })),
+    FakeRule(r'^A2UI action submit on surface (\w+): \{\s*"name":\s*"(.+?)"\s*\}$',
+             tool="update_surface_data", arguments=json.dumps({
+                 "surface_id": "{1}",
+                 "values": {"/teammate/name": "{2}", "/greeting": "Welcome aboard, {2}!"},
+             })),
+    FakeRule(r"^Show a chart of last week's builds\.$", tool="render_surface", arguments=json.dumps({
+        "surface_id": "builds", "components": CHART_SURFACE,
+    })),
+    FakeRule(r'^\[\{"version": "1\.0", "createSurface": \{"surfaceId": "(\w+)"',
+             "The {1} surface is on screen. I am waiting for the user.", role="tool"),
+    FakeRule(r'^\[\{"version": "1\.0", "updateDataModel": \{"surfaceId": "(\w+)"',
+             "I updated the {1} surface.", role="tool"),
+    FakeRule(r"^Invalid A2UI, nothing was shown",
+             "The catalog has no such component, so I showed nothing. I can use the components it offers.", role="tool"),
+)
+
 DEFAULT_RULES = (
+    *A2UI_RULES,
     FakeRule(r"^Workflow brief: (.+?)\n", "{1}"),
     FakeRule(r"^Review for clarity: (.+)$", "Try a more direct instruction: “{1}” Add a clear owner and deadline."),
     FakeRule(r"^Plan and run an AI review:", tool="write_todos", arguments=json.dumps({

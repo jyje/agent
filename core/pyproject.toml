@@ -3,6 +3,7 @@ name = "agent-workbench-core"
 version = "0.1.0"
 requires-python = ">=3.11.5"
 dependencies = [
+  "a2ui-core>=0.10,<0.11",
   "httpx>=0.28,<1",
   "httpx2>=2,<3",
   "opentelemetry-api>=1,<2",
