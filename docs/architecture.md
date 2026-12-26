@@ -36,6 +36,7 @@ flowchart LR
 | `POST /runs/{id}/feedback` | Stores a per-run helpfulness rating and optionally syncs Langfuse |
 | `GET /sessions` | Lists the caller's persisted threads, ratings, and workspace token/feedback stats |
 | `POST /auth/session` | Exchanges a configured access token for an `HttpOnly` session cookie |
+| `GET /auth/oidc/login`, `GET /auth/oidc/callback` | Sign in with an OpenID Connect provider. Present only when [OIDC](oidc.md) is on |
 | `POST /auth/logout` | Revokes the active session cookie |
 | `GET /health` | Reports API readiness |
 
@@ -43,7 +44,7 @@ The pipeline prepares a draft, pauses at a LangGraph interrupt, and resumes with
 
 ## Local state
 
-Next.js and Vue web share a user's runs on the same browser origin via an `HttpOnly` `agent_session` cookie, while isolating separate browsers, devices, and configured users (`AGENT_USER_TOKENS` or `AGENT_API_TOKEN`). Tauri starts a separate API process authenticated with its per-launch sidecar token. Direct mode persists run snapshots, SSE revisions, LangGraph checkpoints, redacted spans, and ratings in SQLite (`~/.jyje/agent/state.sqlite3` by default, or `AGENT_STATE_PATH`). On startup, interrupted in-flight runs are marked failed while pending approvals and conversation checkpoints remain resumable. Aegra mode uses in-memory run snapshots unless `AGENT_RUN_DATABASE_URL` is set. Chat requires a configured model provider and network access with the default model.
+Next.js and Vue web share a user's runs on the same browser origin via an `HttpOnly` `agent_session` cookie, while isolating separate browsers, devices, and configured users (access tokens or [OIDC](oidc.md)). Tauri starts a separate API process authenticated with its per-launch sidecar token. Direct mode persists run snapshots, SSE revisions, LangGraph checkpoints, redacted spans, and ratings in SQLite (`~/.jyje/agent/state.sqlite3` by default, or `AGENT_STATE_PATH`). On startup, interrupted in-flight runs are marked failed while pending approvals and conversation checkpoints remain resumable. Aegra mode uses in-memory run snapshots unless `AGENT_RUN_DATABASE_URL` is set. Chat requires a configured model provider and network access with the default model.
 
 ## Aegra execution
 

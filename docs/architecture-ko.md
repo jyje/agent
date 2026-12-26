@@ -36,6 +36,7 @@ flowchart LR
 | `POST /runs/{id}/feedback` | 실행별 평가를 저장하고 설정 시 Langfuse로 동기화합니다. |
 | `GET /sessions` | 현재 사용자의 영속 세션 목록, 평가, 누적 토큰·평가 통계를 반환합니다. |
 | `POST /auth/session` | 설정된 접근 토큰을 검증해 `HttpOnly` 세션 쿠키를 발급합니다. |
+| `GET /auth/oidc/login`, `GET /auth/oidc/callback` | OpenID Connect 공급자로 로그인합니다. [OIDC](oidc-ko.md)를 켰을 때만 있습니다. |
 | `POST /auth/logout` | 현재 세션 쿠키를 폐기합니다. |
 | `GET /health` | API 준비 상태를 반환합니다. |
 
@@ -43,7 +44,7 @@ flowchart LR
 
 ## 로컬 상태
 
-Next.js와 Vue 웹은 같은 브라우저의 `HttpOnly` `agent_session` 쿠키를 통해 동일 사용자의 실행을 공유하며, 다른 브라우저·기기나 설정된 사용자 토큰(`AGENT_USER_TOKENS` 또는 `AGENT_API_TOKEN`) 간에는 세션·실행·승인·관측 접근을 분리합니다. Tauri는 실행별 사이드카 토큰으로 인증되는 별도 FastAPI 프로세스를 시작합니다. 직접 실행 모드는 실행 스냅샷, SSE revision, LangGraph 체크포인트, 민감 정보를 제외한 스팬, 평가를 SQLite(기본 `~/.jyje/agent/state.sqlite3`, `AGENT_STATE_PATH`로 변경 가능)에 저장합니다. API 재시작 시 진행 중이던 실행은 실패로 정리하고, 승인 대기 상태와 대화 체크포인트는 그대로 복구합니다. Aegra 모드에서는 `AGENT_RUN_DATABASE_URL`을 설정하면 제품 실행 상태를 PostgreSQL에 저장합니다. 기본 대화 모델을 사용하려면 모델 자격 증명과 네트워크 연결이 필요합니다.
+Next.js와 Vue 웹은 같은 브라우저의 `HttpOnly` `agent_session` 쿠키를 통해 동일 사용자의 실행을 공유하며, 다른 브라우저·기기나 설정된 사용자(접근 토큰 또는 [OIDC](oidc-ko.md)) 간에는 세션·실행·승인·관측 접근을 분리합니다. Tauri는 실행별 사이드카 토큰으로 인증되는 별도 FastAPI 프로세스를 시작합니다. 직접 실행 모드는 실행 스냅샷, SSE revision, LangGraph 체크포인트, 민감 정보를 제외한 스팬, 평가를 SQLite(기본 `~/.jyje/agent/state.sqlite3`, `AGENT_STATE_PATH`로 변경 가능)에 저장합니다. API 재시작 시 진행 중이던 실행은 실패로 정리하고, 승인 대기 상태와 대화 체크포인트는 그대로 복구합니다. Aegra 모드에서는 `AGENT_RUN_DATABASE_URL`을 설정하면 제품 실행 상태를 PostgreSQL에 저장합니다. 기본 대화 모델을 사용하려면 모델 자격 증명과 네트워크 연결이 필요합니다.
 
 ## Aegra 실행
 
