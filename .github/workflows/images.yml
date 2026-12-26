@@ -44,7 +44,7 @@ jobs:
           - {name: next, dockerfile: apps/ui/next/Dockerfile}
           - {name: aegra, dockerfile: apps/api/aegra/Dockerfile}
     env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/agent-workbench-${{ matrix.name }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/agent/${{ matrix.name }}
       PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v7
@@ -59,6 +59,25 @@ jobs:
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:$GITHUB_SHA"
+          # Keep the publisher credentials out of the anonymous pull check.
+          repo=${IMAGE#ghcr.io/}
+          anonymous_manifest() {
+            local token
+            token=$(curl -qfsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull" | jq -er .token) || return 1
+            curl -qfsSI -H "Authorization: Bearer $token" \
+              -H "Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json" \
+              "https://ghcr.io/v2/$repo/manifests/$GITHUB_SHA" >/dev/null
+          }
+          for delay in 0 5 15 30; do
+            sleep "$delay"
+            if anonymous_manifest; then
+              break
+            fi
+            if [ "$delay" = 30 ]; then
+              echo "::error::Enable public read access for $IMAGE before publishing its chart."
+              exit 1
+            fi
+          done
           docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
           docker push "$IMAGE:latest"
 

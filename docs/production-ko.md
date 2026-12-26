@@ -4,6 +4,8 @@
 
 웹은 Next.js가 /api 요청을 FastAPI로 전달하며 Tauri 앱은 Vue를 사용합니다. Images 워크플로우는 GitHub 표준 러너에서 Linux ARM64 이미지를 빌드합니다. main에서는 세 이미지의 커밋 태그로 차트를 패키징하고 GHCR에 올린 뒤 다시 받아 원본과 비교합니다. PR에서는 게시하지 않습니다. 작업 요약에 나온 버전을 지정합니다.
 
+공개 릴리스 경로는 `ghcr.io/jyje/agent/{next,api,aegra}`입니다. CI는 각 커밋 태그의 매니페스트를 익명으로 조회할 수 있는지 확인한 뒤 차트를 게시합니다. 이전 agent-workbench 이미지의 권한은 유지합니다.
+
 ```sh
 helm pull oci://ghcr.io/jyje/charts/agent --version "$VERSION" --untar
 helm template agent ./agent -f ./agent/values-production.yaml --namespace agent

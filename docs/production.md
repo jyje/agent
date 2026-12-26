@@ -4,6 +4,8 @@ Before rollout, review the Zod advisory and A2UI input limits in [long-term issu
 
 Next.js serves the web UI and proxies /api to FastAPI. Vue is the Tauri client. The Images workflow builds Linux ARM64 images on standard GitHub runners. Main publishes three commit tags to GHCR, then packages the chart with those tags and verifies a byte-for-byte pull. Use the exact version from the job summary. PRs build without publishing.
 
+The public release paths are `ghcr.io/jyje/agent/{next,api,aegra}`. CI checks anonymous manifest access for each commit tag before publishing its chart. Older agent-workbench images retain their original permissions.
+
 ```sh
 helm pull oci://ghcr.io/jyje/charts/agent --version "$VERSION" --untar
 helm template agent ./agent -f ./agent/values-production.yaml --namespace agent
