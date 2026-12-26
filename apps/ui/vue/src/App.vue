@@ -14,6 +14,7 @@ import Observability from "@/components/agent/Observability.vue";
 import Gallery from "@/components/agent/Gallery.vue";
 import HomeDashboard from "@/components/agent/HomeDashboard.vue";
 import SessionRow from "@/components/agent/SessionRow.vue";
+import SignIn from "@/components/agent/SignIn.vue";
 import TodoArtifact from "@/components/agent/TodoArtifact.vue";
 import ToolTrace from "@/components/agent/ToolTrace.vue";
 import ReplyMarkdown from "@/components/agent/ReplyMarkdown.vue";
@@ -175,7 +176,8 @@ function useExample(text: string) {
 </script>
 
 <template>
-  <main class="workbench" :data-rail="rail">
+  <SignIn v-if="authLocked(ui)" :ui="ui" :api="workbench" :t="t" />
+  <main v-else class="workbench" :data-rail="rail">
     <a href="#workspace-content" class="workspace-skip">{{ t.skip }}</a>
     <aside @keydown.esc="!$event.defaultPrevented && toggleRail()" id="navigation" :inert="!rail" class="workbench-rail flex flex-col gap-3 px-4 py-3 min-[761px]:gap-5 min-[761px]:px-5 min-[761px]:py-6">
       <h1 class="workbench-brand">

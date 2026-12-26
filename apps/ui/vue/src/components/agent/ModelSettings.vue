@@ -189,12 +189,6 @@ async function submitEdit(item: SavedProvider) {
   }
 }
 
-function signIn(event: Event) {
-  const form = event.currentTarget as HTMLFormElement;
-  void props.api?.signIn(String(new FormData(form).get("token") || ""));
-  form.reset();
-}
-
 function connect(event: Event, provider: StandaloneProvider) {
   const form = event.currentTarget as HTMLFormElement;
   void props.api?.connect(provider, String(new FormData(form).get("secret") || ""));
@@ -216,14 +210,9 @@ function connect(event: Event, provider: StandaloneProvider) {
         <div v-if="ui.auth?.required" class="agent-provider">
           <div class="agent-language">
             <strong>{{ t.access }}</strong>
-            <Button v-if="ui.auth.authenticated" type="button" variant="outline" size="sm" :disabled="disabled" @click="api?.signOut()">{{ t.signOut }}</Button>
+            <Button type="button" variant="outline" size="sm" :disabled="disabled" @click="api?.signOut()">{{ t.signOut }}</Button>
           </div>
-          <p v-if="ui.auth.authenticated">{{ t.signedInAs }}{{ ui.auth.user ? " · " + ui.auth.user : "" }}</p>
-          <form v-else @submit.prevent="signIn">
-            <Input type="password" name="token" autocomplete="off" :placeholder="t.accessToken" required />
-            <Button size="sm" :disabled="ui.auth.busy">{{ ui.auth.busy ? t.pending : t.signIn }}</Button>
-          </form>
-          <p v-if="ui.auth.error" role="alert">{{ ui.auth.error }}</p>
+          <p>{{ t.signedInAs }}{{ ui.auth.user ? " · " + ui.auth.user : "" }}</p>
         </div>
 
         <section class="agent-runtime-card" :aria-label="t.runtimeConnection">

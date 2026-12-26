@@ -145,8 +145,11 @@ export type WorkspaceStats = {
   runs: number; waiting: number; calls: number; input_tokens: number; output_tokens: number;
   total_tokens: number; helpful: number; unhelpful: number;
 };
+// The server lists its enabled methods. One with a url starts in the browser, and "token" is a form.
+export type SignInMethod = { id: string; label?: string; url?: string };
 export type AuthStatus = {
   required: boolean; authenticated: boolean; user?: string | null; busy?: boolean; error?: string;
+  methods?: SignInMethod[];
 };
 export type RuntimeCapabilities = {
   profile: "local" | "cloud";
@@ -259,7 +262,7 @@ export interface PersonalState {
   effort?: string;
   efforts?: string[];
   server?: Record<Kind, "fake" | "live" | "none" | "server"> & {
-    managed: boolean; persistent?: boolean; auth_required?: boolean; authenticated?: boolean; user?: string | null;
+    managed: boolean; persistent?: boolean; auth_required?: boolean; authenticated?: boolean; user?: string | null; sign_in_methods?: SignInMethod[];
     execution_mode?: "local" | "remote"; deployment_profile?: "local" | "cloud"; remote_connected?: boolean; remote_version?: string | null;
   };
   runtime?: RuntimeStatus;
@@ -298,6 +301,22 @@ export function authLocked(ui: PersonalState) {
   return !!ui.auth?.required && !ui.auth.authenticated;
 }
 
+// A failed redirect sign-in returns to the app with the reason in the address. Read it once, and
+// never show other text from the address.
+const signInErrors = ["denied", "expired", "not_allowed"];
+function takeSignInError() {
+  try {
+    const url = new URL(location.href);
+    const reason = url.searchParams.get("signin_error");
+    if (!reason) return "";
+    url.searchParams.delete("signin_error");
+    history.replaceState(history.state, "", url);
+    return signInErrors.includes(reason) ? reason : "failed";
+  } catch {
+    return "";
+  }
+}
+
 export function workspaceSummary(ui: PersonalState) {
   const scores = Object.values(ui.ratings);
   const helpful = ui.stats ? ui.stats.helpful : scores.filter(r => r.value).length;
@@ -326,7 +345,7 @@ export function reconnecting(ui: PersonalState) {
 }
 
 export function reconnectNotice(ui: PersonalState, t: { unavailable: string; reconnectModel: string; authRequired?: string }) {
-  if (authLocked(ui)) return t.authRequired || "Sign in with an access token in Settings to continue.";
+  if (authLocked(ui)) return t.authRequired || "Sign in to continue.";
   if (!ui.reconnect || reconnecting(ui)) return "";
   return ui.models.some(m => m.provider === ui.reconnect?.provider) ? t.unavailable : t.reconnectModel;
 }
@@ -448,6 +467,10 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       keepalive: path === "/providers/device/disconnect",
       redirect: "error", cache: "no-store", body: body ? JSON.stringify(body) : undefined });
     if (!response.ok) {
+      // The session ended on the server, so show the sign-in page again.
+      if (response.status === 401 && !local && ui.auth?.required && ui.auth.authenticated) {
+        clearAccount("session_ended");
+      }
       const detail = (await response.json().catch(() => ({}))).detail;
       throw new Error(typeof detail === "string" ? detail : "HTTP " + response.status);
     }
@@ -558,6 +581,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }
 
   const restoreSelection = ui.reconnect;
+  const signInError = takeSignInError();
   void request<NonNullable<PersonalState["server"]>>("/providers/default").then(async server => {
     if (closed) {
       finishBootstrap();
@@ -567,6 +591,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       required: !!server.auth_required,
       authenticated: server.authenticated !== false,
       user: server.user,
+      methods: server.sign_in_methods ?? (server.auth_required ? [{ id: "token" }] : []),
+      ...(server.authenticated === false && signInError ? { error: signInError } : {}),
     };
     if (server.managed) {
       const model = fixed.find(m => m.provider === "server")!;
@@ -894,22 +920,27 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   async function signIn(accessToken: string) {
     const trimmed = accessToken.trim();
     if (!trimmed) return false;
-    update({ auth: { required: !!ui.auth?.required, authenticated: !!ui.auth?.authenticated, user: ui.auth?.user, busy: true, error: "" } });
+    const methods = ui.auth?.methods;
+    update({ auth: { required: !!ui.auth?.required, authenticated: !!ui.auth?.authenticated, user: ui.auth?.user, methods, busy: true, error: "" } });
     try {
       const res = await request<{ authenticated: boolean; user?: string | null }>("/auth/session", { token: trimmed });
-      update({ auth: { required: true, authenticated: res.authenticated, user: res.user }, error: "" });
+      update({ auth: { required: true, authenticated: res.authenticated, user: res.user, methods }, error: "" });
       await syncSessions(true);
       if (ui.server?.persistent) void syncSavedProviders();
       return true;
     } catch (err) {
-      update({ auth: { required: true, authenticated: false, user: null, error: errorMessage(err) } });
+      update({ auth: { required: true, authenticated: false, user: null, methods, error: errorMessage(err) } });
       return false;
     }
   }
 
-  async function signOut() {
-    for (const provider of external) drop(provider);
-    await request("/auth/logout", {}).catch(() => {});
+  function startSignIn(method: SignInMethod) {
+    if (!method.url) return;
+    if (ui.auth) update({ auth: { ...ui.auth, busy: true, error: "" } });
+    location.assign(`${base}${method.url}?return_to=${encodeURIComponent(location.pathname + location.search)}`);
+  }
+
+  function clearAccount(error = "") {
     client.reset();
     try { sessionStorage.removeItem(activeSession); } catch {}
     const required = !!ui.auth?.required;
@@ -922,9 +953,15 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       stats: undefined,
       error: "",
       traceError: "",
-      auth: { required, authenticated: !required, user: null },
+      auth: { required, authenticated: !required, user: null, methods: ui.auth?.methods, error },
     });
-    if (!required && ui.server?.persistent) await syncSessions(false);
+  }
+
+  async function signOut() {
+    for (const provider of external) drop(provider);
+    await request("/auth/logout", {}).catch(() => {});
+    clearAccount();
+    if (!ui.auth?.required && ui.server?.persistent) await syncSessions(false);
   }
 
   async function renameSession(id: string, title: string) {
@@ -1008,7 +1045,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }
   window.addEventListener("pagehide", release);
   return {
-    ...client, choose, setEffort, connect, inspect, followTrace, open, signIn, signOut, syncSessions,
+    ...client, choose, setEffort, connect, inspect, followTrace, open, signIn, startSignIn, signOut, syncSessions,
     renameSession, pinSession, deleteSession, forkSession,
     addProvider, updateProvider, deleteProvider, toggleSaved, connectSaved, syncSavedProviders,
     refreshRuntime, testRuntime, switchRuntime,
@@ -1025,9 +1062,12 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       if (ui.reconnect) choose(fake);
       update({ error: "" });
     },
-    start(kind: Kind, prompt: string) {
-      if (ui.reconnect || authLocked(ui)) return Promise.resolve(false);
-      return client.start(kind, prompt);
+    async start(kind: Kind, prompt: string) {
+      if (ui.reconnect || authLocked(ui)) return false;
+      const started = await client.start(kind, prompt);
+      // A refused run may mean that the session ended. This request shows the sign-in page if so.
+      if (!started && ui.auth?.required) void syncSessions();
+      return started;
     },
     decide(approved: boolean) {
       if (authLocked(ui) || (approved && ui.reconnect)) return Promise.resolve(false);

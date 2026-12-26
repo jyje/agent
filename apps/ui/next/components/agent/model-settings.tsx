@@ -336,17 +336,10 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
         {ui.auth?.required && <div className="agent-provider">
           <div className="agent-language">
             <strong>{t.access}</strong>
-            {ui.auth.authenticated && <Button type="button" variant="outline" size="sm" disabled={disabled}
-              onClick={() => void api?.signOut()}>{t.signOut}</Button>}
+            <Button type="button" variant="outline" size="sm" disabled={disabled}
+              onClick={() => void api?.signOut()}>{t.signOut}</Button>
           </div>
-          {ui.auth.authenticated
-            ? <p>{t.signedInAs}{ui.auth.user ? " · " + ui.auth.user : ""}</p>
-            : <form onSubmit={e => { e.preventDefault(); const form = e.currentTarget;
-                void api?.signIn(String(new FormData(form).get("token") || "")); form.reset(); }}>
-                <Input name="token" type="password" autoComplete="off" placeholder={t.accessToken} required />
-                <Button disabled={ui.auth.busy} size="sm">{ui.auth.busy ? t.pending : t.signIn}</Button>
-              </form>}
-          {ui.auth.error && <p role="alert">{ui.auth.error}</p>}
+          <p>{t.signedInAs}{ui.auth.user ? " · " + ui.auth.user : ""}</p>
         </div>}
 
         <section className="agent-runtime-card" aria-label={t.runtimeConnection}>

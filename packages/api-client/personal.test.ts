@@ -295,6 +295,67 @@ test("required access token blocks execution until sign-in and clears state on s
   api.close();
 });
 
+test("a redirect sign-in keeps the page, explains a failure once and returns when the session ends", async () => {
+  let authed = false;
+  const visited: string[] = [];
+  const replaced: string[] = [];
+  const location = {
+    origin: "https://agent.example.com", protocol: "https:", hostname: "agent.example.com",
+    pathname: "/sessions/t-1", search: "?x=1", href: "https://agent.example.com/sessions/t-1?x=1&signin_error=not_allowed",
+    assign: (url: string) => { visited.push(url); },
+  };
+  Object.assign(globalThis, {
+    window: Object.assign(new EventTarget(), { isSecureContext: true }),
+    location,
+    history: { state: null, replaceState: (_state: unknown, _title: string, url: URL) => { replaced.push(url.href); } },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    fetch: async (path: string) => {
+      if (path.endsWith("/providers/default")) {
+        return Response.json({
+          chat: "fake", pipeline: "none", managed: false, persistent: true, auth_required: true, authenticated: authed,
+          sign_in_methods: [{ id: "oidc", label: "Example ID", url: "/auth/oidc/login" }],
+        });
+      }
+      if (!authed) return Response.json({ detail: "Authentication required." }, { status: 401 });
+      if (path.endsWith("/sessions")) {
+        return Response.json({
+          sessions: [{ id: "t-1", title: "Private", kind: "chat", status: "completed", runs: ["r-1"] }], ratings: {}, user: "alice",
+        });
+      }
+      return Response.json({ providers: [] });
+    },
+  });
+  let ui = defaults;
+  const open = () => createPersonal("/api", () => {}, next => { ui = next; });
+  const first = open();
+  await wait(20);
+  assert.equal(ui.auth?.error, "not_allowed");
+  assert.deepEqual(replaced, ["https://agent.example.com/sessions/t-1?x=1"]);
+  first.startSignIn(ui.auth!.methods![0]);
+  assert.deepEqual(visited, ["/api/auth/oidc/login?return_to=%2Fsessions%2Ft-1%3Fx%3D1"]);
+  first.close();
+
+  // Text from the address is never shown.
+  location.href = "https://agent.example.com/?signin_error=Call+this+number";
+  const second = open();
+  await wait(20);
+  assert.equal(ui.auth?.error, "failed");
+  second.close();
+
+  authed = true;
+  location.href = "https://agent.example.com/";
+  const third = open();
+  await wait(20);
+  assert.equal(ui.sessions[0].title, "Private");
+  authed = false;
+  await third.syncSessions();
+  assert.equal(ui.auth?.authenticated, false);
+  assert.equal(ui.auth?.error, "session_ended");
+  assert.equal(ui.auth?.methods?.length, 1);
+  assert.equal(ui.sessions.length, 0);
+  third.close();
+});
+
 test("observability grid helpers filter rows, total metrics and lay out a trace waterfall", async () => {
   const { filterRows, formatLatency, overviewTotals, related, waterfall } = await import("./observability");
   const usage = { calls: 1, input_tokens: 10, output_tokens: 5, total_tokens: 15, characters: 0 };

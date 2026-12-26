@@ -6,12 +6,13 @@ import { type Run, isTerminal, latestTaskRun, type Kind, type WorkbenchState } f
 import { focusRail, watchRail, chatSuggestions, pushWorkbenchView, workbenchRoute, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { RunConversation, RunFeedback, RunStatus } from "@/components/agent/run-presentation";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
-import { reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
+import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
 import { HomeDashboard } from "@/components/agent/home-dashboard";
 import { ModelSettings, type Panel } from "@/components/agent/model-settings";
 import { Observability } from "@/components/agent/observability";
 import { SessionRow } from "@/components/agent/session-row";
+import { SignIn } from "@/components/agent/sign-in";
 import { Gallery } from "@/app/gallery/gallery";
 import { WorkbenchCopy } from "@/components/agent/copy";
 import { TodoArtifact } from "@/components/agent/chat-workflow";
@@ -120,6 +121,8 @@ export function Workbench({ initialView = "home", initialSessionId }: { initialV
     if (started) setPrompt("");
     return started;
   }
+
+  if (authLocked(ui)) return <SignIn ui={ui} api={controller.current} t={t} />;
 
   return (
     <WorkbenchCopy.Provider value={t}>
