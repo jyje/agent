@@ -6,8 +6,22 @@ api:
   image: agent-workbench-api:local
   resources:
     requests: {cpu: 100m, memory: 256Mi}
-  # Optional Secret containing AGENT_USER_TOKENS or AGENT_API_TOKEN.
+  # Optional Secret containing AGENT_USER_TOKENS, AGENT_API_TOKEN or AGENT_OIDC_CLIENT_SECRET.
   envSecret: ""
+
+# Sign-in with an OpenID Connect provider. Put AGENT_OIDC_CLIENT_SECRET in api.envSecret.
+oidc:
+  enabled: false
+  issuer: ""
+  clientId: ""
+  # https://<web host>/api/auth/oidc/callback
+  redirectUri: ""
+  # Name on the sign-in button.
+  label: SSO
+  # Verified emails or domains, such as user@example.com or "@example.com".
+  # An empty list admits every account that the provider signs in.
+  allowedUsers: []
+  sessionHours: 12
 aegra:
   replicas: 2
   image: agent-workbench-aegra:0.13.3

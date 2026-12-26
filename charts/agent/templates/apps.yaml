@@ -142,6 +142,17 @@ spec:
             {{- if $.Values.production }}
             - {name: AGENT_REQUIRE_AUTH, value: "1"}
             {{- end }}
+            {{- with $.Values.oidc }}
+            {{- if .enabled }}
+            - {name: AGENT_OIDC_ENABLED, value: "true"}
+            - {name: AGENT_OIDC_ISSUER, value: {{ required "oidc.issuer is required" .issuer | quote }}}
+            - {name: AGENT_OIDC_CLIENT_ID, value: {{ required "oidc.clientId is required" .clientId | quote }}}
+            - {name: AGENT_OIDC_REDIRECT_URI, value: {{ required "oidc.redirectUri is required" .redirectUri | quote }}}
+            - {name: AGENT_OIDC_LABEL, value: {{ .label | quote }}}
+            - {name: AGENT_OIDC_ALLOWED_USERS, value: {{ join "," .allowedUsers | quote }}}
+            - {name: AGENT_OIDC_SESSION_HOURS, value: {{ .sessionHours | quote }}}
+            {{- end }}
+            {{- end }}
             - {name: AGENT_EXECUTION_MODE, value: remote}
             - {name: AGENT_AEGRA_RECOVERY, value: "1"}
             - {name: AEGRA_URL, value: "http://{{ $.Release.Name }}-aegra:2026"}
