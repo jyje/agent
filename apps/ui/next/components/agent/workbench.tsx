@@ -3,7 +3,7 @@
 import { PanelLeft, Keyboard, Settings, Activity, ListChecks, WholeWord, GitBranch, Home, LayoutGrid, Plus, Search, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type Run, isTerminal, latestTaskRun, type Kind, type WorkbenchState } from "@workbench/api-client";
-import { chatSuggestions, pushWorkbenchView, workbenchRoute, type WorkbenchView } from "@workbench/design-tokens/workspace";
+import { focusRail, watchRail, chatSuggestions, pushWorkbenchView, workbenchRoute, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { RunConversation, RunFeedback, RunStatus } from "@/components/agent/run-presentation";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
 import { reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
@@ -47,14 +47,14 @@ export function Workbench({ initialView = "home", initialSessionId }: { initialV
   const composer = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    setRail(!matchMedia("(max-width: 760px)").matches);
+    const unwatch = watchRail(setRail);
     const workbench = createPersonal("/api", setState, setUi);
     controller.current = workbench;
     const routed = workbenchRoute(new URL(location.href));
     if (routed.traceId) setInspectId(routed.traceId);
     const targetSession = initialSessionId ?? routed.sessionId;
     if (targetSession) void workbench.open(targetSession);
-    return () => workbench.close();
+    return () => { unwatch(); workbench.close(); };
   }, [initialSessionId]);
 
   useEffect(() => {
@@ -83,6 +83,10 @@ export function Workbench({ initialView = "home", initialSessionId }: { initialV
   }, [view]);
 
   function open(target: WorkbenchView, options?: { sessionId?: string; traceId?: string; replace?: boolean }) {
+    if (rail && matchMedia("(max-width: 760px)").matches) {
+      setRail(false);
+      focusRail(false);
+    }
     setView(target);
     pushWorkbenchView(target, false, options);
   }
@@ -120,7 +124,13 @@ export function Workbench({ initialView = "home", initialSessionId }: { initialV
   return (
     <WorkbenchCopy.Provider value={t}>
     <main className="workbench" data-rail={rail}>
-      <aside id="navigation" inert={!rail} className="workbench-rail flex flex-col gap-3 px-4 py-3 min-[761px]:gap-5 min-[761px]:px-5 min-[761px]:py-6">
+      <a href="#workspace-content" className="workspace-skip">{t.skip}</a>
+      <aside onKeyDown={event => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          setRail(false);
+          focusRail(false);
+        }
+      }} id="navigation" inert={!rail} className="workbench-rail flex flex-col gap-3 px-4 py-3 min-[761px]:gap-5 min-[761px]:px-5 min-[761px]:py-6">
         <h1 className="workbench-brand">
           <button type="button" className="workbench-brand-link" aria-current={view === "home" ? "page" : undefined}
             onClick={() => open("home")}>
@@ -178,10 +188,10 @@ export function Workbench({ initialView = "home", initialSessionId }: { initialV
         </div>
       </aside>
 
-      <section className="workbench-column">
+      <section id="workspace-content" tabIndex={-1} className="workbench-column">
         <header className="workbench-top">
           <Button variant="ghost" size="icon" aria-label={t.toggle} aria-expanded={rail}
-            aria-controls="navigation" onClick={() => setRail(!rail)}><PanelLeft /></Button>
+            aria-controls="navigation" onClick={() => { setRail(!rail); focusRail(!rail); }}><PanelLeft /></Button>
           <div className="workbench-current"><ViewIcon aria-hidden="true" /> {t[view]}</div>
           {currentRun && view === "sessions" && <RunStatus t={t} status={currentRun.status} />}
           <Button variant="ghost" size="icon" aria-label={t.shortcuts} popoverTarget="shortcuts"><Keyboard /></Button>

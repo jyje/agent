@@ -4,7 +4,7 @@ import { computed, provide, onMounted, onUnmounted, ref, shallowRef, watch, type
 import { type Run, executedTasks, isTerminal, promptParts, latestTaskRun, workflowProgress, workflowApprovalText, type Kind, type WorkbenchState } from "@workbench/api-client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, FileTextIcon, GitBranchIcon, GitFork, HomeIcon, LayoutGridIcon, PlusIcon, SearchIcon, SparklesIcon } from "@lucide/vue";
-import { chatSuggestions, pushWorkbenchView, workbenchRoute, type WorkbenchView } from "@workbench/design-tokens/workspace";
+import { focusRail, watchRail, chatSuggestions, pushWorkbenchView, workbenchRoute, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
 import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, runMetaDetails, runModelMeta, runProviderMark, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
@@ -45,6 +45,7 @@ provide(workbenchCopy, t);
 watch(() => ui.value.locale, locale => { document.documentElement.lang = locale; }, { immediate: true });
 // Every sidebar view renders in the main column, so the sidebar stays in place.
 function show(target: WorkbenchView, options?: { sessionId?: string; traceId?: string; replace?: boolean }) {
+  if (rail.value && matchMedia("(max-width: 760px)").matches) toggleRail();
   view.value = target;
   pushWorkbenchView(target, isTauri(), options);
 }
@@ -117,11 +118,18 @@ const timeline = computed(() => {
 const taskRun = computed(() => latestTaskRun(timeline.value));
 const currentRun = computed(() => state.value.run);
 
+let unwatch: (() => void) | undefined;
+function toggleRail() {
+  rail.value = !rail.value;
+  focusRail(rail.value);
+}
 onMounted(() => {
+  unwatch = watchRail(open => { rail.value = open; });
   void connect();
   window.addEventListener("popstate", syncView);
 });
 onUnmounted(() => {
+  unwatch?.();
   window.removeEventListener("popstate", syncView);
   workbench?.close();
 });
@@ -168,7 +176,8 @@ function useExample(text: string) {
 
 <template>
   <main class="workbench" :data-rail="rail">
-    <aside id="navigation" :inert="!rail" class="workbench-rail flex flex-col gap-3 px-4 py-3 min-[761px]:gap-5 min-[761px]:px-5 min-[761px]:py-6">
+    <a href="#workspace-content" class="workspace-skip">{{ t.skip }}</a>
+    <aside @keydown.esc="!$event.defaultPrevented && toggleRail()" id="navigation" :inert="!rail" class="workbench-rail flex flex-col gap-3 px-4 py-3 min-[761px]:gap-5 min-[761px]:px-5 min-[761px]:py-6">
       <h1 class="workbench-brand">
         <button type="button" class="workbench-brand-link" :aria-current="view === 'home' ? 'page' : undefined"
           @click="show('home')">
@@ -215,10 +224,10 @@ function useExample(text: string) {
       </div>
     </aside>
 
-    <section class="workbench-column">
+    <section id="workspace-content" tabindex="-1" class="workbench-column">
       <header class="workbench-top">
         <Button variant="ghost" size="icon" :aria-label="t.toggle" :aria-expanded="rail"
-          aria-controls="navigation" @click="rail = !rail"><PanelLeft /></Button>
+          aria-controls="navigation" @click="toggleRail"><PanelLeft /></Button>
         <div class="workbench-current"><component :is="viewIcons[view]" aria-hidden="true" /> {{ t[view] }}</div>
         <span v-if="currentRun && view === 'sessions'" class="workbench-status" :data-status="currentRun.status" role="status">{{ t[currentRun.status] }}</span>
         <Button variant="ghost" size="icon" :aria-label="t.shortcuts" popovertarget="shortcuts"><Keyboard /></Button>

@@ -12,3 +12,7 @@ helm template agent ./agent -f ./agent/values-production.yaml --namespace agent
 3. Require a NetworkPolicy-capable CNI. Allow TLS ingress only to agent-web port 3000 with SSE buffering disabled and a long read timeout. Confirm unrelated Pods cannot reach agent-api or agent-aegra. Aegra trusts the API. Keep the namespace isolated. Configure external Langfuse and persistent OTel queues as described in [HA testing](kind-ha.md).
 4. In jyje/cluster open a tracking issue, vendor only the packaged chart in a PR, then after review submit a separate Argo CD Application PR with the production values. Check Synced, Healthy, Ready and actual image tags. Verify anonymous denial, authenticated chat, workflow approval, resume and SSE reconnect after a Pod replacement.
 5. On failure revert the Application revision and values to the last verified version after checking database migration compatibility. Keep the issue open until rollout and smoke evidence are recorded.
+
+## Navigation acceptance check
+
+On Next.js and Vue, test the home page at 320, 375 and 1280 CSS pixels. Check for horizontal overflow and run axe with WCAG 2.0 and 2.1 A/AA rules. Tab to Skip to content, press Enter and check focus in the content region. At 375 px, open navigation with Enter and press Escape to return focus to its toggle. Test with reduced motion, touch and a screen reader before release. Automated home-page checks cover only part of the application.

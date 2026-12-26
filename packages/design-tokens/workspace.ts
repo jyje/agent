@@ -157,3 +157,23 @@ export function pushWorkbenchView(
   if (options?.replace) history.replaceState(null, "", url);
   else history.pushState(null, "", url);
 }
+
+// Keep the rail's focus order consistent across React and Vue webviews.
+export function watchRail(setOpen: (open: boolean) => void) {
+  const mobile = matchMedia("(max-width: 760px)");
+  const sync = () => {
+    if (mobile.matches && document.getElementById("navigation")?.contains(document.activeElement)) {
+      focusRail(false);
+    }
+    setOpen(!mobile.matches);
+  };
+  sync();
+  mobile.addEventListener("change", sync);
+  return () => mobile.removeEventListener("change", sync);
+}
+
+export function focusRail(open: boolean) {
+  requestAnimationFrame(() => {
+    document.querySelector<HTMLElement>(open ? "#navigation .workbench-brand-link" : '[aria-controls="navigation"]')?.focus();
+  });
+}
