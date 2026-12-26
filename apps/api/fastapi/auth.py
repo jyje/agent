@@ -26,6 +26,28 @@ class Principal:
     auth_required: bool = False
 
 
+@dataclass(frozen=True)
+class SignInMethod:
+    """One way to sign in. Sessions created by a plugin belong to owners named '<id>:...'."""
+
+    id: str
+    label: str = ""
+    # Path that starts the sign-in in the browser. Empty for the access token form.
+    url: str = ""
+
+
+_plugins: dict[str, SignInMethod] = {}
+
+
+def register_sign_in(method: SignInMethod) -> None:
+    _plugins[method.id] = method
+
+
+def sign_in_methods() -> list[SignInMethod]:
+    """Return the enabled methods. The API requires sign-in when there is at least one."""
+    return [*_plugins.values(), *([SignInMethod("token")] if configured_tokens() else [])]
+
+
 def token_digest(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -93,11 +115,13 @@ def read_session_cookie(request: Request) -> str:
     )
 
 
-def set_session_cookie(response: Response, request: Request, raw_token: str) -> None:
+def set_session_cookie(
+    response: Response, request: Request, raw_token: str, max_age: int = SESSION_MAX_AGE
+) -> None:
     response.set_cookie(
         key=SESSION_COOKIE,
         value=raw_token,
-        max_age=SESSION_MAX_AGE,
+        max_age=max_age,
         httponly=True,
         samesite="lax",
         secure=is_secure_request(request),
@@ -132,7 +156,7 @@ async def resolve_principal(request: Request, store) -> Principal:
     bearer = bearer_token(request)
     cookie = read_session_cookie(request)
 
-    if tokens:
+    if sign_in_methods():
         if bearer is not None:
             user = match_configured_token(bearer, tokens) if bearer else None
             if user:
@@ -142,7 +166,8 @@ async def resolve_principal(request: Request, store) -> Principal:
             saved = await store.get_user_session(token_digest(cookie))
             if saved is not None:
                 owner, username = saved
-                if username in tokens:
+                method = owner.partition(":")[0]
+                if method in _plugins or (method == "user" and username in tokens):
                     return Principal(owner=owner, user=username, authenticated=True, auth_required=True)
         return Principal(owner="", user=None, authenticated=False, auth_required=True)
 

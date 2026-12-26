@@ -48,7 +48,7 @@ from agent_workbench_core.workflow_plan import (
 )
 from agent_workbench_core.workflow_proposal import WorkflowProposal
 
-from apps.api.fastapi import session_model
+from apps.api.fastapi import oidc, session_model
 from apps.api.fastapi.aegra_runtime import AegraRuntime, RetryRun
 from apps.api.fastapi.cancellation import cancel_operation, execute_operation
 from apps.api.fastapi.execution_runtime import (
@@ -67,6 +67,7 @@ from apps.api.fastapi.auth import (
     require_principal,
     resolve_principal,
     set_session_cookie,
+    sign_in_methods,
     token_digest,
 )
 from apps.api.fastapi.device_store import LOCAL_ORIGINS, agent_header
@@ -455,8 +456,10 @@ async def device_cleanup():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if os.getenv("AGENT_REQUIRE_AUTH") == "1" and not configured_tokens():
-        raise RuntimeError("Configure AGENT_USER_TOKENS or AGENT_API_TOKEN before startup.")
+    if os.getenv("AGENT_REQUIRE_AUTH") == "1" and not sign_in_methods():
+        raise RuntimeError(
+            "Configure AGENT_USER_TOKENS, AGENT_API_TOKEN or AGENT_OIDC_ENABLED before startup."
+        )
     app.state.store = store
     app.state.runtime = _active_runtime()
     app.state.runtime_manager = runtime_manager
@@ -504,6 +507,12 @@ if runtime_capabilities()["allow_local_runtime"]:
             require_access=lambda req: require_principal(req, store),
         )
     )
+
+
+if oidc_settings := oidc.load_settings():
+    if store is None and default_state_path() is None:
+        raise RuntimeError("OIDC sign-in needs a durable store. Set AGENT_STATE_PATH to a file.")
+    oidc.install(app, oidc_settings, lambda: store)
 
 
 def configure_direct_store(path: str | Path | None = ...) -> SqliteRuns | None:
@@ -610,6 +619,7 @@ async def default_mode(request: Request):
         "auth_required": principal.auth_required,
         "authenticated": principal.authenticated,
         "user": principal.user,
+        "sign_in_methods": sign_in_methods(),
         "execution_mode": runtime_manager.mode,
         "deployment_profile": caps["profile"],
         "recovery_enabled": bool(isinstance(store, PostgresRuns) and store.recovery),

@@ -912,14 +912,16 @@ class SqliteRuns:
                     token_hash TEXT PRIMARY KEY,
                     owner TEXT NOT NULL,
                     username TEXT NOT NULL,
-                    created_at REAL NOT NULL
+                    created_at REAL NOT NULL,
+                    expires_at REAL
                 );
                 """
             )
-            try:
-                self.conn.execute("ALTER TABLE session_meta ADD COLUMN forked_from TEXT")
-            except sqlite3.OperationalError:
-                pass
+            for column in ("session_meta ADD COLUMN forked_from TEXT", "user_sessions ADD COLUMN expires_at REAL"):
+                try:
+                    self.conn.execute(f"ALTER TABLE {column}")
+                except sqlite3.OperationalError:
+                    pass
 
     async def setup(self, active_ids: set[UUID] | None = None) -> int:
         return await asyncio.to_thread(self.recover_interrupted, active_ids or set())
@@ -1464,24 +1466,33 @@ class SqliteRuns:
     async def overview_rows(self, owner: str) -> OverviewRows:
         return await asyncio.to_thread(self._overview_sync, owner)
 
-    def _create_user_session_sync(self, token_hash: str, owner: str, username: str) -> None:
+    def _create_user_session_sync(
+        self, token_hash: str, owner: str, username: str, expires_at: float | None
+    ) -> None:
+        now = time.time()
         with self.lock, self.conn:
+            self.conn.execute("DELETE FROM user_sessions WHERE expires_at <= ?", (now,))
             self.conn.execute(
                 """
-                INSERT OR REPLACE INTO user_sessions (token_hash, owner, username, created_at)
-                VALUES (?, ?, ?, ?)
+                INSERT OR REPLACE INTO user_sessions (token_hash, owner, username, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (token_hash, owner, username, time.time()),
+                (token_hash, owner, username, now, expires_at),
             )
 
-    async def create_user_session(self, token_hash: str, owner: str, username: str) -> None:
-        await asyncio.to_thread(self._create_user_session_sync, token_hash, owner, username)
+    async def create_user_session(
+        self, token_hash: str, owner: str, username: str, expires_at: float | None = None
+    ) -> None:
+        await asyncio.to_thread(self._create_user_session_sync, token_hash, owner, username, expires_at)
 
     def _get_user_session_sync(self, token_hash: str) -> tuple[str, str] | None:
         with self.lock:
             row = self.conn.execute(
-                "SELECT owner, username FROM user_sessions WHERE token_hash = ?",
-                (token_hash,),
+                """
+                SELECT owner, username FROM user_sessions
+                WHERE token_hash = ? AND (expires_at IS NULL OR expires_at > ?)
+                """,
+                (token_hash, time.time()),
             ).fetchone()
         return (row[0], row[1]) if row else None
 
@@ -1606,9 +1617,13 @@ class PostgresRuns:
                     token_hash text PRIMARY KEY,
                     owner text NOT NULL,
                     username text NOT NULL,
-                    created_at timestamptz NOT NULL DEFAULT now()
+                    created_at timestamptz NOT NULL DEFAULT now(),
+                    expires_at timestamptz
                 )
                 """
+            )
+            await conn.execute(
+                "ALTER TABLE workbench.user_sessions ADD COLUMN IF NOT EXISTS expires_at timestamptz"
             )
             if self.recovery:
                 # Aegra 0.13.3 creates server-side run IDs and persists its run config.
@@ -2147,21 +2162,28 @@ class PostgresRuns:
             [(rid, start, payload) for rid, start, payload in span_rows],
         )
 
-    async def create_user_session(self, token_hash: str, owner: str, username: str) -> None:
+    async def create_user_session(
+        self, token_hash: str, owner: str, username: str, expires_at: float | None = None
+    ) -> None:
         async with self.pool.connection() as conn:
+            await conn.execute("DELETE FROM workbench.user_sessions WHERE expires_at <= now()")
             await conn.execute(
                 """
-                INSERT INTO workbench.user_sessions (token_hash, owner, username)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (token_hash) DO UPDATE SET owner = EXCLUDED.owner, username = EXCLUDED.username
+                INSERT INTO workbench.user_sessions (token_hash, owner, username, expires_at)
+                VALUES (%s, %s, %s, to_timestamp(%s))
+                ON CONFLICT (token_hash) DO UPDATE SET owner = EXCLUDED.owner,
+                    username = EXCLUDED.username, expires_at = EXCLUDED.expires_at
                 """,
-                (token_hash, owner, username),
+                (token_hash, owner, username, expires_at),
             )
 
     async def get_user_session(self, token_hash: str) -> tuple[str, str] | None:
         async with self.pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT owner, username FROM workbench.user_sessions WHERE token_hash = %s",
+                """
+                SELECT owner, username FROM workbench.user_sessions
+                WHERE token_hash = %s AND (expires_at IS NULL OR expires_at > now())
+                """,
                 (token_hash,),
             )
             row = await cur.fetchone()
