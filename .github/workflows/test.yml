@@ -47,3 +47,5 @@ jobs:
       - run: pnpm --version
       - run: pnpm install --frozen-lockfile --filter "@workbench/api-client..."
       - run: pnpm --filter @workbench/api-client test
+      - name: Test the Next.js API proxy
+        run: node --test apps/ui/next/proxy.test.mjs

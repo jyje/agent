@@ -328,6 +328,17 @@ def test_configured_user_tokens_enforce_authentication_and_grant_isolation(
             ).raise_for_status().json()
             assert login == {"authenticated": True, "user": "alice"}
 
+            # The cookie is Secure only when the browser reached the proxy over HTTPS
+            for proto, secure in (("https", True), ("http", False)):
+                headers = {"x-forwarded-proto": proto}
+                signed_in = await unauth.post(
+                    "/auth/session", headers=headers, json={"token": "token-alice-123"}
+                )
+                assert ("; Secure" in signed_in.headers["set-cookie"]) is secure
+                signed_out = await unauth.post("/auth/logout", headers=headers)
+                assert ("; Secure" in signed_out.headers["set-cookie"]) is secure
+            unauth.cookies.clear()
+
             alice_run = (
                 await alice.post(
                     "/runs",
