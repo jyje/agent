@@ -45,7 +45,7 @@ export function ModelPicker({ ui, api, t, disabled, show, kind }: Controls & {ki
   return <div className="model-picker">
     <Popover.Root open={open} onOpenChange={v => { setSearch(""); setOpen(v); }}>
       <Popover.Trigger asChild>
-        <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={t.choose}
+        <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`${label} · ${t.choose}`}
           title={selected.provider === "none" ? label : `${label} · ${modeText(inference(ui, kind), t)}`}>
           <Mark id={providerMark(selected)} /><span>{label}</span><ChevronDown />
         </Button>

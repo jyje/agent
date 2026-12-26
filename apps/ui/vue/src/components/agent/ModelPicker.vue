@@ -20,7 +20,7 @@ const icon = (m: Model) => m.provider === "none" ? CircleOff : m.provider === "s
   <div class="model-picker">
     <PopoverRoot :open="open" @update:open="v => { query = ''; open = v }">
       <PopoverTrigger as-child>
-        <Button type="button" variant="outline" size="sm" :disabled="disabled" :aria-label="t.choose"
+        <Button type="button" variant="outline" size="sm" :disabled="disabled" :aria-label="`${label(ui.model)} · ${t.choose}`"
           :title="ui.model.provider === 'none' ? label(ui.model) : `${label(ui.model)} · ${modeText(inference(ui, kind), t)}`">
           <component v-if="icon(ui.model)" :is="icon(ui.model)" /><i v-else class="provider-mark" :data-provider="providerMark(ui.model)" />
           <span>{{ label(ui.model) }}</span><ChevronDown />

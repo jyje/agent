@@ -114,7 +114,7 @@ const locale = computed(() => props.ui.locale);
     <p v-if="error" role="alert">{{ error }}</p>
 
     <div class="obs-body">
-      <div class="obs-grid" role="tabpanel">
+      <div class="obs-grid" role="tabpanel" tabindex="0">
         <table v-if="tab === 'sessions'">
           <thead><tr>
             <th>{{ t.session }}</th><th>{{ t.started }}</th><th>{{ t.status }}</th><th class="num">{{ t.traces }}</th>

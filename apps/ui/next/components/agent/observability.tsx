@@ -116,7 +116,7 @@ export function Observability({ ui, api, t, focus, onOpen }:
     {error && <p role="alert">{error}</p>}
 
     <div className="obs-body">
-      <div className="obs-grid" role="tabpanel">
+      <div className="obs-grid" role="tabpanel" tabIndex={0}>
         {tab === "sessions" && <table>
           <thead><tr>
             <th>{t.session}</th><th>{t.started}</th><th>{t.status}</th><th className="num">{t.traces}</th>

@@ -1337,3 +1337,6 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
 @media (pointer: coarse) {
   .workbench :is(.workbench-rail, .workbench-top) button { min-height: 44px; min-width: 44px; }
 }
+.obs-grid:focus-visible { outline: 2px solid var(--color-ring); outline-offset: -2px; }
+.workbench-gallery [role="tab"][data-state="inactive"] { color: var(--color-muted-foreground); }
+.workbench-gallery [role="tablist"] { flex-wrap: wrap; height: auto; max-width: 100%; }
