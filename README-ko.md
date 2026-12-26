@@ -342,7 +342,7 @@ uv run --group sidecar python -m scripts.check_desktop sidecar
 uv run --group sidecar python -m scripts.check_desktop install
 ```
 
-데스크톱 워크플로우는 앱 관련 파일을 바꾼 푸시와 PR에서 macOS ARM64를 빌드합니다. GitHub 러너나, self-hosted 러너로 등록한 Mac(라벨 `agent-mac`, `CI_MAC_RUNNER=self`)을 씁니다. Windows x64는 수동 실행에서 `windows`를 선택할 때만 빌드합니다. 설치 파일은 14일간 보관합니다. 두 환경 모두 [GitHub Actions](https://github.com/jyje/agent/actions/runs/50560387804)에서 빌드·설치·실행 검사를 통과했습니다. 설치 파일 서명과 공증은 남아 있습니다. [Desktop 워크플로우](.github/workflows/desktop.yml)
+Next.js가 기본 웹이고 Vue·Tauri가 기본 설치형 앱입니다. CI는 GitHub 표준 호스팅 러너와 공식 `actions/*` 액션을 사용합니다. 공개 저장소의 표준 러너 실행 시간은 무료이며 저장량은 [GitHub 과금 기준](https://docs.github.com/en/actions/concepts/billing-and-usage)을 따릅니다. 앱 변경은 macOS ARM64에서 검사하고 수동 실행에서 `windows`를 선택하면 Windows x64도 검사합니다. 설치 파일은 14일간 보관합니다. 두 환경 모두 [GitHub Actions](https://github.com/jyje/agent/actions/runs/50560387804)에서 빌드·설치·실행 검사를 통과했습니다. 설치 파일 서명과 공증은 남아 있습니다. [Desktop 워크플로우](.github/workflows/desktop.yml)
 
 Tauri는 Vue 웹과 동일한 shadcn-vue AI Elements를 포함한 Vue + Vite 빌드 `apps/ui/vue/dist`를 번들링합니다. 앱이 시작되면 Vue가 Rust의 `local_api`를 호출합니다. 이 명령은 내장 FastAPI 사이드카를 띄우고 루프백 포트와 실행별 토큰을 반환합니다. Vue 웹은 `/api`를 통해 공용 API에 연결됩니다. [Tauri Vite 연동](https://v2.tauri.app/start/frontend/vite/)
 

@@ -1,10 +1,5 @@
 name: Desktop
 
-# macOS builds on a GitHub-hosted runner, or on a Mac registered as a self-hosted runner labelled
-# "agent-mac". Set the CI_MAC_RUNNER repository variable to "self" or "github" (the default), or pick
-# one when starting a run by hand. Pull requests from Dependabot and forks are skipped while the
-# self-hosted Mac is selected, so that their code never runs on it. Windows needs a GitHub-hosted
-# runner and builds only when a run is started by hand with "windows" checked.
 on:
   workflow_dispatch:
     inputs:
@@ -12,11 +7,6 @@ on:
         description: Also build the Windows installer on a GitHub-hosted runner.
         type: boolean
         default: false
-      mac_runner:
-        description: Where to build macOS. "default" follows the CI_MAC_RUNNER variable.
-        type: choice
-        options: [default, self, github]
-        default: default
   push:
     branches: [main]
     paths: &paths
@@ -46,12 +36,7 @@ concurrency:
 jobs:
   macos:
     name: macOS ARM64
-    if: >-
-      ((inputs.mac_runner != 'default' && inputs.mac_runner) || vars.CI_MAC_RUNNER) != 'self'
-      || (github.event.pull_request.user.login != 'dependabot[bot]' && !github.event.pull_request.head.repo.fork)
-    runs-on: >-
-      ${{ ((inputs.mac_runner != 'default' && inputs.mac_runner) || vars.CI_MAC_RUNNER) == 'self'
-      && 'agent-mac' || 'macos-latest' }}
+    runs-on: macos-latest
     timeout-minutes: 45
     env:
       UV_PYTHON: "3.13"
@@ -62,19 +47,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          # A self-hosted runner keeps its own caches between runs.
-          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
-      - uses: astral-sh/setup-uv@v7
+          package-manager-cache: false
+      - run: npm install --global corepack@0.37.0
+      - run: corepack enable pnpm
+      - run: pnpm --version
+      - uses: actions/setup-python@v6
         with:
-          enable-cache: ${{ runner.environment == 'github-hosted' }}
-      - uses: Swatinem/rust-cache@v2
-        if: runner.environment == 'github-hosted'
-        with:
-          workspaces: apps/ui/tauri/src-tauri
+          python-version: "3.13"
+      - run: python -m pip install uv==0.12.1
       - run: pnpm install --frozen-lockfile
       - name: Build the sidecar
         run: uv run --locked --group sidecar python -m scripts.build_sidecar
