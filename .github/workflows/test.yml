@@ -3,6 +3,7 @@ name: Test
 # Jobs run on a GitHub-hosted runner or on the in-cluster ARC runner (ARM64). Set the CI_RUNNER
 # repository variable to "arc" or "github" (the default), or pick one when starting a run by hand.
 # Pull requests from Dependabot and forks always stay on GitHub-hosted runners.
+# The ARC runner skips the GitHub cache, because restoring it from the cluster can stall a job.
 on:
   workflow_dispatch:
     inputs:
@@ -38,7 +39,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
+          enable-cache: ${{ runner.environment == 'github-hosted' }}
       - run: uv run --locked pytest
 
   client:
@@ -53,6 +54,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile --filter "@workbench/api-client..."
       - run: pnpm --filter @workbench/api-client test
