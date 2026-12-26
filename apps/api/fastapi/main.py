@@ -455,6 +455,8 @@ async def device_cleanup():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if os.getenv("AGENT_REQUIRE_AUTH") == "1" and not configured_tokens():
+        raise RuntimeError("Configure AGENT_USER_TOKENS or AGENT_API_TOKEN before startup.")
     app.state.store = store
     app.state.runtime = _active_runtime()
     app.state.runtime_manager = runtime_manager

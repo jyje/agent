@@ -246,6 +246,10 @@ uv run python -m scripts.check_aegra_dependencies
 
 네 경우 모두 `Last-Event-ID: 2` 이후 FastAPI SSE revision `3`, `4`를 재생했고, 중복 승인 요청은 HTTP `409`로 거절됐습니다. Aegra 스레드에는 최초 승인 대기 실행과 재개 실행 1건만 있었습니다. Aegra 중단 후 worker 재시도에서도 같은 재개 실행 ID를 사용했습니다. 재연결 검증 대상은 PostgreSQL을 사용하는 제품 SSE입니다.
 
+## 운영 배포
+
+[Next.js, FastAPI, Aegra 릴리스와 클러스터 배포 가이드](docs/production-ko.md)
+
 ## kind에서 Helm 검증
 
 [Helm 차트](charts/agent/)는 FastAPI 2개와 Aegra 2개를 배포합니다. PostgreSQL은 실행 상태, SSE 이벤트, 체크포인트를 공유하고 Redis는 워커 큐를 담당합니다. PostgreSQL과 Redis는 각각 PVC 하나를 사용합니다. [kind 설정](charts/agent/values-kind.yaml)은 로컬 이미지 전용(`imagePullPolicy: Never`)이며 워커 임대 시간은 9초입니다.

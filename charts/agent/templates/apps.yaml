@@ -1,4 +1,11 @@
-{{- range $component, $port := dict "api" 8000 "aegra" 2026 }}
+{{- $ports := dict "api" 8000 "aegra" 2026 }}
+{{- if .Values.web.enabled }}{{ $_ := set $ports "web" 3000 }}{{ end }}
+{{- if and .Values.production (or .Values.local.enabled (not .Values.api.envSecret) (not .Values.web.enabled)) }}
+{{- fail "Production requires external stores, api.envSecret and web.enabled" }}
+{{- end }}
+{{- range $component, $port := $ports }}
+{{- $web := eq $component "web" }}
+{{- $health := ternary "/" "/health" $web }}
 {{- $selector := include "agent.selector" (dict "root" $ "component" $component) }}
 {{- $config := index $.Values $component }}
 {{- $name := printf "%s-%s" $.Release.Name $component }}
@@ -28,12 +35,15 @@ spec:
     metadata:
       labels: {{ $selector | nindent 8 }}
     spec:
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 45
       securityContext:
         runAsNonRoot: true
-        runAsUser: 10001
+        runAsUser: {{ ternary 1000 10001 $web }}
         seccompProfile: {type: RuntimeDefault}
       topologySpreadConstraints:
         - maxSkew: 1
@@ -41,11 +51,12 @@ spec:
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels: {{ $selector | nindent 14 }}
+      {{- if not $web }}
       initContainers:
         - name: prepare
           image: {{ $config.image | quote }}
           imagePullPolicy: {{ $.Values.imagePullPolicy }}
-          securityContext: &security
+          securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: ["ALL"]}
           command: ["python", "-c"]
@@ -90,14 +101,21 @@ spec:
               else:
                   raise SystemExit("Aegra did not become ready")
           {{- end }}
+      {{- end }}
       containers:
         - name: {{ $component }}
           image: {{ $config.image | quote }}
           imagePullPolicy: {{ $.Values.imagePullPolicy }}
-          securityContext: *security
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
           resources: {{ $config.resources | toYaml | nindent 12 }}
           ports:
             - {name: http, containerPort: {{ $port }}}
+          {{- if $web }}
+          env:
+            - {name: AGENT_API_URL, value: "http://{{ $.Release.Name }}-api:8000"}
+          {{- else }}
           {{- with $config.envSecret }}
           envFrom:
             - secretRef:
@@ -121,6 +139,9 @@ spec:
             {{- end }}
           {{- else }}
           env:
+            {{- if $.Values.production }}
+            - {name: AGENT_REQUIRE_AUTH, value: "1"}
+            {{- end }}
             - {name: AGENT_EXECUTION_MODE, value: remote}
             - {name: AGENT_AEGRA_RECOVERY, value: "1"}
             - {name: AEGRA_URL, value: "http://{{ $.Release.Name }}-aegra:2026"}
@@ -132,12 +153,13 @@ spec:
           {{- else }}
             - {name: LLM_PROVIDER, value: {{ $.Values.provider | quote }}}
           {{- end }}
+          {{- end }}
           startupProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: {{ $health }}, port: http}
             periodSeconds: 2
             failureThreshold: 60
           readinessProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: {{ $health }}, port: http}
             periodSeconds: 3
             timeoutSeconds: 2
           livenessProbe:

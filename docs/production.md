@@ -1,0 +1,14 @@
+# Production release
+
+Next.js serves the web UI and proxies /api to FastAPI. Vue is the Tauri client. The Images workflow builds Linux ARM64 images on standard GitHub runners. Main publishes three commit tags to GHCR, then packages the chart with those tags and verifies a byte-for-byte pull. Use the exact version from the job summary. PRs build without publishing.
+
+```sh
+helm pull oci://ghcr.io/jyje/charts/agent --version "$VERSION" --untar
+helm template agent ./agent -f ./agent/values-production.yaml --namespace agent
+```
+
+1. Confirm the chart and each image can be pulled by the deployment identity. Package visibility is independent of repository visibility. For private packages authenticate Helm and configure imagePullSecrets in the namespace. Schedule on ARM64 nodes.
+2. Use values-production.yaml. Provision agent-ha-connections with DATABASE_URL and REDIS_URL pointing at HA writer endpoints, and agent-auth with AGENT_USER_TOKENS (per-user tokens). Use a secret manager. Empty authentication blocks API startup. Development defaults use local data stores and fake inference.
+3. Require a NetworkPolicy-capable CNI. Allow TLS ingress only to agent-web port 3000 with SSE buffering disabled and a long read timeout. Confirm unrelated Pods cannot reach agent-api or agent-aegra. Aegra trusts the API. Keep the namespace isolated. Configure external Langfuse and persistent OTel queues as described in [HA testing](kind-ha.md).
+4. In jyje/cluster open a tracking issue, vendor only the packaged chart in a PR, then after review submit a separate Argo CD Application PR with the production values. Check Synced, Healthy, Ready and actual image tags. Verify anonymous denial, authenticated chat, workflow approval, resume and SSE reconnect after a Pod replacement.
+5. On failure revert the Application revision and values to the last verified version after checking database migration compatibility. Keep the issue open until rollout and smoke evidence are recorded.

@@ -5,6 +5,7 @@ import json
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 
 from apps.api.fastapi import main, observability, session_model
 from apps.api.fastapi.main import app
@@ -722,3 +723,16 @@ def test_legacy_orbit_data_dir_and_cookie_migrate_cleanly(tmp_path):
     assert (target / "providers.json").read_text() == '{"providers": []}'
     assert (target / "auth" / "codex" / "auth.json").read_text() == '{"ok": true}'
     assert not legacy.exists()
+
+
+def test_production_requires_nonempty_auth(monkeypatch):
+    monkeypatch.setenv("AGENT_REQUIRE_AUTH", "1")
+    monkeypatch.setenv("AGENT_USER_TOKENS", "{}")
+    monkeypatch.delenv("AGENT_API_TOKEN", raising=False)
+
+    async def startup():
+        async with main.lifespan(app):
+            pytest.fail("Unexpected anonymous startup")
+
+    with pytest.raises(RuntimeError, match="AGENT_USER_TOKENS"):
+        asyncio.run(startup())

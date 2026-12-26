@@ -50,3 +50,12 @@ otel:
   queueSize: 10000
   resources:
     requests: {cpu: 100m, memory: 128Mi}
+
+production: false
+imagePullSecrets: []
+web:
+  enabled: true
+  replicas: 2
+  image: agent-workbench-next:local
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}

@@ -246,6 +246,10 @@ Use `--service postgres` to verify a saved approval checkpoint across a PostgreS
 
 All four cases replayed FastAPI SSE revisions `3` and `4` after `Last-Event-ID: 2` and rejected another approval with HTTP `409`. Each Aegra thread contained the initial interrupted run and a single resume run. The worker retry after the Aegra stop reused that resume run ID. The replay check covers the PostgreSQL-backed product SSE stream.
 
+## Production
+
+[Release and cluster rollout guide](docs/production.md) for Next.js, FastAPI and Aegra.
+
 ## Helm on kind
 
 The [Helm chart](charts/agent/) deploys two FastAPI Pods and two Aegra Pods. They share PostgreSQL for runs, SSE events and checkpoints, and Redis for the worker queue. Each datastore has a PVC. The [kind values](charts/agent/values-kind.yaml) use local images only (`imagePullPolicy: Never`) and a nine-second worker lease.
