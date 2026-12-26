@@ -2,6 +2,10 @@
 
 [English](roadmap.md) / [한국어](roadmap-ko.md) / [Home](../README.md)
 
+## Long-term security work
+
+[Issue #4](https://github.com/jyje/agent/issues/4) tracks the Zod advisory across Next.js and Vue/Tauri. A2UI currently depends on Zod 3. Keep the alerts open, review input limits and verify schema handling and replay before adopting a patched version.
+
 ## Where code belongs
 
 | Area | Responsibility | Verification |

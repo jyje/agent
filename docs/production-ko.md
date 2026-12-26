@@ -1,5 +1,7 @@
 # 운영 배포
 
+배포 전 [장기 보안 이슈 #4](https://github.com/jyje/agent/issues/4)에서 Zod 경고와 A2UI 입력 제한을 검토하고 남은 위험을 기록합니다.
+
 웹은 Next.js가 /api 요청을 FastAPI로 전달하며 Tauri 앱은 Vue를 사용합니다. Images 워크플로우는 GitHub 표준 러너에서 Linux ARM64 이미지를 빌드합니다. main에서는 세 이미지의 커밋 태그로 차트를 패키징하고 GHCR에 올린 뒤 다시 받아 원본과 비교합니다. PR에서는 게시하지 않습니다. 작업 요약에 나온 버전을 지정합니다.
 
 ```sh

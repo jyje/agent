@@ -1,5 +1,7 @@
 # Production release
 
+Before rollout, review the Zod advisory and A2UI input limits in [long-term issue #4](https://github.com/jyje/agent/issues/4) and record residual risk.
+
 Next.js serves the web UI and proxies /api to FastAPI. Vue is the Tauri client. The Images workflow builds Linux ARM64 images on standard GitHub runners. Main publishes three commit tags to GHCR, then packages the chart with those tags and verifies a byte-for-byte pull. Use the exact version from the job summary. PRs build without publishing.
 
 ```sh

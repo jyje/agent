@@ -2,6 +2,10 @@
 
 [English](roadmap.md) / [한국어](roadmap-ko.md) / [홈](../README-ko.md)
 
+## 장기 보안 과제
+
+[이슈 #4](https://github.com/jyje/agent/issues/4)에서 Next.js와 Vue/Tauri의 Zod 보안 경고를 추적합니다. 현재 A2UI는 Zod 3에 의존합니다. 경고를 열린 상태로 유지하고 입력 크기 제한을 검토한 뒤 패치 버전에서 스키마 처리와 리플레이를 검증합니다.
+
 ## 코드 배치 기준
 
 | 경로 | 역할 | 검증 |
