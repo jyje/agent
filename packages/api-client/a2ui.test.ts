@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NodeResolver, peekValue } from "@a2ui/web_core";
-import { createA2uiSession, type A2uiAction, type A2uiMessage } from "./a2ui";
+import { A2UI_ERROR_LIMIT, A2UI_MESSAGE_LIMIT, createA2uiSession, type A2uiAction, type A2uiMessage } from "./a2ui";
 import { a2uiMessages, a2uiPlayback, a2uiTurns } from "./a2ui-gallery";
 import { chatPlayback, createGalleryPlayback } from "./gallery-playback";
 import type { createClient, Run } from "./index";
@@ -115,6 +115,17 @@ test("a rejected message is reported and a replaced surface starts over", () => 
   assert.equal(session.surfaces().length, 1);
   assert.notEqual(session.surfaces()[0].key, key);
   assert.equal(session.surfaces()[0].surface.dataModel.get("/greeting"), undefined);
+  session.dispose();
+});
+
+test("an oversized message is not checked and a long report is cut", () => {
+  const session = createA2uiSession(() => {});
+  const components = (count: number) => ({ version: "1.0" as const, updateComponents: { surfaceId: "welcome", components: Array(count).fill(1) } });
+  session.apply([shown[0], components(A2UI_MESSAGE_LIMIT), components(1000), ...shown.slice(1)]);
+  assert.equal(session.errors.length, 2);
+  assert.equal(session.errors[0], `Message is longer than ${A2UI_MESSAGE_LIMIT} characters.`);
+  assert.equal(session.errors[1].length, A2UI_ERROR_LIMIT);
+  assert.equal(session.surfaces()[0].surface.dataModel.get("/greeting"), "");
   session.dispose();
 });
 

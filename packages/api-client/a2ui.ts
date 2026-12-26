@@ -4,6 +4,12 @@ import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
 export type A2uiMessage = { version: "1.0" } & Record<string, unknown>;
 export type A2uiAction = { name: string; surfaceId: string; sourceComponentId: string; timestamp: string; context: Record<string, unknown> };
 
+// The validator reports every bad array element, so checking a large message takes far more memory than
+// the message itself (GHSA-mrhx-c7xc-m3w5). A surface that an agent draws is a few kilobytes.
+export const A2UI_MESSAGE_LIMIT = 100_000;
+// Keeps one report short enough to show.
+export const A2UI_ERROR_LIMIT = 500;
+
 // Holds the surfaces that A2UI messages describe. A renderer draws `surfaces()` and listens for `onChange`.
 // Messages only ever grow during a replay, so a longer list is applied as a delta. Anything else rebuilds
 // the surfaces from scratch, which is what stepping back to an earlier scenario needs.
@@ -43,8 +49,14 @@ export function createA2uiSession(onAction: (action: A2uiAction) => void) {
         errors = [];
         generation += 1;
       }
-      const failed = processor.processMessagesWithErrors(messages.slice(applied.length));
-      errors = [...errors, ...failed.map(item => "error" in item ? item.error.message : JSON.stringify(item))];
+      const fresh = messages.slice(applied.length);
+      const checked = fresh.filter((_, index) => next[applied.length + index].length <= A2UI_MESSAGE_LIMIT);
+      const failed = processor.processMessagesWithErrors(checked);
+      errors = [
+        ...errors,
+        ...Array<string>(fresh.length - checked.length).fill(`Message is longer than ${A2UI_MESSAGE_LIMIT} characters.`),
+        ...failed.map(item => ("error" in item ? item.error.message : JSON.stringify(item)).slice(0, A2UI_ERROR_LIMIT)),
+      ];
       applied = next;
       listeners.forEach(listener => listener());
     },
