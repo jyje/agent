@@ -276,9 +276,9 @@ export const plannedWorkflowScenarioId = "pipeline.dag.execute-plan";
 export const workflowScenarios = [
   { id: "pipeline.dag.parallel", title: "Parallel execution", summary: "Extraction and validation run at the same time." },
   { id: "pipeline.dag.approval", title: "Artifact and approval", summary: "The draft artifact reaches the review gate after both tasks finish." },
+  { id: "pipeline.dag.node-inspection", title: "Inspect node details", summary: "Select Human review to inspect its status, execution log, and draft artifact." },
   { id: "pipeline.dag.approved", title: "Approved branch", summary: "Approval publishes the result and skips the rejection branch." },
   { id: "pipeline.dag.rejected", title: "Rejected branch", summary: "Rejection closes the workflow and skips publishing." },
-  { id: "pipeline.dag.node-inspection", title: "Inspect node details", summary: "Select Human review to inspect its status, execution log, and draft artifact." },
   { id: plannedWorkflowScenarioId, title: "Execute a workflow plan", summary: "Count words and format the normalized text in parallel, then combine their outputs." },
 ] as const;
 

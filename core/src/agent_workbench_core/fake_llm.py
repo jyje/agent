@@ -42,7 +42,7 @@ WELCOME_FORM = [
 ]
 
 # The catalog has no Chart, so a strict check rejects this surface before anything is shown.
-CHART_SURFACE = [{"id": "root", "component": "Chart", "title": "Builds last week"}]
+CHART_SURFACE = [{"id": "root", "component": "Chart", "title": "First week"}]
 
 A2UI_RULES = (
     FakeRule(r"^Ask the new teammate for their name\.$", tool="render_surface", arguments=json.dumps({
@@ -55,8 +55,8 @@ A2UI_RULES = (
                  "surface_id": "{1}",
                  "values": {"/teammate/name": "{2}", "/greeting": "Welcome aboard, {2}!"},
              })),
-    FakeRule(r"^Show a chart of last week's builds\.$", tool="render_surface", arguments=json.dumps({
-        "surface_id": "builds", "components": CHART_SURFACE,
+    FakeRule(r"^Show a chart of Ada's first week\.$", tool="render_surface", arguments=json.dumps({
+        "surface_id": "week", "components": CHART_SURFACE,
     })),
     FakeRule(r'^\[(?:\{"version": "1\.0", "deleteSurface": \{[^}]*\}\}, )?'
              r'\{"version": "1\.0", "createSurface": \{"surfaceId": "(\w+)"',
@@ -162,12 +162,26 @@ class FakeLLM(BaseChatModel):
                 "2. Draft clearer local and LAN setup steps.\n"
                 "3. Verify the changes from a second device."
             ))
+        title = next((message.text.partition(": ")[2] for message in reversed(messages[:-1])
+                      if message.type == "human" and message.text.lower().startswith("remember this document title: ")), "")
+        if latest.type == "human" and title and latest.text == "Think through what is left in the deployment guide and summarize it.":
+            return AIMessage(
+                content=(
+                    f"Here is what is left for **{title}**:\n\n"
+                    "- **Now**: finish the draft updates.\n"
+                    "- **Next**: check the rollout links against the new draft.\n"
+                    "- **Last**: check the changes from a second device."
+                ),
+                additional_kwargs={"reasoning_content": (
+                    "1. The review is complete, and the draft updates are in progress.\n"
+                    "2. The link check now depends on the draft, so it cannot start yet.\n"
+                    "3. The final check waits for both of them."
+                )},
+            )
         if latest.type == "human" and latest.text in (
             "Create a to-do list for the document we discussed.",
             "Mark the first task in that list complete and start the second.",
         ) and "write_todos" in self.bound_tools:
-            title = next((message.text.partition(": ")[2] for message in reversed(messages[:-1])
-                          if message.type == "human" and message.text.lower().startswith("remember this document title: ")), "")
             if not title:
                 return AIMessage(content="Please provide a document title first.")
             if latest.text.startswith("Mark"):

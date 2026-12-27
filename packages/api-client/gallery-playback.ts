@@ -18,7 +18,7 @@ export const galleryTurns: readonly Scenario[] = [
   { id: "chat.dependencies", title: "Map task dependencies", prompt: "Review the task dependencies for the deployment guide.", dependencies: diamond },
   { id: "chat.progress", title: "Update task progress", prompt: "Mark the first task in that list complete and start the second.",
     dependencies: [...diamond, [1, 2]] },
-  { id: "chat.reasoning", title: "Stream reasoning", prompt: "Think through the streaming rollout tradeoffs and summarize." },
+  { id: "chat.reasoning", title: "Stream reasoning", prompt: "Think through what is left in the deployment guide and summarize it." },
 ];
 
 export const chatSources = [
@@ -46,7 +46,12 @@ export function galleryState(run?: Run, plan = run) {
 export type GalleryPlaybackState = {
   index: number;
   playing: boolean;
+  // The conversation up to the selected scenario.
   items: Run[];
+  // The last item, when it belongs to the selected scenario.
+  current?: Run;
+  // Changes when the user moves to another place, so the conversation opens there instead of scrolling on.
+  seek?: number;
   error: string;
   scenarios: readonly Scenario[];
   recordings: GalleryRecording[];
@@ -117,6 +122,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
   let index = initial !== undefined && scenarios[initial] ? initial : saved?.index ?? 0;
   let cursor = saved?.index === index ? saved.cursor : -1;
   let playing = false;
+  let seek = 0;
   let stopAt = turns.length - 1;
   let error = "";
   let recording: GalleryPlaybackState["recording"] = saved ? "saved" : "empty";
@@ -138,14 +144,13 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
   }
 
   function render() {
-    if (cursor === -1 && !playing) {
-      publish({ index, playing, items: [], error, recording, scenarios, recordings: archive.list().filter(item => item.id !== turns[0].id) });
-      return;
-    }
     const previous = turns.slice(0, index).map(turn => turn.frames.at(-1))
       .filter((run): run is Run => run?.status === "completed");
-    const current = turns[index].frames[cursor];
-    publish({ index, playing, items: current ? [...previous, current] : previous, error, recording, scenarios, recordings: archive.list().filter(item => item.id !== turns[0].id) });
+    // A selected scenario that is not playing yet shows its recorded reply, like following a link into the conversation.
+    const recorded = turns[index].frames.at(-1);
+    const current = turns[index].frames[cursor]
+      ?? (!playing && recorded?.status === "completed" ? recorded : undefined);
+    publish({ index, playing, items: current ? [...previous, current] : previous, current, seek, error, recording, scenarios, recordings: archive.list().filter(item => item.id !== turns[0].id) });
   }
 
   function pause() {
@@ -266,6 +271,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
       return false;
     }
     generation += 1;
+    seek += 1;
     unsubscribe?.();
     unsubscribe = undefined;
     scenarios = saved ? saved.scenarios ?? legacy : current;
@@ -287,6 +293,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
       clearTimeout(timer);
       timer = undefined;
       playing = false;
+      seek += 1;
       index = next;
       if (push) navigate?.(index);
       cursor = -1;
@@ -314,4 +321,24 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
       unsubscribe?.();
     },
   };
+}
+
+// Holds a replay at one message, like following a link to it, until the reader takes over.
+// Images, videos and code above the message can load at any time, so each change of height moves it back.
+export function holdMessage(messageId: string, scroll: () => void) {
+  const viewport = document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`)
+    ?.closest('[data-slot="message-scroller-viewport"]');
+  if (!viewport?.firstElementChild) return () => {};
+  const reader = ["wheel", "touchstart", "pointerdown", "keydown"];
+  const scroller = viewport.parentElement ?? viewport;
+  const sizes = new ResizeObserver(scroll);
+  const release = () => {
+    sizes.disconnect();
+    for (const event of reader) scroller.removeEventListener(event, release);
+  };
+  for (const event of reader) scroller.addEventListener(event, release, { passive: true });
+  sizes.observe(viewport);
+  sizes.observe(viewport.firstElementChild);
+  scroll();
+  return release;
 }

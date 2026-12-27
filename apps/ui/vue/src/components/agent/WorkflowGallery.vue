@@ -3,10 +3,11 @@ import { computed, onMounted, onUnmounted, shallowRef, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { galleryState } from "@workbench/api-client/gallery-playback";
 import { createClient } from "@workbench/api-client";
-import { createWorkflowGalleryPlayback, plannedWorkflowPreview, type WorkflowGalleryState } from "@workbench/api-client/workflow-gallery-playback";
+import { createWorkflowGalleryPlayback, plannedWorkflowPreview, reviewDecision, type WorkflowGalleryState } from "@workbench/api-client/workflow-gallery-playback";
 import { liveWorkflow, plannedWorkflowScenarioId, workflowScenarios, workflowSources, type WorkflowScenarioId } from "@workbench/design-tokens/workflow";
 import { downloadWorkflowTrace } from "@workbench/design-tokens/workflow-replay";
 import { Button } from "@/components/ui/button";
+import GalleryConversation from "./GalleryConversation.vue";
 import ScenarioDetails from "./ScenarioDetails.vue";
 import ScenarioControls from "./ScenarioControls.vue";
 import TodoArtifact from "./TodoArtifact.vue";
@@ -17,7 +18,7 @@ const emit = defineEmits<{ select: [index: number] }>();
 const t = useCopy();
 const initial = (id: WorkflowScenarioId) => workflowScenarios.findIndex(item => item.id === id);
 const plannedIndex = initial(plannedWorkflowScenarioId);
-const state = shallowRef<WorkflowGalleryState>({ index: props.id ? initial(props.id) : 0, playing: false, frames: [], recording: "empty", error: "", recordings: [] });
+const state = shallowRef<WorkflowGalleryState>({ index: props.id ? initial(props.id) : 0, playing: false, frames: [], items: [], seek: 0, recording: "empty", error: "", recordings: [] });
 const selected = computed(() => workflowScenarios[state.value.index]);
 const graph = computed(() => liveWorkflow(state.value.current ?? (state.value.index === plannedIndex ? plannedWorkflowPreview : { status: "running", workflow_nodes: { draft: "pending" } })));
 let playback: ReturnType<typeof createWorkflowGalleryPlayback> | undefined;
@@ -28,7 +29,7 @@ function client() {
     : Promise.resolve(createClient("/api"));
 }
 onMounted(() => {
-  playback = createWorkflowGalleryPlayback(props.id ? initial(props.id) : undefined, workflowScenarios.length, plannedIndex, client,
+  playback = createWorkflowGalleryPlayback(props.id ? initial(props.id) : undefined, workflowScenarios, client,
     value => { state.value = value; }, index => emit("select", index));
 });
 onUnmounted(() => playback?.close());
@@ -66,6 +67,14 @@ function download() {
         <p v-if="state.error" role="alert" class="text-sm text-destructive">{{ state.error }}</p>
       </div>
       <TodoArtifact :graph="graph" :title="t.workflowSteps" :run="state.current" />
+      <section aria-label="Conversation" class="h-80 min-w-0 border-t bg-background">
+        <GalleryConversation v-if="state.items.length" :state="state">
+          <template #footer="{ run }">
+            <p v-if="reviewDecision(run)" class="text-sm text-muted-foreground">{{ reviewDecision(run) }}</p>
+          </template>
+        </GalleryConversation>
+        <p v-else class="p-4 text-sm text-muted-foreground">{{ state.playing ? "Starting conversation…" : "The conversation appears here." }}</p>
+      </section>
       <ScenarioDetails :id="selected.id" :state="galleryState(state.current)" :sources="Object.values(workflowSources)" />
     </section>
   </div>

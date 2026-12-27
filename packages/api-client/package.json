@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node --import tsx --test personal.test.ts a2ui.test.ts embeds.test.ts"
+    "test": "node --import tsx --test personal.test.ts a2ui.test.ts embeds.test.ts workflow-gallery.test.ts"
   },
   "exports": {
     ".": "./index.ts",

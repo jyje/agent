@@ -30,8 +30,34 @@ export const plannedWorkflowPreview = {
   workflow_plan: plannedWorkflowExample.plan, workflow_tasks: plannedWorkflowExample.tasks,
 } as const;
 
+// Three runs tell one story: the first is approved, the second is rejected, and the last runs a prepared plan.
+// Approving and rejecting exclude each other, so they need separate runs.
+const prompts = [
+  "Review the   local deployment checklist.",
+  "Review the   LAN access checklist.",
+  "Count and format the local deployment checklist.",
+];
+export function reviewDecision(run: Run) {
+  if (run.workflow_execution) return;
+  return run.status === "rejected" ? "The reviewer rejected the draft."
+    : run.workflow_nodes?.publish === "done" ? "The reviewer approved the draft." : undefined;
+}
+
+type Step = { branch: number; part: "before-review" | "review" | "after-review" | "whole"; approve?: boolean };
+const steps: Record<string, Step> = {
+  "pipeline.dag.parallel": { branch: 0, part: "before-review" },
+  "pipeline.dag.approval": { branch: 0, part: "review" },
+  "pipeline.dag.node-inspection": { branch: 0, part: "review" },
+  "pipeline.dag.approved": { branch: 0, part: "after-review", approve: true },
+  "pipeline.dag.rejected": { branch: 1, part: "whole", approve: false },
+  "pipeline.dag.execute-plan": { branch: 2, part: "whole" },
+};
+// Recordings used to store a position in this order.
+const formerOrder = ["parallel", "approval", "approved", "rejected", "node-inspection", "execute-plan"].map(name => `pipeline.dag.${name}`);
+
 type Branch = { id: string; frames: Run[]; accepted: boolean };
-type SavedWorkflow = { step: number; cursor: number; branches: Branch[] };
+type SavedWorkflow = { scenario?: string; step?: number; cursor: number; branches: Branch[] };
+const savedScenario = (saved?: SavedWorkflow | null) => saved?.scenario ?? formerOrder[saved?.step ?? -1];
 const key = "workbench.gallery.live-workflow.v2";
 function restore() {
   try {
@@ -39,9 +65,7 @@ function restore() {
     if (current) return JSON.parse(current) as SavedWorkflow;
     const legacy = JSON.parse(localStorage.getItem("workbench.gallery.live-workflow.v1") ?? "null");
     if (!legacy) return null;
-    const ids = ["parallel", "approval", "approved", "rejected", "node-inspection"];
-    return { step: ids.indexOf(legacy.scenario?.split(".").at(-1)), cursor: Number(legacy.cursor),
-      branches: legacy.branches as Branch[] };
+    return { scenario: legacy.scenario, cursor: Number(legacy.cursor), branches: legacy.branches as Branch[] };
   } catch {
     return null;
   }
@@ -51,6 +75,9 @@ export type WorkflowGalleryState = {
   playing: boolean;
   frames: readonly Run[];
   current?: Run;
+  // The conversation up to the selected scenario, and a number that changes when the user moves elsewhere.
+  items: Run[];
+  seek: number;
   recording: "empty" | "saved" | "unavailable";
   error: string;
   recordings: GalleryRecording[];
@@ -58,8 +85,7 @@ export type WorkflowGalleryState = {
 
 export function createWorkflowGalleryPlayback(
   initial: number | undefined,
-  count: number,
-  plannedIndex: number,
+  scenarios: readonly { id: string }[],
   client: () => Promise<ReturnType<typeof createClient>>,
   publish: (state: WorkflowGalleryState) => void,
   navigate: (step: number) => void,
@@ -70,24 +96,36 @@ export function createWorkflowGalleryPlayback(
     index => state?.branches[index] ?? { id: newGalleryRunId(), frames: [], accepted: false },
   );
   let branches = restoreBranches(saved);
+  const count = scenarios.length;
+  const indexOf = (state?: SavedWorkflow | null) => scenarios.findIndex(({ id }) => id === savedScenario(state));
   let generation = 0;
-  let index = initial ?? (saved && saved.step >= 0 && saved.step < count ? saved.step : 0);
-  let cursor = saved?.step === index ? saved.cursor : -1;
+  let index = initial ?? Math.max(0, indexOf(saved));
+  let cursor = saved && indexOf(saved) === index ? saved.cursor : -1;
+  let seek = 0;
   let playing = false;
   let recording: WorkflowGalleryState["recording"] = branches.some(branch => branch.frames.length > 0) ? "saved" : "empty";
   let error = "";
-  const branchIndex = () => index === plannedIndex ? 2 : index === 3 ? 1 : 0;
-  function frames() {
-    const history = branches[branchIndex()].frames;
+  const stepAt = (position: number) => steps[scenarios[position].id];
+  const branchIndex = () => stepAt(index).branch;
+
+  function framesOf(position: number) {
+    const { branch, part } = stepAt(position);
+    const history = branches[branch].frames;
     const waiting = history.findIndex(frame => frame.status === "waiting");
-    switch (index) {
-      case 0: return waiting < 0 ? history : history.slice(0, waiting);
-      case 1:
-      case 4: return waiting < 0 ? [] : history.slice(waiting, waiting + 1);
-      case 2: return waiting < 0 ? [] : history.slice(waiting);
-      default: return history;
-    }
+    if (part === "whole") return history;
+    if (part === "before-review") return waiting < 0 ? history : history.slice(0, waiting);
+    if (waiting < 0) return [];
+    return part === "review" ? history.slice(waiting, waiting + 1) : history.slice(waiting);
   }
+  const frames = () => framesOf(index);
+
+  function recorded(position: number) {
+    const { branch, part } = stepAt(position);
+    if (part === "before-review") return branches[branch].frames.some(frame => frame.status === "waiting");
+    const last = framesOf(position).at(-1);
+    return part === "review" ? !!last : last?.status === "completed" || last?.status === "rejected";
+  }
+
   const subscriptions = new Map<number, () => void>();
   const connecting = new Set<number>();
   const deciding = new Set<number>();
@@ -97,10 +135,18 @@ export function createWorkflowGalleryPlayback(
 
   function render() {
     const currentFrames = frames();
-    publish({ index, playing, frames: currentFrames, current: currentFrames[cursor], recording, error, recordings: archive.list().filter(item => item.id !== branches[0].id) });
+    // The same run goes on from the previous scenario. A selected scenario that is not playing shows its recorded end.
+    const before = index > 0 && stepAt(index - 1).branch === branchIndex() ? framesOf(index - 1).at(-1) : undefined;
+    const current = currentFrames[cursor] ?? (!playing && recorded(index) ? currentFrames.at(-1) : undefined) ?? before;
+    const previous = branches.slice(0, branchIndex()).map(branch => branch.frames.at(-1))
+      .filter((run): run is Run => !!run && isTerminal(run.status));
+    publish({
+      index, playing, frames: currentFrames, current, items: current ? [...previous, current] : previous, seek,
+      recording, error, recordings: archive.list().filter(item => item.id !== branches[0].id),
+    });
   }
 
-  function snapshot(): SavedWorkflow { return { step: index, cursor, branches }; }
+  function snapshot(): SavedWorkflow { return { scenario: scenarios[index].id, cursor, branches }; }
 
   function save() {
     try {
@@ -136,7 +182,7 @@ export function createWorkflowGalleryPlayback(
       if (closed || session !== generation) return;
       const run = branch.accepted
         ? await api.read(branch.id)
-        : await api.create("pipeline", "Review the   local deployment checklist.", undefined, branch.id,
+        : await api.create("pipeline", prompts[branchNumber], undefined, branch.id,
             branchNumber === 2 ? { workflow_execution: plannedWorkflowExample } : undefined);
       if (closed || session !== generation) return;
       branch.accepted = true;
@@ -164,7 +210,7 @@ export function createWorkflowGalleryPlayback(
       if (closed || session !== generation) return;
       const { id } = branches[branchNumber];
       try {
-        await api.resume(id, branchNumber === 0);
+        await api.resume(id, stepAt(index).approve === true);
       } catch (reason) {
         if ((await api.read(id)).status === "waiting") throw reason;
       }
@@ -204,9 +250,9 @@ export function createWorkflowGalleryPlayback(
     }
     if (latest?.status === "failed" || latest?.status === "cancelled") {
       fail(latest.error ?? `Execution ended with status ${latest.status}.`);
-    } else if (latest && (isTerminal(latest.status) || (latest.status === "waiting" && [0, 1, 4].includes(index)))) {
+    } else if (latest && (isTerminal(latest.status) || (latest.status === "waiting" && stepAt(index).approve === undefined))) {
       complete();
-    } else if (latest?.status === "waiting" && (index === 2 || index === 3)) {
+    } else if (latest?.status === "waiting") {
       void connect(branchIndex());
       void decide(branchIndex());
     } else {
@@ -225,7 +271,10 @@ export function createWorkflowGalleryPlayback(
 
   function play(last = count - 1) {
     if (playing) return;
-    if (cursor >= 0 && cursor === frames().length - 1) cursor = -1;
+    // Earlier scenarios lead to this one, so any that never ran come first.
+    const missing = Array.from({ length: index }, (_, position) => position).find(position => !recorded(position));
+    if (missing !== undefined) position(missing);
+    else if (cursor >= 0 && cursor === frames().length - 1) cursor = -1;
     stopAt = last;
     playing = true;
     error = "";
@@ -236,6 +285,7 @@ export function createWorkflowGalleryPlayback(
   function select(next: number, autoplay = false, push = true) {
     if (next < 0 || next >= count || closed) return;
     pause();
+    seek += 1;
     position(next, push);
     if (autoplay) play(count - 1);
   }
@@ -252,12 +302,13 @@ export function createWorkflowGalleryPlayback(
       return false;
     }
     generation += 1;
+    seek += 1;
     for (const unsubscribe of subscriptions.values()) unsubscribe();
     subscriptions.clear();
     connecting.clear();
     deciding.clear();
     branches = restoreBranches(saved);
-    index = saved?.step ?? 0;
+    index = Math.max(0, indexOf(saved));
     cursor = saved?.cursor ?? -1;
     error = "";
     navigate(index);

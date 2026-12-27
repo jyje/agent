@@ -1,8 +1,9 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, Clock, FileText, ShieldCheck, Wrench } from "lucide-react";
 import { executedTasks, promptParts, workflowProgress, workflowApprovalText, type Run } from "@workbench/api-client";
+import { holdMessage, type GalleryPlaybackState } from "@workbench/api-client/gallery-playback";
 import { copy, type Copy } from "@workbench/design-tokens/locale";
 import { useCopy } from "./copy";
 import { Feedback, type Controls } from "./model-settings";
@@ -17,7 +18,7 @@ import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/componen
 import { Message, MessageContent } from "@/components/ui/message";
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent,
-  MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
+  MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport, useMessageScroller,
 } from "@/components/ui/message-scroller";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -138,22 +139,38 @@ export function ToolTrace({ tools, results }: { prefix?: string; tools: string[]
   );
 }
 
-export function RunConversation({ controls, items, busy, onDecide, showRunId = true }: {
+// Opens a replay at one message. Only the place that it opens at counts: pausing later must not move the reader.
+function ReplayPosition({ messageId }: { messageId?: string }) {
+  const { scrollToMessage } = useMessageScroller();
+  const played = useRef(false);
+  // Before the first paint, so the end of the conversation does not flash by.
+  useLayoutEffect(() => {
+    if (!messageId) played.current = true;
+    if (!messageId || played.current) return;
+    return holdMessage(messageId, () => scrollToMessage(messageId, { align: "start", scrollMargin: 48 }));
+  }, [messageId, scrollToMessage]);
+  return null;
+}
+
+export function RunConversation({ controls, items, busy, onDecide, showRunId = true, footer, replay }: {
   controls?: Controls;
   items: Run[];
   busy?: boolean;
   onDecide: (approved: boolean) => void;
   showRunId?: boolean;
+  footer?: (run: Run) => ReactNode;
+  // A Gallery replay. Each question moves to the top, and the conversation opens at the selected scenario's question.
+  replay?: Pick<GalleryPlaybackState, "current" | "playing" | "seek">;
 }) {
   const t = controls?.t ?? copy("en", "next");
   return (
-    <MessageScrollerProvider autoScroll>
+    <MessageScrollerProvider key={replay?.seek} autoScroll>
       <MessageScroller>
         <MessageScrollerViewport>
           <MessageScrollerContent aria-label="Conversation" className="mx-auto max-w-3xl gap-5 px-5 py-6 sm:px-8">
             {items.map(item => (
               <Fragment key={item.id}>
-                <MessageScrollerItem messageId={`${item.id}-user`}>
+                <MessageScrollerItem messageId={`${item.id}-user`} scrollAnchor={!!replay}>
                   <Message align="end"><MessageContent>
                     <Bubble align="end" variant="muted">
                       <BubbleContent className="whitespace-pre-wrap break-words">
@@ -195,6 +212,7 @@ export function RunConversation({ controls, items, busy, onDecide, showRunId = t
                         draft={workflowApprovalText(item)} busy={busy} blockApproval={!!controls?.ui.reconnect} onDecide={onDecide} />
                     )}
                     {controls && <Feedback run={item} controls={controls} />}
+                    {footer?.(item)}
                     {showRunId && !controls && (
                       <details className="text-xs text-muted-foreground">
                         <summary className="cursor-pointer">Run details</summary>
@@ -208,6 +226,7 @@ export function RunConversation({ controls, items, busy, onDecide, showRunId = t
           </MessageScrollerContent>
         </MessageScrollerViewport>
         <MessageScrollerButton />
+        {replay && <ReplayPosition messageId={!replay.playing && replay.current ? `${replay.current.id}-user` : undefined} />}
       </MessageScroller>
     </MessageScrollerProvider>
   );

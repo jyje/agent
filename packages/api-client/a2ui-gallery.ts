@@ -6,7 +6,7 @@ import { createGalleryPlayback, type GalleryPlaybackOptions, type GalleryPlaybac
 export const a2uiTurns = [
   { id: "a2ui.form", title: "Show a form", prompt: "Ask the new teammate for their name." },
   { id: "a2ui.action", title: "Answer the action", prompt: 'A2UI action submit on surface welcome: {"name": "Ada"}' },
-  { id: "a2ui.invalid", title: "Reject an invalid surface", prompt: "Show a chart of last week's builds." },
+  { id: "a2ui.invalid", title: "Reject an invalid surface", prompt: "Show a chart of Ada's first week." },
 ] as const;
 
 export const a2uiPlayback: GalleryPlaybackOptions = { key: "workbench.gallery.a2ui.v1", scenarios: a2uiTurns, surfaces: true };

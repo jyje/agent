@@ -158,7 +158,7 @@ Next.js와 Vue의 **Gallery**에서 실제 대화, 워크플로우, A2UI 실행�
 
 **Workflow DAG** 섹션은 Next.js의 React Flow와 Vue·Tauri의 Vue Flow에서 시나리오 ID와 소스 경로를 공유합니다. [병렬 실행 시나리오](http://127.0.0.1:3000/gallery?scenario=pipeline.dag.parallel#workflow-dag)나 [Vue 갤러리](http://localhost:1420/gallery?scenario=pipeline.dag.parallel)를 열어볼 수 있습니다. Tauri에서는 **Gallery**를 열고 **Workflow** 탭을 선택합니다.
 
-대화는 `/gallery?tab=chat#2`, 워크플로우는 `/gallery?tab=workflow#2`, A2UI는 `/gallery?tab=a2ui#2`로 엽니다. 기존 `/gallery#2` 링크는 워크플로우로 연결됩니다. 이전·다음 화살표는 재생을 멈추고 선택한 단계의 시작 위치로 이동합니다. 시나리오를 클릭하면 해당 단계까지만 재생하고, **Play**는 이후 단계까지 진행합니다. 모든 탭이 실제 실행 이벤트를 브라우저에 저장하며 리플레이에 재사용합니다. **Download OTLP JSON**은 워크플로우 이벤트를 스팬 이벤트로 내보냅니다. 공통 조작과 재생 규칙은 [Gallery Design 스킬](.claude/skills/gallery-design/SKILL.md)에 있습니다.
+대화는 `/gallery?tab=chat#2`, 워크플로우는 `/gallery?tab=workflow#2`, A2UI는 `/gallery?tab=a2ui#2`로 엽니다. 기존 `/gallery#2` 링크는 워크플로우로 연결됩니다. 한 탭의 시나리오는 하나의 대화로 이어집니다. 번호 링크로 열면 이전 메시지를 위에 둔 채 해당 시나리오의 질문 위치로 이동하고, 뒤쪽 시나리오를 재생하면 앞선 시나리오를 먼저 실행합니다. **Auto-play**를 켜면 선택한 시나리오부터 끝까지 재생합니다. 끄면 선택한 위치로 이동만 하고 **Play**가 그 시나리오만 재생합니다. 모든 탭이 실제 실행 이벤트를 브라우저에 저장하며 리플레이에 재사용합니다. **Download OTLP JSON**은 워크플로우 이벤트를 스팬 이벤트로 내보냅니다. 공통 조작과 재생 규칙은 [Gallery Design 스킬](.claude/skills/gallery-design/SKILL.md)에 있습니다.
 
 A2UI 탭은 에이전트가 `render_surface`와 `update_surface_data` 도구로 그린 화면을 보여 줍니다. Next.js는 `@a2ui/react`로, Vue는 `@a2ui/web_core` 위에 직접 만든 렌더러로 그립니다. 폼에 입력하고 버튼을 누르면 렌더러가 에이전트에 돌려보내는 액션을 확인할 수 있고, 잘못된 화면이 거부되는 과정도 볼 수 있습니다.
 

@@ -44,11 +44,11 @@ export function LiveChatGallery({ active, step, select }: { active: boolean; ste
       <Card role="region" aria-label="Conversation preview" className="min-w-0 gap-0 overflow-hidden py-0">
         <CardHeader className="flex items-center justify-between border-b px-4 py-3">
           <CardTitle><h2 key={index} className="scenario-title">{scenarios[index].title}</h2></CardTitle>
-          {items.length > 0 && <RunStatus status={items[items.length - 1].status} />}
+          {state.current && <RunStatus status={state.current.status} />}
         </CardHeader>
         {error && <p role="alert" className="px-4 py-2 text-sm text-destructive">{error}</p>}
         <div className="h-96 min-w-0 bg-background">
-          {items.length ? <RunConversation items={items} onDecide={() => {}} showRunId={false} /> : (
+          {items.length ? <RunConversation items={items} replay={state} onDecide={() => {}} showRunId={false} /> : (
             <p className="p-5 text-sm text-muted-foreground">
               {playing ? "Starting conversation…" : "Select a scenario or press Play to start."}
             </p>

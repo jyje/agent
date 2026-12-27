@@ -6,14 +6,10 @@ import { createA2uiSession, type A2uiAction, type A2uiSession } from "@workbench
 import { a2uiMessages, a2uiSources, a2uiState, a2uiTurns, createA2uiPlayback } from "@workbench/api-client/a2ui-gallery";
 import type { GalleryPlaybackState } from "@workbench/api-client/gallery-playback";
 import { runLabels } from "@workbench/design-tokens/workspace";
-import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import { Message, MessageContent } from "@/components/ui/message";
-import { MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from "@/components/ui/message-scroller";
 import A2uiSurface from "./A2uiSurface.vue";
+import GalleryConversation from "./GalleryConversation.vue";
 import ScenarioDetails from "./ScenarioDetails.vue";
 import ScenarioControls from "./ScenarioControls.vue";
-import MessageResponse from "./MessageResponse.vue";
-import ToolTrace from "./ToolTrace.vue";
 
 const props = defineProps<{ active: boolean; step?: number }>();
 const emit = defineEmits<{ select: [index: number] }>();
@@ -39,7 +35,6 @@ watch(() => props.step, step => {
   if (step !== undefined && step !== state.value.index) playback?.select(step, false, false);
 });
 
-const latest = computed(() => state.value.items.at(-1));
 const messages = computed(() => a2uiMessages(state.value.items));
 watch(messages, value => {
   const before = session.generation;
@@ -61,7 +56,7 @@ watch(messages, value => {
     <section aria-label="A2UI preview" class="min-w-0 overflow-hidden rounded-xl border bg-card">
       <header class="flex items-center justify-between border-b px-4 py-3">
         <h2 :key="state.index" class="scenario-title font-semibold">{{ state.scenarios[state.index].title }}</h2>
-        <span v-if="latest" role="status" class="text-sm text-muted-foreground">{{ runLabels[latest.status] }}</span>
+        <span v-if="state.current" role="status" class="text-sm text-muted-foreground">{{ runLabels[state.current.status] }}</span>
       </header>
       <p v-if="state.error" role="alert" class="px-4 py-2 text-sm text-destructive">{{ state.error }}</p>
       <div v-if="surfaces.errors.length" role="alert" class="px-4 py-2 text-sm text-destructive">
@@ -76,27 +71,7 @@ watch(messages, value => {
           </p>
         </section>
         <section aria-label="Conversation" class="h-80 min-w-0 bg-background">
-          <MessageScrollerProvider v-if="state.items.length" auto-scroll>
-            <MessageScroller>
-              <MessageScrollerViewport>
-                <MessageScrollerContent aria-label="Conversation messages" class="gap-5 p-5">
-                  <template v-for="run in state.items" :key="run.id">
-                    <MessageScrollerItem :message-id="`${run.id}-user`" scroll-anchor>
-                      <Message align="end"><MessageContent>
-                        <Bubble align="end" variant="muted"><BubbleContent>{{ run.prompt }}</BubbleContent></Bubble>
-                      </MessageContent></Message>
-                    </MessageScrollerItem>
-                    <MessageScrollerItem :message-id="`${run.id}-assistant`">
-                      <Message><MessageContent class="gap-3">
-                        <ToolTrace v-if="run.tools.length" :tools="run.tools" :results="run.tool_results" />
-                        <MessageResponse v-if="run.output" :text="run.output" />
-                      </MessageContent></Message>
-                    </MessageScrollerItem>
-                  </template>
-                </MessageScrollerContent>
-              </MessageScrollerViewport>
-            </MessageScroller>
-          </MessageScrollerProvider>
+          <GalleryConversation v-if="state.items.length" :state="state" />
           <p v-else class="p-4 text-sm text-muted-foreground">{{ state.playing ? "Starting conversation…" : "The conversation appears here." }}</p>
         </section>
       </div>

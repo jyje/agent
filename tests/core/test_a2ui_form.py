@@ -123,6 +123,6 @@ def test_chat_agent_runs_the_gallery_scenarios():
     updates = surface_messages(answered[1].text)
     assert [item["updateDataModel"]["value"] for item in updates] == ["Ada", "Welcome aboard, Ada!"]
 
-    rejected = ask("Show a chart of last week's builds.")
+    rejected = ask("Show a chart of Ada's first week.")
     assert rejected[1].text.startswith(INVALID_PREFIX)
     assert rejected[-1].text.startswith("The catalog has no such component")

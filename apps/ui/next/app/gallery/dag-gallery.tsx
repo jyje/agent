@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { galleryState } from "@workbench/api-client/gallery-playback";
-import { createClient } from "@workbench/api-client";
-import { createWorkflowGalleryPlayback, plannedWorkflowPreview, type WorkflowGalleryState } from "@workbench/api-client/workflow-gallery-playback";
+import { createClient, type Run } from "@workbench/api-client";
+import { createWorkflowGalleryPlayback, plannedWorkflowPreview, reviewDecision, type WorkflowGalleryState } from "@workbench/api-client/workflow-gallery-playback";
 import { liveWorkflow, plannedWorkflowScenarioId, workflowScenarios, workflowSources, type WorkflowScenarioId } from "@workbench/design-tokens/workflow";
 import { downloadWorkflowTrace } from "@workbench/design-tokens/workflow-replay";
 import { TodoArtifact } from "@/components/agent/chat-workflow";
 import { useCopy } from "@/components/agent/copy";
+import { RunConversation } from "@/components/agent/run-presentation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScenarioDetails } from "./scenario-details";
@@ -16,17 +17,22 @@ import { ScenarioControls } from "./scenario-controls";
 const scenarioIndex = (id: WorkflowScenarioId) => workflowScenarios.findIndex(item => item.id === id);
 const plannedIndex = scenarioIndex(plannedWorkflowScenarioId);
 
+function ReviewDecision({ run }: { run: Run }) {
+  const decision = reviewDecision(run);
+  return decision && <p className="text-sm text-muted-foreground">{decision}</p>;
+}
+
 export function DagGallery({ id, active, select }: { id?: WorkflowScenarioId; active: boolean; select: (index: number) => void }) {
   const t = useCopy();
   const [state, setState] = useState<WorkflowGalleryState>({
-    index: id ? scenarioIndex(id) : 0, playing: false, frames: [], recording: "empty", error: "", recordings: [],
+    index: id ? scenarioIndex(id) : 0, playing: false, frames: [], items: [], seek: 0, recording: "empty", error: "", recordings: [],
   });
   const playback = useRef<ReturnType<typeof createWorkflowGalleryPlayback>>(null);
   const initial = useRef(id);
 
   useEffect(() => {
     const api = Promise.resolve(createClient("/api"));
-    const controller = createWorkflowGalleryPlayback(initial.current ? scenarioIndex(initial.current) : undefined, workflowScenarios.length, plannedIndex, () => api, setState, select);
+    const controller = createWorkflowGalleryPlayback(initial.current ? scenarioIndex(initial.current) : undefined, workflowScenarios, () => api, setState, select);
     playback.current = controller;
     return () => controller.close();
   }, [select]);
@@ -72,6 +78,11 @@ export function DagGallery({ id, active, select }: { id?: WorkflowScenarioId; ac
           </CardContent>
         )}
         <TodoArtifact graph={graph} title={t.workflowSteps} run={state.current} />
+        <section aria-label="Conversation" className="h-80 min-w-0 border-t bg-background">
+          {state.items.length ? <RunConversation items={state.items} replay={state} busy onDecide={() => {}} showRunId={false} footer={run => <ReviewDecision run={run} />} /> : (
+            <p className="p-4 text-sm text-muted-foreground">{state.playing ? "Starting conversation…" : "The conversation appears here."}</p>
+          )}
+        </section>
         <ScenarioDetails id={selected.id} state={galleryState(state.current)} sources={Object.values(workflowSources)} />
       </Card>
     </div>

@@ -63,7 +63,7 @@ export function A2uiGallery({ active, step, select }: { active: boolean; step?: 
       <Card role="region" aria-label="A2UI preview" className="min-w-0 gap-0 overflow-hidden py-0">
         <CardHeader className="flex items-center justify-between border-b px-4 py-3">
           <CardTitle><h2 key={index} className="scenario-title">{scenarios[index].title}</h2></CardTitle>
-          {items.length > 0 && <RunStatus status={items[items.length - 1].status} />}
+          {state.current && <RunStatus status={state.current.status} />}
         </CardHeader>
         {error && <p role="alert" className="px-4 py-2 text-sm text-destructive">{error}</p>}
         {surfaces.errors.length > 0 && <div role="alert" className="px-4 py-2 text-sm text-destructive">
@@ -81,7 +81,7 @@ export function A2uiGallery({ active, step, select }: { active: boolean; step?: 
             )}
           </section>
           <section aria-label="Conversation" className="h-80 min-w-0 bg-background">
-            {items.length ? <RunConversation items={items} onDecide={() => {}} showRunId={false} /> : (
+            {items.length ? <RunConversation items={items} replay={state} onDecide={() => {}} showRunId={false} /> : (
               <p className="p-4 text-sm text-muted-foreground">{playing ? "Starting conversation…" : "The conversation appears here."}</p>
             )}
           </section>
