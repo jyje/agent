@@ -20,7 +20,7 @@ Keycloak, Authentik, Google, Okta 같은 OpenID Connect 공급자로 웹에 로�
 
 설정이 빠지면 API가 시작되지 않습니다. localhost가 아니면 URL은 HTTPS여야 합니다.
 
-**누구나 가입할 수 있는 공급자라면 `AGENT_OIDC_ALLOWED_USERS`를 꼭 설정하세요.** 비워 두면 공급자가 로그인시킨 모든 계정이 들어옵니다. Google이라면 모든 Google 계정입니다. 이 목록은 공급자가 `email_verified`로 확인한 주소만 받습니다. Microsoft Entra ID처럼 이 값을 보내지 않는 공급자는 목록을 비우고 공급자 쪽에서 사용자를 지정하세요.
+**누구나 가입할 수 있는 공급자라면 `AGENT_OIDC_ALLOWED_USERS`를 꼭 설정하세요.** 비워 두면 공급자가 로그인시킨 모든 계정이 들어옵니다. Google이라면 모든 Google 계정입니다. 이 목록은 공급자가 `email_verified`로 확인한 주소만 받습니다. Microsoft Entra ID는 이 값을 보내지 않고, authentik은 기본으로 `false`를 보냅니다. 이런 공급자를 쓸 때는 목록을 비우고 누가 들어올 수 있는지 공급자 쪽에서 정하세요.
 
 ## Helm
 
@@ -35,6 +35,36 @@ oidc:
   label: Example ID
   allowedUsers: ["@example.com"]
 ```
+
+## authentik
+
+authentik 2026.11을 기준으로 확인했습니다.
+
+1. [예시 Blueprint](examples/authentik-blueprint.yaml)를 복사해 `agent.example.com`을 바꾸고 authentik에 추가합니다. 공급자, 애플리케이션, `Agent users` 그룹이 만들어집니다.
+2. 사용자를 그 그룹에 넣습니다. 그룹에 속한 사용자만 로그인할 수 있습니다.
+3. authentik 관리 화면의 `Agent` 공급자에서 클라이언트 비밀을 복사해 `AGENT_OIDC_CLIENT_SECRET`에 넣습니다.
+4. 다음 값을 설정하고 `allowedUsers`는 비워 둡니다.
+
+```yaml
+oidc:
+  enabled: true
+  issuer: https://authentik.example.com/application/o/agent/
+  clientId: agent
+  redirectUri: https://agent.example.com/api/auth/oidc/callback
+  label: authentik
+```
+
+공급자를 직접 만든다면 기밀(confidential) 클라이언트와 strict 리디렉션 URI를 고르고, 서명 키는 지정하고 암호화 키는 비워 둡니다.
+
+| 증상 | 원인 |
+| --- | --- |
+| API 로그에 `The provider calls itself …`가 나옴 | issuer는 애플리케이션 slug를 쓰고 `/`로 끝나야 합니다 |
+| API 로그에 `unsupported algorithm`이 나옴 | 공급자에 서명 키가 없습니다 |
+| API 로그에 `refused the sign-in: 'invalid_request'`가 나옴 | 공급자의 `grant_types`에 `authorization_code`가 없습니다 |
+| authentik에 `Permission denied`가 나옴 | 사용자가 연결된 그룹에 없습니다 |
+| Agent가 허용되지 않은 계정이라고 표시함 | `allowedUsers`를 설정했지만 authentik이 `email_verified: false`를 보냅니다 |
+
+`allowedUsers`도 함께 쓰려면 기본 이메일 매핑을 `email_verified: true`를 반환하는 매핑으로 바꿉니다. 사용자가 이메일 주소를 직접 정할 수 없을 때만 그렇게 하세요. [authentik 안내](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/verify-email-address/)를 참고하세요.
 
 ## 동작 방식
 

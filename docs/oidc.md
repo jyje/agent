@@ -20,7 +20,7 @@ Sign in to the web app with any OpenID Connect provider, such as Keycloak, Authe
 
 The API refuses to start when the configuration is incomplete. URLs must use HTTPS, except on localhost.
 
-**Set `AGENT_OIDC_ALLOWED_USERS` when the provider is open to the public.** Without it, every account that the provider signs in gets access, which for Google means any Google account. The list accepts only addresses that the provider marks with `email_verified`. If your provider does not send that claim, as with Microsoft Entra ID, leave the list empty and assign users at the provider.
+**Set `AGENT_OIDC_ALLOWED_USERS` when the provider is open to the public.** Without it, every account that the provider signs in gets access, which for Google means any Google account. The list accepts only addresses that the provider marks with `email_verified`. Microsoft Entra ID does not send that claim, and authentik sends `false` by default. With such a provider, leave the list empty and decide at the provider who may use the application.
 
 ## Helm
 
@@ -35,6 +35,36 @@ oidc:
   label: Example ID
   allowedUsers: ["@example.com"]
 ```
+
+## authentik
+
+Checked against authentik 2026.11.
+
+1. Copy [the example blueprint](examples/authentik-blueprint.yaml), replace `agent.example.com` and add it to authentik. It creates the provider, the application and an `Agent users` group.
+2. Add your users to that group. Only its members can sign in.
+3. Copy the client secret from the `Agent` provider in the authentik admin interface to `AGENT_OIDC_CLIENT_SECRET`.
+4. Set these values and leave `allowedUsers` empty:
+
+```yaml
+oidc:
+  enabled: true
+  issuer: https://authentik.example.com/application/o/agent/
+  clientId: agent
+  redirectUri: https://agent.example.com/api/auth/oidc/callback
+  label: authentik
+```
+
+If you create the provider by hand, choose a confidential client, a strict redirect URI, a signing key and no encryption key.
+
+| Symptom | Cause |
+| --- | --- |
+| The API log says `The provider calls itself …` | The issuer must end with `/` and use the application's slug |
+| The API log says `unsupported algorithm` | The provider has no signing key |
+| The API log says `refused the sign-in: 'invalid_request'` | The provider allows no `authorization_code` grant |
+| authentik shows `Permission denied` | The user is not in the bound group |
+| Agent says the account is not allowed | `allowedUsers` is set, but authentik sends `email_verified: false` |
+
+To use `allowedUsers` as well, replace the default email mapping with one that returns `email_verified: true`. Do that only when users cannot choose their own address. See [the authentik guide](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/verify-email-address/).
 
 ## How it behaves
 
