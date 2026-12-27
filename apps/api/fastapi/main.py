@@ -64,7 +64,9 @@ from apps.api.fastapi.auth import (
     ensure_browser_principal,
     match_configured_token,
     read_session_cookie,
+    is_test_owner,
     require_principal,
+    workspace_principal,
     resolve_principal,
     set_session_cookie,
     sign_in_methods,
@@ -74,6 +76,7 @@ from apps.api.fastapi.device_store import LOCAL_ORIGINS, agent_header
 from apps.api.fastapi.local_launcher import LocalLauncher, build_local_runtime_router
 from apps.api.fastapi.runtime_manager import RuntimeManager, runtime_capabilities
 from apps.api.fastapi.observability import (
+    LOCAL_ONLY,
     ToolSpans,
     default_tracer,
     recent,
@@ -765,7 +768,7 @@ async def patch_session(
 async def remove_session(
     thread_id: UUID, request: Request
 ) -> dict[str, bool]:
-    principal = await require_principal(request, store)
+    principal = await workspace_principal(request, store)
     removed = False
     for rid in [
         run_id
@@ -947,6 +950,8 @@ async def execute(run: Run, payload, *, approved: bool | None = None):
         "session.id": str(run.snapshot.thread_id),
         "langfuse.observation.type": "agent",
     }
+    if is_test_owner(run.owner):
+        attributes[LOCAL_ONLY] = True
     if approved is not None:
         attributes["agent.approval.approved"] = approved
     with tracer.start_as_current_span(
@@ -1131,11 +1136,14 @@ async def execute_graph(
 
 @app.post("/runs", status_code=202)
 async def create_run(request: CreateRun, http_request: Request) -> Snapshot:
-    principal = await require_principal(http_request, store)
+    principal = await workspace_principal(http_request, store)
     tracer = getattr(app.state, "tracer", default_tracer)
     parent = extract(http_request.headers, context=Context())
     with tracer.start_as_current_span("POST /runs", context=parent, kind=trace.SpanKind.SERVER):
         provider = agent_header(http_request, "provider") or None
+        if is_test_owner(principal.owner) and provider != "fake":
+            # Test runs stay out of the user's observability, so they may not spend real model calls.
+            raise HTTPException(422, "Test runs use the offline model only.")
         if provider == "none" and (
             request.kind != "pipeline"
             or (
@@ -1256,6 +1264,8 @@ async def schedule_run(
     parent = trace.get_current_span()
     parent.set_attribute("session.id", str(request.thread_id or run_id))
     parent.set_attribute("agent.run.id", str(run_id))
+    if is_test_owner(owner):
+        parent.set_attribute(LOCAL_ONLY, True)
     trace_id = parent.get_span_context().trace_id
     snapshot = Snapshot(
         id=run_id,
@@ -1311,7 +1321,7 @@ async def schedule_run(
 
 @app.get("/runs/{run_id}")
 async def read_run(run_id: UUID, http_request: Request) -> Snapshot:
-    principal = await require_principal(http_request, store)
+    principal = await workspace_principal(http_request, store)
     return (await get_run(run_id, principal.owner)).snapshot
 
 
@@ -1359,7 +1369,7 @@ async def events(
     http_request: Request,
     last_event_id: Annotated[int, Header()] = -1,
 ):
-    principal = await require_principal(http_request, store)
+    principal = await workspace_principal(http_request, store)
     run = await get_run(run_id, principal.owner)
 
     async def stream() -> AsyncIterator[str]:
@@ -1460,7 +1470,7 @@ async def resume(run_id: UUID, decision: Decision, http_request: Request) -> Sna
 
 @app.post("/runs/{run_id}/cancel")
 async def cancel(run_id: UUID, http_request: Request) -> Snapshot:
-    principal = await require_principal(http_request, store)
+    principal = await workspace_principal(http_request, store)
     saved = await get_run(run_id, principal.owner)
     if saved.snapshot.status in TERMINAL:
         return saved.snapshot
@@ -1525,7 +1535,7 @@ async def cancel(run_id: UUID, http_request: Request) -> Snapshot:
 @app.get("/observability")
 async def observability_overview(request: Request, response: Response) -> ObservabilityOverview:
     """Every session, trace and span the caller owns, for the Observability data grid."""
-    principal = await require_principal(request, store)
+    principal = await workspace_principal(request, store)
     response.headers["Cache-Control"] = "no-store"
     memory = [(run.snapshot, run.rating) for run in runs.values() if run.owner == principal.owner]
     run_rows, span_rows = await store.overview_rows(principal.owner) if store is not None else ([], [])
@@ -1539,7 +1549,7 @@ async def observability_overview(request: Request, response: Response) -> Observ
 
 @app.get("/runs/{run_id}/observability")
 async def inspect_run(run_id: UUID, http_request: Request) -> ObservabilityReport:
-    principal = await require_principal(http_request, store)
+    principal = await workspace_principal(http_request, store)
     saved = await get_run(run_id, principal.owner)
     snapshot = saved.snapshot
     persisted = (

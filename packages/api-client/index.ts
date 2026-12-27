@@ -137,13 +137,16 @@ export async function fetchApi(url: string, init: RequestInit) {
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-export function createClient(baseUrl: string, token?: string, initial: ModelChoice = "server") {
+export function createClient(baseUrl: string, token?: string, initial: ModelChoice = "server", workspace?: "tests") {
   let choice = initial;
   let key = "";
   let model = "";
   let effort = "";
   const base = baseUrl.replace(/\/$/, "");
-  const authorization = token ? { Authorization: `Bearer ${token}` } : undefined;
+  const common: Record<string, string> = {
+    ...(token && { Authorization: `Bearer ${token}` }),
+    ...(workspace && { "X-Agent-Workspace": workspace }),
+  };
   async function request(path: string, body?: object): Promise<Run> {
     const modelHeaders: Record<string, string> = {};
     if (choice !== "server" && (path === "/runs" || path.endsWith("/resume"))) {
@@ -152,10 +155,10 @@ export function createClient(baseUrl: string, token?: string, initial: ModelChoi
       if (model) modelHeaders["X-Agent-Model"] = model;
       if (effort) modelHeaders["X-Agent-Effort"] = effort;
     }
-    const response = await fetchApi(base + path, body === undefined ? { headers: authorization } : {
+    const response = await fetchApi(base + path, body === undefined ? { headers: common } : {
       method: "POST",
       redirect: "error",
-      headers: { "Content-Type": "application/json", ...authorization, ...modelHeaders },
+      headers: { "Content-Type": "application/json", ...common, ...modelHeaders },
       body: JSON.stringify(body),
     });
     if (!response.ok) {
@@ -185,7 +188,7 @@ export function createClient(baseUrl: string, token?: string, initial: ModelChoi
       const source = new EventSource(`${base}/runs/${id}/events`, {
         fetch: (input, init) => {
           const headers = new Headers(init?.headers);
-          if (token) headers.set("Authorization", `Bearer ${token}`);
+          for (const [name, value] of Object.entries(common)) headers.set(name, value);
           if (afterRevision !== undefined && !headers.has("Last-Event-ID")) {
             headers.set("Last-Event-ID", String(afterRevision));
           }

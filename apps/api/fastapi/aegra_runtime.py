@@ -20,6 +20,7 @@ from langgraph.pregel.remote import RemoteGraph
 from langgraph_sdk import get_client
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
+from apps.api.fastapi.auth import is_test_owner
 from apps.api.fastapi.execution_runtime import (
     ExecutionMode,
     StreamTracker,
@@ -128,7 +129,7 @@ class AegraRuntime:
         configurable = self._model_configurable(run)
         # The broker executes in another process. Carry only the current span
         # identity through the durable config, never baggage or credentials.
-        if os.getenv("AGENT_FORWARD_TRACE_CONTEXT") == "1":
+        if os.getenv("AGENT_FORWARD_TRACE_CONTEXT") == "1" and not is_test_owner(run.owner):
             carrier: dict[str, str] = {}
             TraceContextTextMapPropagator().inject(carrier)
             if parent := carrier.get("traceparent"):

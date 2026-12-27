@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
 const forwardedHeaders = [
-  "accept", "authorization", "cookie", "origin", "x-agent-effort", "x-agent-key", "x-agent-local", "x-agent-model", "x-agent-provider", "x-orbit-effort", "x-orbit-key", "x-orbit-local", "x-orbit-model", "x-orbit-provider", "content-type", "last-event-id", "traceparent", "tracestate", "baggage",
+  "accept", "authorization", "cookie", "origin", "x-agent-effort", "x-agent-key", "x-agent-local", "x-agent-model", "x-agent-provider", "x-agent-workspace", "x-orbit-effort", "x-orbit-key", "x-orbit-local", "x-orbit-model", "x-orbit-provider", "content-type", "last-event-id", "traceparent", "tracestate", "baggage",
   // FastAPI marks the session cookie Secure when the browser came in over HTTPS.
   "x-forwarded-proto",
 ];

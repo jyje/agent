@@ -15,6 +15,10 @@ from langchain_core.callbacks import BaseCallbackHandler
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+# Spans with this attribute stay in the local view and are never exported.
+LOCAL_ONLY = "agent.local_only"
 
 
 class SpanSink(Protocol):
@@ -245,7 +249,7 @@ class RecentSpans(SpanProcessor):
         # Langfuse v4 indexes each observation independently.
         parent = trace.get_current_span(parent_context)
         attrs = getattr(parent, "attributes", None) or {}
-        for attr in ("session.id", "langfuse.session.id", "agent.run.id"):
+        for attr in ("session.id", "langfuse.session.id", "agent.run.id", LOCAL_ONLY):
             if attr in attrs and attr not in span.attributes:
                 span.set_attribute(attr, attrs[attr])
         if "session.id" in span.attributes and "langfuse.session.id" not in span.attributes:
@@ -289,6 +293,14 @@ class RecentSpans(SpanProcessor):
                 if tid == trace_id and rid == run_id
             ]
         return [row for _, row in sorted(rows, key=lambda item: item[0])]
+
+
+class SharedSpans(BatchSpanProcessor):
+    """Export spans, except the ones that belong to a Gallery test run."""
+
+    def on_end(self, span):
+        if not (span.attributes or {}).get(LOCAL_ONLY):
+            super().on_end(span)
 
 
 recent = RecentSpans()
@@ -355,9 +367,8 @@ async def tracing_lifespan(app):
     provider.add_span_processor(recent)
     if os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+        provider.add_span_processor(SharedSpans(OTLPSpanExporter()))
     app.state.tracer = provider.get_tracer("agent-workbench")
     try:
         yield

@@ -7,7 +7,7 @@ import json
 import os
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from fastapi import HTTPException, Request, Response
 
@@ -189,6 +189,25 @@ async def require_principal(request: Request, store) -> Principal:
             headers={"WWW-Authenticate": "Bearer"},
         )
     return principal
+
+
+# The Gallery Tests tab keeps its runs under a separate owner, so they never mix with the user's work.
+TEST_WORKSPACE = "tests"
+
+
+def is_test_owner(owner: str) -> bool:
+    return owner.startswith(f"{TEST_WORKSPACE}|")
+
+
+async def workspace_principal(request: Request, store) -> Principal:
+    """The caller, or the caller's own test workspace when X-Agent-Workspace asks for it."""
+    principal = await require_principal(request, store)
+    workspace = request.headers.get("x-agent-workspace")
+    if not workspace:
+        return principal
+    if workspace != TEST_WORKSPACE:
+        raise HTTPException(422, "Unknown workspace.")
+    return replace(principal, owner=f"{TEST_WORKSPACE}|{principal.owner}")
 
 
 def ensure_browser_principal(
