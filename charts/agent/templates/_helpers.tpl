@@ -20,6 +20,30 @@ valueFrom:
     key: DATABASE_URL
 {{- end -}}
 
+{{- /* Aegra calls the models, so only its pods get these. The generic providers read LLM_. */ -}}
+{{- define "agent.llm" -}}
+{{- $provider := .Values.provider -}}
+{{- $prefixes := dict "openai" "OPENAI" "nim" "NVIDIA" "openrouter" "OPENROUTER" "litellm" "LITELLM" "openai-compatible" "LLM" "anthropic-compatible" "LLM" -}}
+{{- if .Values.langfuse.enabled }}{{ $provider = "openai-compatible" }}{{ end -}}
+{{- with get $prefixes $provider }}
+{{- if not $.Values.langfuse.enabled }}
+{{- $baseUrl := printf "%s_BASE_URL" . }}
+{{- if $.Values.llm.baseUrl }}
+- {name: {{ $baseUrl }}, value: {{ $.Values.llm.baseUrl | quote }}}
+{{- else if and (has $provider (list "litellm" "openai-compatible" "anthropic-compatible")) (not (hasKey $.Values.aegra.env $baseUrl)) }}
+{{- fail (printf "llm.baseUrl is required for %s" $provider) }}
+{{- end }}
+{{- with $.Values.llm.defaultModel }}
+- {name: LLM_MODEL, value: {{ . | quote }}}
+{{- end }}
+{{- end }}
+- {name: {{ . }}_DISCOVERY, value: {{ $.Values.llm.discovery | quote }}}
+{{- with $.Values.llm.models }}
+- {name: {{ get $prefixes $provider }}_MODELS, value: {{ join "," . | quote }}}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{- define "agent.langfuse" -}}
 {{- $lf := .root.Values.langfuse -}}
 {{- $secret := required "langfuse.existingSecret is required" $lf.existingSecret -}}

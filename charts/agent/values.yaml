@@ -1,6 +1,18 @@
 # Private development cluster. Only ClusterIP services are created.
 imagePullPolicy: IfNotPresent
+# fake, openai, anthropic-compatible, openai-compatible, litellm, nim or openrouter.
+# Put its key, such as LITELLM_API_KEY, in aegra.envSecret.
 provider: fake
+llm:
+  # Required for litellm, openai-compatible and anthropic-compatible.
+  baseUrl: ""
+  # Offer the models that the provider's API lists.
+  discovery: true
+  # Model IDs to offer as well. With discovery off, only these are listed.
+  # Both are initial values. Users change them for themselves in Settings.
+  models: []
+  # Model for runs that choose none. Leave empty to start with the first listed model.
+  defaultModel: ""
 api:
   replicas: 2
   image: agent-workbench-api:local

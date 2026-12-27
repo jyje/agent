@@ -164,6 +164,9 @@ spec:
           {{- else }}
             - {name: LLM_PROVIDER, value: {{ $.Values.provider | quote }}}
           {{- end }}
+          {{- if eq $component "aegra" }}
+            {{- include "agent.llm" $ | nindent 12 }}
+          {{- end }}
           {{- end }}
           startupProbe:
             httpGet: {path: {{ $health }}, port: http}
