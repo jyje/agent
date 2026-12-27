@@ -69,6 +69,10 @@ def resolve_server_model(configurable: dict | None):
     requested_model = str(cfg.get("model") or "").strip()
     requested_effort = str(cfg.get("effort") or "").strip() or None
 
+    if requested_provider == "fake":
+        # The Gallery's Tests tab needs its fixed replies on every server. It is not listed as a model to pick.
+        return make_chat_model(provider="fake")
+
     specs: list[ProviderSpec] = load_provider_specs(data_dir=_data_dir(), env=os.environ)
     by_id = {spec.id: spec for spec in specs}
 

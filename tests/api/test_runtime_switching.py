@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from agent_workbench_core import DiscoveryCache, ModelEntry, provider_registry
+from agent_workbench_core.fake_llm import RENDER_REPLIES
 from apps.api.aegra import custom_routes as aegra_custom_routes
 from apps.api.aegra.graphs import chat as build_aegra_chat, resolve_server_model
 from apps.api.fastapi import aegra_runtime, main as api_main
@@ -131,6 +132,21 @@ def test_aegra_runs_the_chosen_server_model(litellm_server, monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "openai/gpt-oss-20b")
     for config in ({}, {"provider": "server"}, {"provider": "litellm"}):
         assert resolve_server_model(config).model_name == "openai/gpt-oss-20b"
+
+
+def test_aegra_runs_the_offline_model_without_listing_it(litellm_server, monkeypatch):
+    """The Gallery's Tests tab must also work on a server that has a real provider."""
+    monkeypatch.setenv("LLM_MODEL", "openai/gpt-oss-20b")
+    monkeypatch.setenv("AGENT_FAKE_LATENCY", "0")
+    model = resolve_server_model({"provider": "fake"})
+    assert model.invoke("Rendering test: table").text == RENDER_REPLIES["table"]
+
+    async def catalog():
+        transport = httpx.ASGITransport(app=aegra_custom_routes.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://aegra.test") as client:
+            return (await client.get("/providers/catalog")).raise_for_status().json()
+
+    assert [entry["id"] for entry in asyncio.run(catalog())["providers"]] == ["litellm"]
 
 
 def test_each_user_changes_discovery_over_the_server_defaults(litellm_server, monkeypatch, tmp_path):
