@@ -700,6 +700,9 @@ def build_chat_model(
         )
 
     extra_opts: dict[str, object] = {"reasoning_effort": effort} if effort else {}
+    if spec.type == "litellm" or (spec.type == "openai" and not spec.custom_base):
+        # LangChain asks for token usage only without a base URL, and one is always set here.
+        extra_opts["stream_usage"] = True
     return ChatOpenAI(
         model=chosen,
         api_key=resolved_key,

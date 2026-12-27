@@ -132,5 +132,6 @@ def make_chat_model(*, provider: str | None = None, model: str | None = None) ->
                           **_trace_clients(httpx, timeout))
     if selected == "litellm":
         return ChatOpenAI(model=name, api_key=_require("LITELLM_API_KEY"),
-                          base_url=_require("LITELLM_BASE_URL"), timeout=timeout)
+                          base_url=_require("LITELLM_BASE_URL"), timeout=timeout,
+                          stream_usage=True)
     return ChatOpenAI(model=name, api_key=_require("OPENAI_API_KEY"), timeout=timeout)
