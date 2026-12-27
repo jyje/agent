@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { BrainIcon, ChevronDownIcon } from "@lucide/vue";
 import type { Copy } from "@workbench/design-tokens/locale";
-import ReplyMarkdown from "@/components/agent/ReplyMarkdown.vue";
+import MessageResponse from "@/components/agent/MessageResponse.vue";
 
 const AUTO_CLOSE_DELAY_MS = 850;
 
@@ -74,7 +74,7 @@ const summary = computed(() => {
     <div class="agent-collapsible" :data-open="open && !!reasoning" :aria-hidden="!open">
       <div class="agent-collapsible-inner">
         <div v-if="reasoning" class="agent-reasoning-content">
-          <ReplyMarkdown :text="reasoning" />
+          <MessageResponse :text="reasoning" :streaming="streaming" />
         </div>
       </div>
     </div>

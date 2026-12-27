@@ -12,7 +12,7 @@ import { MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageSc
 import A2uiSurface from "./A2uiSurface.vue";
 import ScenarioDetails from "./ScenarioDetails.vue";
 import ScenarioControls from "./ScenarioControls.vue";
-import ReplyMarkdown from "./ReplyMarkdown.vue";
+import MessageResponse from "./MessageResponse.vue";
 import ToolTrace from "./ToolTrace.vue";
 
 const props = defineProps<{ active: boolean; step?: number }>();
@@ -89,7 +89,7 @@ watch(messages, value => {
                     <MessageScrollerItem :message-id="`${run.id}-assistant`">
                       <Message><MessageContent class="gap-3">
                         <ToolTrace v-if="run.tools.length" :tools="run.tools" :results="run.tool_results" />
-                        <ReplyMarkdown v-if="run.output" :text="run.output" />
+                        <MessageResponse v-if="run.output" :text="run.output" />
                       </MessageContent></Message>
                     </MessageScrollerItem>
                   </template>

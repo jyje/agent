@@ -2,6 +2,7 @@
 
 @import "tailwindcss";
 @import "@xyflow/vue/style.css";
+@import "@workbench/design-tokens/typeset.css";
 @import "@workbench/design-tokens/theme.css";
 
 .provider-mark[data-provider="openai"] { background-image: url("@lobehub/icons-static-svg/icons/openai.svg"); }

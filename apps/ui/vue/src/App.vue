@@ -6,7 +6,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, FileTextIcon, GitBranchIcon, GitFork, HomeIcon, LayoutGridIcon, PlusIcon, SearchIcon, SparklesIcon } from "@lucide/vue";
 import { focusRail, watchRail, chatSuggestions, pushWorkbenchView, workbenchRoute, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
-import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, runMetaDetails, runModelMeta, runProviderMark, type Personal } from "@workbench/api-client/personal";
+import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
 import PromptInput from "@/components/agent/PromptInput.vue";
 import ModelSettings from "@/components/agent/ModelSettings.vue";
@@ -17,7 +17,8 @@ import SessionRow from "@/components/agent/SessionRow.vue";
 import SignIn from "@/components/agent/SignIn.vue";
 import TodoArtifact from "@/components/agent/TodoArtifact.vue";
 import ToolTrace from "@/components/agent/ToolTrace.vue";
-import ReplyMarkdown from "@/components/agent/ReplyMarkdown.vue";
+import MessageResponse from "@/components/agent/MessageResponse.vue";
+import RunMeta from "@/components/agent/RunMeta.vue";
 import ReasoningBlock from "@/components/agent/ReasoningBlock.vue";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
@@ -295,7 +296,7 @@ function useExample(text: string) {
                               :streaming="!!item.reasoning_active && item.status === 'running'"
                               :duration-ms="item.reasoning_duration_ms" :t="t" />
                             <ToolTrace :prefix="t.tools" v-if="item.tools.length" :tools="item.tools" :results="item.tool_results" />
-                            <ReplyMarkdown v-if="item.output && item.kind === 'chat'" :text="item.output" />
+                            <MessageResponse v-if="item.output && item.kind === 'chat'" :text="item.output" :streaming="item.status === 'running'" />
                             <p v-else-if="item.output" class="workbench-result whitespace-pre-wrap break-words">{{ item.output }}</p>
                             <ToolTrace v-if="executedTasks(item).tools.length" :prefix="t.tools" v-bind="executedTasks(item)" />
                             <div v-if="item.model_label && (item.workflow_brief || item.kind === 'pipeline')"
@@ -323,38 +324,7 @@ function useExample(text: string) {
                               <Button v-if="ui.server?.persistent" variant="ghost" size="icon-sm"
                                 :title="t.forkFromHere" :aria-label="t.forkFromHere" :disabled="state.busy || active"
                                 @click="workbench?.forkSession(item.thread_id, item.id)"><GitFork /></Button>
-                              <button v-if="runModelMeta(item, ui.savedProviders)" type="button" class="agent-meta-trigger"
-                                @click="observe(item)">
-                                <i v-if="runProviderMark(item, ui.savedProviders)" class="provider-mark"
-                                  :data-provider="runProviderMark(item, ui.savedProviders)" aria-hidden="true" />
-                                <span>{{ runModelMeta(item, ui.savedProviders) }}</span>
-                                <dl class="agent-meta-tip" role="tooltip">
-                                  <template v-if="runMetaDetails(item, ui.savedProviders).provider">
-                                    <dt>{{ t.providers }}</dt><dd>{{ runMetaDetails(item, ui.savedProviders).provider }}</dd>
-                                  </template>
-                                  <template v-if="runMetaDetails(item, ui.savedProviders).model">
-                                    <dt>{{ t.model }}</dt><dd>{{ runMetaDetails(item, ui.savedProviders).model }}<template v-if="runMetaDetails(item, ui.savedProviders).effort"> ({{ runMetaDetails(item, ui.savedProviders).effort }})</template></dd>
-                                  </template>
-                                  <template v-if="runMetaDetails(item, ui.savedProviders).latency">
-                                    <dt>{{ t.latency }}</dt><dd>{{ runMetaDetails(item, ui.savedProviders).latency }}</dd>
-                                  </template>
-                                  <template v-if="runMetaDetails(item, ui.savedProviders).ttft">
-                                    <dt>{{ t.ttft }}</dt><dd>{{ runMetaDetails(item, ui.savedProviders).ttft }}</dd>
-                                  </template>
-                                  <template v-if="runMetaDetails(item, ui.savedProviders).tps">
-                                    <dt>{{ t.speed }}</dt><dd>{{ runMetaDetails(item, ui.savedProviders).tps }}</dd>
-                                  </template>
-                                  <template v-if="runMetaDetails(item, ui.savedProviders).tokens">
-                                    <dt>{{ t.totalTokens }}</dt><dd>{{ runMetaDetails(item, ui.savedProviders).tokens }}</dd>
-                                  </template>
-                                  <template v-if="runMetaDetails(item, ui.savedProviders).calls">
-                                    <dt>{{ t.calls }}</dt><dd>{{ runMetaDetails(item, ui.savedProviders).calls }}</dd>
-                                  </template>
-                                  <template v-if="runMetaDetails(item, ui.savedProviders).checkpoint">
-                                    <dt>{{ t.checkpoint }}</dt><dd>{{ runMetaDetails(item, ui.savedProviders).checkpoint }}</dd>
-                                  </template>
-                                </dl>
-                              </button>
+                              <RunMeta :run="item" :saved-providers="ui.savedProviders" :t="t" @inspect="observe(item)" />
                               <Button v-if="ui.ratings[item.id]?.sync === 'retry'" variant="ghost" size="sm"
                                 @click="workbench?.rate(item.id, ui.ratings[item.id].value)">{{ t.retry }}</Button>
                               <small v-else-if="ui.ratings[item.id]">{{ ui.ratings[item.id].sync === "sent" ? t.sent : t.saved }}</small>

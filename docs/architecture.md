@@ -19,7 +19,7 @@ flowchart LR
 
 - `core/` builds as `agent-workbench-core`. It contains the pipeline graph, the conversational agent and its tools, and checkpoint configuration. FastAPI imports this SDK and handles HTTP and execution orchestration.
 - `apps/api/fastapi/main.py` serves the shared app. `sidecar.py` starts that app for desktop on an available loopback port. Tauri supplies a per-launch bearer token and Vue waits for `/health` before enabling the composer.
-- `packages/api-client` handles JSON, SSE, and the current conversation state. Both web frameworks render the same response shape using registry components for Message Scroller, Message, Bubble, and Input Group. Model responses support Markdown and raw HTML is disabled. [shadcn/ui AI Elements](https://ui.shadcn.com/docs/ai-elements), [shadcn-vue Chat](https://www.shadcn-vue.com/docs/ai-elements/chat)
+- `packages/api-client` handles JSON, SSE, and the current conversation state. Both web frameworks render the same response shape using registry components for Message Scroller, Message, Bubble, and Input Group. Model responses render as Markdown, including tables, with [Streamdown](https://streamdown.ai) in Next.js and [Comark](https://comark.dev) in Vue. Both use the registry Code Block and the shared `typeset.css`. Raw HTML is reduced to safe formatting tags such as `<br>`, so scripts, frames, event handlers and inline styles never reach the page. [shadcn/ui AI Elements](https://ui.shadcn.com/docs/ai-elements), [shadcn-vue Chat](https://www.shadcn-vue.com/docs/ai-elements/chat)
 
 [Third-party notices](third-party-notices.md)
 

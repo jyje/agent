@@ -16,12 +16,13 @@ import copilot from "@lobehub/icons-static-svg/icons/githubcopilot.svg";
 import { canEnterKey, isTerminal, type Kind, type Run } from "@workbench/api-client";
 import {
   apiGroups, authLocked, copyDeviceCode, defaultBaseUrls, discoveryChange, discoveryReset, groupedChoices, inference, names,
-  providerMark, runMetaDetails, runModelMeta, runProviderMark, standaloneProviders,
+  providerMark, runProviderMark, standaloneProviders,
   type DiscoveryChange, type DiscoverySettings, type External, type Model, type Personal, type PersonalState, type ProviderType,
   type RuntimeTestResult, type SavedProvider, type ServerProvider,
 } from "@workbench/api-client/personal";
 import { modeText, type Copy } from "@workbench/design-tokens/locale";
 import { Button } from "@/components/ui/button";
+import { RunMeta } from "./run-meta";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -120,8 +121,6 @@ export function Feedback({ run, controls }: { run: Run; controls: Controls }) {
   const { t, ui, api, disabled, show } = controls;
   const rating = ui.ratings[run.id];
   const providerIcon = runProviderMark(run, ui.savedProviders);
-  const meta = runModelMeta(run, ui.savedProviders);
-  const details = runMetaDetails(run, ui.savedProviders);
   if (!isTerminal(run.status)) return null;
   return <div className="agent-actions agent-action-enter">
     {[1, 0].map(v => <Button key={v} variant="ghost" size="icon-sm" aria-pressed={rating?.value === v}
@@ -132,22 +131,7 @@ export function Feedback({ run, controls }: { run: Run; controls: Controls }) {
       <Button variant="ghost" size="icon-sm" title={t.forkFromHere} aria-label={t.forkFromHere} disabled={disabled}
         onClick={() => { void api?.forkSession(run.thread_id, run.id); }}><GitFork /></Button>
     )}
-    {meta && (
-      <button type="button" className="agent-meta-trigger" onClick={() => show("observe", run)}>
-        {providerIcon && <Mark id={providerIcon} />}
-        <span>{meta}</span>
-        <dl className="agent-meta-tip" role="tooltip">
-          {details.provider && <><dt>{t.providers}</dt><dd>{details.provider}</dd></>}
-          {details.model && <><dt>{t.model}</dt><dd>{details.model}{details.effort ? ` (${details.effort})` : ""}</dd></>}
-          {details.latency && <><dt>{t.latency}</dt><dd>{details.latency}</dd></>}
-          {details.ttft && <><dt>{t.ttft}</dt><dd>{details.ttft}</dd></>}
-          {details.tps && <><dt>{t.speed}</dt><dd>{details.tps}</dd></>}
-          {details.tokens && <><dt>{t.totalTokens}</dt><dd>{details.tokens}</dd></>}
-          {details.calls && <><dt>{t.calls}</dt><dd>{details.calls}</dd></>}
-          {details.checkpoint && <><dt>{t.checkpoint}</dt><dd>{details.checkpoint}</dd></>}
-        </dl>
-      </button>
-    )}
+    <RunMeta run={run} savedProviders={ui.savedProviders} icon={providerIcon && <Mark id={providerIcon} />} t={t} onInspect={() => show("observe", run)} />
     {rating && (rating.sync === "retry" ? <Button variant="ghost" size="sm" onClick={() => api?.rate(run.id, rating.value)}>{t.retry}</Button>
       : <small>{rating.sync === "sent" ? t.sent : t.saved}</small>)}
   </div>;

@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Brain, ChevronDown } from "lucide-react";
-import Markdown from "react-markdown";
 import type { Copy } from "@workbench/design-tokens/locale";
+import { MessageResponse } from "./message-response";
 
 const AUTO_CLOSE_DELAY_MS = 850;
 
@@ -69,7 +69,7 @@ export function ReasoningBlock({
         <div className="agent-collapsible-inner">
           {reasoning && (
             <div className="agent-reasoning-content">
-              <Markdown skipHtml>{reasoning}</Markdown>
+              <MessageResponse text={reasoning} streaming={streaming} />
             </div>
           )}
         </div>

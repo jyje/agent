@@ -11,7 +11,7 @@ To keep the conversation stream legible while exposing full performance diagnost
 1. **Inline summary (below each assistant message)**
    - Format: `Provider · Model · Latency · Tokens` (e.g. `OpenAI Codex · gpt-6-luna · 2.4s · 480 tok`).
    - Shows model identity, perceived speed, and token volume at a glance without cluttering the chat flow.
-2. **Hover tooltip (on the inline metadata pill)**
+2. **Hover card (on the inline metadata pill)**
    - Shows detailed structured metrics without leaving the conversation:
      - `Provider` and `Model` (plus `effort` when reasoning effort is configured)
      - `Latency`: total wall-clock run duration

@@ -1,13 +1,12 @@
 "use client";
 
-import { useCopy } from "./copy";
-
 import { Fragment, useState } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, Clock, FileText, ShieldCheck, Wrench } from "lucide-react";
-import Markdown from "react-markdown";
 import { executedTasks, promptParts, workflowProgress, workflowApprovalText, type Run } from "@workbench/api-client";
 import { copy, type Copy } from "@workbench/design-tokens/locale";
+import { useCopy } from "./copy";
 import { Feedback, type Controls } from "./model-settings";
+import { MessageResponse } from "./message-response";
 import { ReasoningBlock } from "./reasoning-block";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -181,7 +180,7 @@ export function RunConversation({ controls, items, busy, onDecide, showRunId = t
                       </div>
                     )}
                     {item.output && (item.kind === "chat"
-                      ? <div className="workbench-markdown"><Markdown skipHtml>{item.output}</Markdown></div>
+                      ? <MessageResponse text={item.output} streaming={item.status === "running"} />
                       : <p className="workbench-result whitespace-pre-wrap break-words">{item.output}</p>)}
                     {!!executedTasks(item).tools.length && <ToolTrace prefix={t.tools} {...executedTasks(item)} />}
                     {item.model_label && (item.workflow_brief || item.kind === "pipeline") && (

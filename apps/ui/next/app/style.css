@@ -1,3 +1,4 @@
 @import "@xyflow/react/dist/style.css";
 @import "tailwindcss";
+@import "@workbench/design-tokens/typeset.css";
 @import "@workbench/design-tokens/theme.css";

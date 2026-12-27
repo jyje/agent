@@ -6,6 +6,7 @@
     "./icons/*": "./icons/*",
     "./locale": "./locale.ts",
     "./theme.css": "./theme.css",
+    "./typeset.css": "./typeset.css",
     "./workspace": "./workspace.ts",
     "./workflow-replay": "./workflow-replay.ts",
     "./workflow": "./workflow.ts"
