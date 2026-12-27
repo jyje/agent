@@ -7,14 +7,14 @@ import os
 import re
 import secrets
 import tempfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import HTTPException
 
-from agent_workbench_core import compute_config_hash
+from agent_workbench_core import ProviderSettings, compute_config_hash
 
 from .device_store import write_private
 
@@ -60,6 +60,18 @@ class SavedProvider:
             api_key=self.api_key,
             static_models=self.models,
             discovery_enabled=self.discovery_enabled,
+        )
+
+    def with_settings(self, settings: ProviderSettings | None) -> SavedProvider:
+        """The file holds the connection and initial values. The user's own settings are in the database."""
+        if settings is None:
+            return self
+        return replace(
+            self,
+            models=self.models if settings.models is None else list(settings.models),
+            discovery_enabled=(
+                self.discovery_enabled if settings.discovery_enabled is None else settings.discovery_enabled
+            ),
         )
 
     def public(self) -> dict[str, object]:
@@ -234,8 +246,6 @@ def update_provider(
     base_url: str | None = None,
     api_key: str | None = None,
     enabled: bool | None = None,
-    models: list[str] | None = None,
-    discovery_enabled: bool | None = None,
     user: str | None = None,
 ) -> SavedProvider:
     items = load_providers(user)
@@ -255,10 +265,6 @@ def update_provider(
         target.api_key = cleaned_key
     if enabled is not None:
         target.enabled = enabled
-    if models is not None:
-        target.models = [m.strip() for m in models if m and m.strip()]
-    if discovery_enabled is not None:
-        target.discovery_enabled = discovery_enabled
     save_providers(items, user)
     return target
 

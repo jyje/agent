@@ -46,8 +46,8 @@ def _trace_clients(transport, timeout: float) -> dict:
     }
 
 
-def make_chat_model(*, provider: str | None = None, model: str | None = None) -> BaseChatModel:
-    """Create a LangChain-compatible model using explicit settings or the environment."""
+def default_model(provider: str | None = None, model: str | None = None) -> tuple[str, str]:
+    """Provider and model from explicit settings or the environment. The model is empty when unset."""
     legacy = os.getenv("AGENT_MODEL", "").strip()
     prefix, separator, suffix = legacy.partition(":")
     legacy_provider = prefix.lower() if separator and prefix.lower() in DEFAULT_MODELS else ""
@@ -55,18 +55,28 @@ def make_chat_model(*, provider: str | None = None, model: str | None = None) ->
     if selected not in DEFAULT_MODELS:
         raise ProviderConfigurationError(f"LLM_PROVIDER must be one of: {', '.join(DEFAULT_MODELS)}.")
     legacy_model = suffix if legacy_provider == selected else legacy if not legacy_provider else ""
-    name = (model or os.getenv("LLM_MODEL") or legacy_model or DEFAULT_MODELS[selected]).strip()
-    if selected == "fake":
-        return FakeLLM(latency=float(os.getenv("AGENT_FAKE_LATENCY") or os.getenv("ORBIT_FAKE_LATENCY", "0.6")))
-    if not name:
-        raise ProviderConfigurationError("Set LLM_MODEL to a model or deployment name.")
+    return selected, (model or os.getenv("LLM_MODEL") or legacy_model or DEFAULT_MODELS[selected]).strip()
 
+
+def model_timeout() -> float:
     try:
-        timeout = float(os.getenv("LLM_TIMEOUT", "180"))
+        timeout = float(os.getenv("LLM_TIMEOUT") or "180")
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError
     except ValueError:
         raise ProviderConfigurationError("LLM_TIMEOUT must be a positive number of seconds.") from None
+    return timeout
+
+
+def make_chat_model(*, provider: str | None = None, model: str | None = None) -> BaseChatModel:
+    """Create a LangChain-compatible model using explicit settings or the environment."""
+    selected, name = default_model(provider, model)
+    if selected == "fake":
+        return FakeLLM(latency=float(os.getenv("AGENT_FAKE_LATENCY") or os.getenv("ORBIT_FAKE_LATENCY", "0.6")))
+    if not name:
+        raise ProviderConfigurationError("Choose a model, or set LLM_MODEL to a default one.")
+
+    timeout = model_timeout()
 
     if selected == "codex":
         from langchain_openai.chat_models.codex import _ChatOpenAICodex

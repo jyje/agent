@@ -4,20 +4,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import re
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
 import httpx
 from langchain_core.language_models.chat_models import BaseChatModel
+from pydantic import BaseModel, Field, field_validator
 
 from .fake_llm import FakeLLM
 from .providers import ProviderConfigurationError, _trace_clients
+
+logger = logging.getLogger(__name__)
 
 ProviderKind = Literal[
     "fake",
@@ -33,6 +37,8 @@ ProviderKind = Literal[
 
 ModelSource = Literal["static", "discovered"]
 RuntimeOrigin = Literal["local", "remote"]
+# "off" means that only the models added by hand are listed.
+DiscoveryStatus = Literal["ok", "failed", "off"]
 
 DISCOVERY_DEPTH_HEADER = "X-Agent-Discovery-Depth"
 MAX_DISCOVERY_DEPTH = 1
@@ -53,7 +59,7 @@ DEFAULT_STATIC_MODELS: dict[str, list[str]] = {
 }
 
 _EXCLUDED_MODEL_RE = re.compile(
-    r"embedding|embedqa|rerank|whisper|tts|audio|image-|imagen|veo-|aqa|realtime|transcribe|moderation|dall-e|deep-research",
+    r"embed|rerank|whisper|tts|audio|image|imagen|\bflux|veo-|aqa|realtime|transcribe|moderation|dall-e|deep-research",
     re.I,
 )
 _MODEL_ID_RE = re.compile(r"^[a-zA-Z0-9._:/+-]{1,200}$")
@@ -78,6 +84,28 @@ def selectable_model(provider_type: str, name: str, *, custom_base: bool = False
     if not custom_base and provider_type == "gemini" and not name.startswith(("gemini-", "gemma-")):
         return False
     return not _EXCLUDED_MODEL_RE.search(name)
+
+
+def valid_model_id(name: str) -> bool:
+    """Accept any well-formed ID. Models that an operator adds by hand skip the chat-model filter."""
+    return bool(_MODEL_ID_RE.fullmatch(name))
+
+
+class ProviderSettings(BaseModel):
+    """One user's discovery settings for a provider. None follows the server's initial value."""
+
+    discovery_enabled: bool | None = None
+    models: list[str] | None = Field(default=None, max_length=200)
+
+    @field_validator("models")
+    @classmethod
+    def _clean_models(cls, models: list[str] | None) -> list[str] | None:
+        if models is None:
+            return None
+        cleaned = _dedupe_preserve([m.strip() for m in models if m.strip()])
+        if invalid := next((m for m in cleaned if not valid_model_id(m)), None):
+            raise ValueError(f"Invalid model ID: {invalid[:80]}")
+        return cleaned
 
 
 def key_fingerprint(api_key: str | None) -> str:
@@ -125,6 +153,39 @@ class ProviderSpec:
     def custom_base(self) -> bool:
         default = DEFAULT_PROVIDER_BASE_URLS.get(self.type, "")
         return bool(self.base_url and default and self.base_url.rstrip("/") != default)
+
+    @property
+    def models_url(self) -> str:
+        """Where the provider's API lists its models."""
+        base = self.base_url.rstrip("/")
+        # Anthropic clients take a base URL without /v1 and add it themselves.
+        if self.type == "anthropic-compatible" and not base.endswith("/v1"):
+            base += "/v1"
+        return base + "/models"
+
+    @property
+    def bearer(self) -> bool:
+        """Anthropic-compatible gateways accept a bearer token in place of x-api-key."""
+        return self.extra.get("auth") == "bearer"
+
+    def with_settings(self, settings: ProviderSettings | None) -> ProviderSpec:
+        """Put one user's settings over the initial values from the environment."""
+        if settings is None:
+            return self
+        return replace(
+            self,
+            static_models=self.static_models if settings.models is None else list(settings.models),
+            discovery_enabled=(
+                self.discovery_enabled if settings.discovery_enabled is None else settings.discovery_enabled
+            ),
+        )
+
+    @property
+    def connection_hash(self) -> str:
+        """Identifies the connection alone, so users with different settings share one cached list."""
+        return compute_config_hash(
+            provider_type=self.type, base_url=self.base_url, api_key=self.api_key, extra=self.extra
+        )
 
     @property
     def config_hash(self) -> str:
@@ -179,6 +240,7 @@ class ProviderCatalogEntry:
     models: list[ModelEntry] = field(default_factory=list)
     runtimes: list[RuntimeOrigin] = field(default_factory=list)
     truncated: bool = False
+    discovery: DiscoveryStatus = "off"
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -192,6 +254,7 @@ class ProviderCatalogEntry:
             "models": [m.as_dict() for m in self.models],
             "runtimes": list(self.runtimes),
             "truncated": self.truncated,
+            "discovery": self.discovery,
         }
 
 
@@ -266,8 +329,11 @@ def merge_provider_catalogs(
                 models=merge_model_entries([], entry.models),
                 runtimes=list(_dedupe_preserve(list(entry.runtimes))),  # type: ignore[arg-type]
                 truncated=entry.truncated,
+                discovery=entry.discovery,
             )
         else:
+            if "ok" in (existing.discovery, entry.discovery):
+                existing.discovery = "ok"
             existing.models = merge_model_entries(existing.models, entry.models)
             existing.runtimes = _dedupe_preserve([*existing.runtimes, *entry.runtimes])  # type: ignore[assignment]
             existing.has_key = existing.has_key or entry.has_key
@@ -284,7 +350,7 @@ def merge_provider_catalogs(
 
 
 class DiscoveryCache:
-    """In-memory TTL cache keyed by (provider_id, config_hash)."""
+    """In-memory TTL cache keyed by (provider_id, hash of its connection)."""
 
     def __init__(self, ttl_seconds: float = 300.0):
         self.ttl_seconds = ttl_seconds
@@ -355,6 +421,20 @@ def _load_json_providers(path: Path) -> list[ProviderSpec]:
     return specs
 
 
+def discovery_enabled(prefix: str, env: Mapping[str, str]) -> bool:
+    """Read <PREFIX>_DISCOVERY, then LLM_DISCOVERY for every provider. Discovery is on by default."""
+    for name in dict.fromkeys((f"{prefix}_DISCOVERY", "LLM_DISCOVERY")):
+        raw = env.get(name, "").strip().lower()
+        if not raw:
+            continue
+        if raw in {"1", "true"}:
+            return True
+        if raw in {"0", "false"}:
+            return False
+        raise ProviderConfigurationError(f"{name} must be true or false.")
+    return True
+
+
 def load_provider_specs(
     *,
     data_dir: Path | None = None,
@@ -377,40 +457,46 @@ def load_provider_specs(
             return [m.strip() for m in raw.split(",") if m.strip()]
         return list(default or [])
 
-    env_defs: list[tuple[str, ProviderKind, str, str, str, list[str]]] = [
-        ("openai", "openai", "OpenAI API", environ.get("OPENAI_BASE_URL", DEFAULT_PROVIDER_BASE_URLS["openai"]), environ.get("OPENAI_API_KEY", ""), _split_models("OPENAI_MODELS", DEFAULT_STATIC_MODELS["openai"])),
-        ("anthropic", "anthropic", "Anthropic API", environ.get("ANTHROPIC_BASE_URL", DEFAULT_PROVIDER_BASE_URLS["anthropic"]), environ.get("ANTHROPIC_API_KEY", ""), _split_models("ANTHROPIC_MODELS")),
-        ("gemini", "gemini", "Google AI API", environ.get("GEMINI_BASE_URL", DEFAULT_PROVIDER_BASE_URLS["gemini"]), environ.get("GEMINI_API_KEY", ""), _split_models("GEMINI_MODELS")),
-        ("nim", "nim", "NVIDIA NIM API", environ.get("NVIDIA_BASE_URL", DEFAULT_PROVIDER_BASE_URLS["nim"]), environ.get("NVIDIA_API_KEY", ""), _split_models("NVIDIA_MODELS", DEFAULT_STATIC_MODELS["nim"])),
-        ("openrouter", "openrouter", "OpenRouter", environ.get("OPENROUTER_BASE_URL", DEFAULT_PROVIDER_BASE_URLS["openrouter"]), environ.get("OPENROUTER_API_KEY", ""), _split_models("OPENROUTER_MODELS")),
-        ("litellm", "litellm", "LiteLLM Proxy", environ.get("LITELLM_BASE_URL", ""), environ.get("LITELLM_API_KEY", ""), _split_models("LITELLM_MODELS")),
-        ("openai-compatible", "openai-compatible", "OpenAI Compatible", environ.get("LLM_BASE_URL", ""), environ.get("LLM_API_KEY", ""), _split_models("LLM_MODELS")),
-        ("anthropic-compatible", "anthropic-compatible", "Anthropic Compatible", environ.get("LLM_BASE_URL", ""), environ.get("LLM_AUTH_TOKEN") or environ.get("LLM_API_KEY", ""), _split_models("LLM_MODELS")),
+    llm_provider = environ.get("LLM_PROVIDER", "").strip().lower()
+    # (id and type, name, variable prefix)
+    env_defs: list[tuple[ProviderKind, str, str]] = [
+        ("openai", "OpenAI API", "OPENAI"),
+        ("anthropic", "Anthropic API", "ANTHROPIC"),
+        ("gemini", "Google AI API", "GEMINI"),
+        ("nim", "NVIDIA NIM API", "NVIDIA"),
+        ("openrouter", "OpenRouter", "OPENROUTER"),
+        ("litellm", "LiteLLM Proxy", "LITELLM"),
+        ("openai-compatible", "OpenAI Compatible", "LLM"),
+        ("anthropic-compatible", "Anthropic Compatible", "LLM"),
     ]
-    for pid, ptype, name, base_url, api_key, models in env_defs:
-        if pid in seen_ids:
+    for ptype, name, prefix in env_defs:
+        if ptype in seen_ids:
             continue
-        if ptype in {"litellm", "openai-compatible", "anthropic-compatible"}:
-            if not (api_key.strip() and base_url.strip()):
-                continue
-        elif not api_key.strip():
+        base_url = environ.get(f"{prefix}_BASE_URL", "").strip() or DEFAULT_PROVIDER_BASE_URLS.get(ptype, "")
+        api_key = environ.get(f"{prefix}_API_KEY", "").strip()
+        extra: dict[str, object] = {}
+        if ptype == "anthropic-compatible" and (token := environ.get("LLM_AUTH_TOKEN", "").strip()):
+            api_key, extra = token, {"auth": "bearer"}
+        if not (api_key and base_url):
             continue
-        if ptype == "openai-compatible" and environ.get("LLM_PROVIDER", "").strip().lower() == "anthropic-compatible":
+        # Both generic providers read the LLM_ variables, so LLM_PROVIDER picks the protocol.
+        if ptype == "openai-compatible" and llm_provider == "anthropic-compatible":
             continue
-        if ptype == "anthropic-compatible" and environ.get("LLM_PROVIDER", "").strip().lower() != "anthropic-compatible":
+        if ptype == "anthropic-compatible" and llm_provider != "anthropic-compatible":
             continue
         specs.append(
             ProviderSpec(
-                id=pid,
+                id=ptype,
                 type=ptype,
                 name=name,
-                base_url=base_url.strip().rstrip("/"),
-                api_key=api_key.strip(),
-                static_models=models,
-                discovery_enabled=True,
+                base_url=base_url.rstrip("/"),
+                api_key=api_key,
+                static_models=_split_models(f"{prefix}_MODELS", DEFAULT_STATIC_MODELS.get(ptype)),
+                discovery_enabled=discovery_enabled(prefix, environ),
+                extra=extra,
             )
         )
-        seen_ids.add(pid)
+        seen_ids.add(ptype)
 
     # Include FakeLLM when requested or when no live provider keys are configured.
     if environ.get("LLM_PROVIDER", "").strip().lower() == "fake" or environ.get("AGENT_ENABLE_FAKE", "").strip() == "1" or not specs:
@@ -437,36 +523,30 @@ async def discover_provider_models(
     max_depth: int = MAX_DISCOVERY_DEPTH,
     visited: set[str] | None = None,
 ) -> ProviderCatalogEntry:
-    """Resolve static + discovered models for a single provider, unioned by config_hash."""
+    """List the provider's own models first, then the ones added by hand."""
     static_entries = [
         ModelEntry(id=m, label=m, sources=["static"], runtimes=[runtime])
         for m in _dedupe_preserve(list(spec.static_models))
-        if selectable_model(spec.type, m, custom_base=spec.custom_base) or spec.type == "fake"
+        if valid_model_id(m)
     ]
-    seen_urls = set(visited or ())
     truncated = False
+    status: DiscoveryStatus = "off"
     discovered_entries: list[ModelEntry] = []
 
     if spec.discovery_enabled and spec.type != "fake" and spec.base_url and spec.api_key:
-        norm_url = spec.base_url.rstrip("/")
-        if depth >= max_depth:
-            truncated = True
-        elif norm_url in seen_urls:
+        if depth >= max_depth or spec.base_url.rstrip("/") in (visited or ()):
             truncated = True
         else:
-            seen_urls.add(norm_url)
-            cached = cache.get(spec.id, spec.config_hash) if cache is not None else None
-            if cached is not None:
-                discovered_entries = [
-                    ModelEntry(id=e.id, label=e.label, sources=list(e.sources), runtimes=[runtime])
-                    for e in cached
-                ]
-            else:
-                discovered_entries = await _fetch_remote_models(
-                    spec, runtime=runtime, depth=depth + 1, client=client
-                )
-                if cache is not None and discovered_entries:
-                    cache.put(spec.id, spec.config_hash, discovered_entries)
+            cached = cache.get(spec.id, spec.connection_hash) if cache is not None else None
+            if cached is None:
+                cached = await _fetch_models(spec, runtime=runtime, depth=depth + 1, client=client)
+                if cache is not None and cached:
+                    cache.put(spec.id, spec.connection_hash, cached)
+            status = "failed" if cached is None else "ok"
+            discovered_entries = [
+                ModelEntry(id=e.id, label=e.label, sources=list(e.sources), runtimes=[runtime])
+                for e in cached or []
+            ]
 
     return ProviderCatalogEntry(
         id=spec.id,
@@ -476,37 +556,42 @@ async def discover_provider_models(
         config_hash=spec.config_hash,
         enabled=spec.enabled,
         has_key=bool(spec.api_key),
-        models=merge_model_entries(static_entries, discovered_entries),
+        models=merge_model_entries(discovered_entries, static_entries),
         runtimes=[runtime],
         truncated=truncated,
+        discovery=status,
     )
 
 
-async def _fetch_remote_models(
+async def _fetch_models(
     spec: ProviderSpec,
     *,
     runtime: RuntimeOrigin,
     depth: int,
     client: httpx.AsyncClient | None = None,
-) -> list[ModelEntry]:
+) -> list[ModelEntry] | None:
+    """Ask the provider for its models. None means that the request failed."""
+    anthropic = spec.type in {"anthropic", "anthropic-compatible"}
     headers = (
-        {"x-api-key": spec.api_key, "anthropic-version": ANTHROPIC_VERSION}
-        if spec.type in {"anthropic", "anthropic-compatible"}
+        {"x-api-key": spec.api_key}
+        if anthropic and not spec.bearer
         else {"Authorization": f"Bearer {spec.api_key}"}
     )
+    if anthropic:
+        headers["anthropic-version"] = ANTHROPIC_VERSION
     if depth > 0 and spec.custom_base:
         headers[DISCOVERY_DEPTH_HEADER] = str(depth)
-    params = {"limit": 1000} if spec.type in {"anthropic", "anthropic-compatible"} else None
-    url = spec.base_url.rstrip("/") + "/models"
+    params = {"limit": 1000} if anthropic else None
     own_client = client is None
-    http = client or httpx.AsyncClient(timeout=15)
+    # Shorter than the API's wait for this server's catalog, so one slow provider cannot hide the others.
+    http = client or httpx.AsyncClient(timeout=10)
     try:
-        response = await http.get(url, headers=headers, params=params)
+        response = await http.get(spec.models_url, headers=headers, params=params)
         response.raise_for_status()
         payload = response.json()
         entries = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(entries, list):
-            return []
+            raise ValueError("Unexpected models payload")
         result: list[ModelEntry] = []
         for item in entries:
             if not isinstance(item, dict) or not isinstance(item.get("id"), str):
@@ -518,8 +603,11 @@ async def _fetch_remote_models(
             label = display if isinstance(display, str) and display else model_id
             result.append(ModelEntry(id=model_id, label=label, sources=["discovered"], runtimes=[runtime]))
         return result
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        return []
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        # Neither the key nor the response body belongs in the log.
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
+        logger.warning("Model discovery failed for provider %s (%s)", spec.id, status)
+        return None
     finally:
         if own_client:
             await http.aclose()
@@ -577,7 +665,8 @@ def build_chat_model(
             return ChatAnthropic(
                 model=chosen,
                 base_url=base,
-                api_key=resolved_key,
+                api_key=None if spec.bearer else resolved_key,
+                auth_token=resolved_key if spec.bearer else None,
                 timeout=timeout,
                 max_retries=1,
                 max_tokens=8192,

@@ -130,6 +130,26 @@ def test_saved_providers_crud_uniqueness_and_discovery(monkeypatch, tmp_path):
             assert models.model_label(chat_model) == "gemini-2.5-flash"
             assert chat_model.openai_api_base == models.BASE["gemini"]
 
+            # Discovery settings go to the database, so the file keeps its initial values.
+            before = saved_path.read_text(encoding="utf-8")
+            manual = await api.patch(
+                f"/providers/saved/{gemini_id}",
+                json={"discovery_enabled": False, "models": ["gemini-mine", "tuned/image-chat"]},
+            )
+            assert manual.json()["discovery_enabled"] is False
+            assert manual.json()["customized"] is True
+            assert json.loads(saved_path.read_text(encoding="utf-8")) == json.loads(before)
+            assert (await api.post(f"/providers/saved/{gemini_id}/models")).json() == {
+                "gemini-mine": "gemini-mine", "tuned/image-chat": "tuned/image-chat"}
+            tuned = httpx.Request("POST", "http://test/runs", headers={
+                "x-agent-provider": gemini_id, "x-agent-model": "tuned/image-chat"})
+            assert models.model_label(models.selected_model(tuned, False)) == "tuned/image-chat"
+            reset = await api.patch(
+                f"/providers/saved/{gemini_id}", json={"discovery_enabled": None, "models": None}
+            )
+            assert (reset.json()["discovery_enabled"], reset.json()["models"]) == (True, [])
+            assert reset.json()["customized"] is False
+
             # Delete provider.
             deleted = await api.delete(f"/providers/saved/{anthropic_id}")
             assert deleted.status_code == 200

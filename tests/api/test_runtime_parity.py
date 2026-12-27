@@ -232,8 +232,9 @@ def test_catalog_endpoint_merges_remote_and_enforces_depth_limit(monkeypatch, tm
     class FakeRemote:
         mode = "remote"
 
-        async def remote_catalog(self, *, depth=0):
+        async def remote_catalog(self, *, depth=0, settings=None):
             assert depth == 0
+            assert settings == {}
             return {
                 "providers": [
                     {

@@ -6,13 +6,17 @@ import asyncio
 import json
 
 import httpx
+import pytest
 
 from agent_workbench_core import (
     MAX_DISCOVERY_DEPTH,
     DiscoveryCache,
     ModelEntry,
     ProviderCatalogEntry,
+    ProviderConfigurationError,
+    ProviderSettings,
     ProviderSpec,
+    build_chat_model,
     compute_config_hash,
     discover_provider_models,
     load_provider_specs,
@@ -160,12 +164,15 @@ def test_discovery_union_cache_eviction_and_depth_one_cap():
             assert {m.id for m in first.models} == {"gpt-5-mini", "gpt-4o", "gpt-4.1"}
             assert len(calls) == 1
 
-            # Second call with same config_hash hits cache.
+            # A second call for the same connection hits the cache, even with another user's settings.
             second = await discover_provider_models(spec, cache=cache, client=client, depth=0)
             assert {m.id for m in second.models} == {"gpt-5-mini", "gpt-4o", "gpt-4.1"}
+            other = spec.with_settings(ProviderSettings(models=["gpt-mine"]))
+            assert [m.id for m in (await discover_provider_models(other, cache=cache, client=client)).models] == [
+                "gpt-5-mini", "gpt-4.1", "gpt-mine"]
             assert len(calls) == 1
 
-            # Rotating key changes config_hash and evicts stale cache entry.
+            # Rotating the key changes the connection and evicts the stale entry.
             rotated = ProviderSpec(
                 id="openai",
                 type="openai",
@@ -178,8 +185,8 @@ def test_discovery_union_cache_eviction_and_depth_one_cap():
             assert rotated.config_hash != spec.config_hash
             third = await discover_provider_models(rotated, cache=cache, client=client, depth=0)
             assert len(calls) == 2
-            assert cache.get(spec.id, spec.config_hash) is None
-            assert cache.get(rotated.id, rotated.config_hash) is not None
+            assert cache.get(spec.id, spec.connection_hash) is None
+            assert cache.get(rotated.id, rotated.connection_hash) is not None
             assert {m.id for m in third.models} == {"gpt-5-mini", "gpt-4.1"}
 
             # Recursion depth cap: depth >= MAX_DISCOVERY_DEPTH skips remote discovery.
@@ -231,3 +238,90 @@ def test_merge_provider_catalogs_stops_at_max_depth():
     assert len(result) == 1
     assert result[0].id == "fake"
     assert result[0].truncated is True
+
+
+LITELLM_ENV = {
+    "LLM_PROVIDER": "litellm",
+    "LITELLM_BASE_URL": "http://litellm.test:4000/v1",
+    "LITELLM_API_KEY": "sk-test",
+}
+
+
+def _catalog(env, handler):
+    """Resolve the one provider that env configures and return it with the requests it made."""
+    seen: list[httpx.Request] = []
+
+    def record(request):
+        seen.append(request)
+        return handler(request)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(record)) as client:
+            [spec] = load_provider_specs(env=env)
+            return await discover_provider_models(spec, client=client)
+
+    return asyncio.run(run()), seen
+
+
+def _listing(*ids):
+    return lambda _request: httpx.Response(200, json={"object": "list", "data": [{"id": i} for i in ids]})
+
+
+def test_discovered_models_lead_and_manual_ones_are_added():
+    entry, [request] = _catalog(
+        LITELLM_ENV | {"LITELLM_MODELS": "team/manual, google/gemma-4-31b-it, nvidia/embed-by-hand"},
+        _listing("google/gemma-4-31b-it", "openai/gpt-oss-20b", "nvidia/llama-nemotron-embed-1b-v2",
+                 "qwen/qwen-image", "black-forest-labs/flux.2-klein-4b", "openrouter/*"),
+    )
+    assert str(request.url) == "http://litellm.test:4000/v1/models"
+    assert request.headers["authorization"] == "Bearer sk-test"
+    # Embedding, image and wildcard entries are not chat models. An ID added by hand is trusted.
+    assert [(m.id, m.sources) for m in entry.models] == [
+        ("google/gemma-4-31b-it", ["discovered", "static"]),
+        ("openai/gpt-oss-20b", ["discovered"]),
+        ("team/manual", ["static"]),
+        ("nvidia/embed-by-hand", ["static"]),
+    ]
+    assert entry.discovery == "ok"
+
+
+@pytest.mark.parametrize("env", [{"LITELLM_DISCOVERY": "false"}, {"LLM_DISCOVERY": "0"}])
+def test_discovery_can_be_turned_off(env):
+    entry, requests = _catalog(LITELLM_ENV | env | {"LITELLM_MODELS": "team/manual"}, _listing("other"))
+    assert requests == []
+    assert [m.id for m in entry.models] == ["team/manual"]
+    assert entry.discovery == "off"
+
+
+def test_provider_setting_wins_over_the_shared_one():
+    env = LITELLM_ENV | {"OPENAI_API_KEY": "sk-openai", "LLM_DISCOVERY": "false", "LITELLM_DISCOVERY": "true"}
+    assert {s.id: s.discovery_enabled for s in load_provider_specs(env=env)} == {"openai": False, "litellm": True}
+    with pytest.raises(ProviderConfigurationError, match="LITELLM_DISCOVERY must be true or false"):
+        load_provider_specs(env=LITELLM_ENV | {"LITELLM_DISCOVERY": "maybe"})
+
+
+@pytest.mark.parametrize("response", [httpx.Response(401), httpx.Response(200, json=[]), httpx.Response(200, text="<html>")])
+def test_failed_discovery_keeps_manual_models_and_is_reported(response, caplog):
+    entry, _ = _catalog(LITELLM_ENV | {"LITELLM_MODELS": "team/manual"}, lambda _request: response)
+    assert [m.id for m in entry.models] == ["team/manual"]
+    assert entry.discovery == "failed"
+    assert "litellm" in caplog.text and "sk-test" not in caplog.text
+
+
+@pytest.mark.parametrize("base", ["http://gateway.test", "http://gateway.test/", "http://gateway.test/v1"])
+@pytest.mark.parametrize(("credential", "header", "value"), [
+    ("LLM_API_KEY", "x-api-key", "test"), ("LLM_AUTH_TOKEN", "authorization", "Bearer test"),
+])
+def test_anthropic_compatible_discovery_follows_its_api(base, credential, header, value):
+    env = {"LLM_PROVIDER": "anthropic-compatible", "LLM_BASE_URL": base, credential: "test"}
+    entry, [request] = _catalog(env, _listing("claude-test"))
+    assert request.url.path == "/v1/models"
+    assert request.headers["anthropic-version"]
+    assert request.headers[header] == value
+    assert ("x-api-key" in request.headers) != ("authorization" in request.headers)
+    assert [m.id for m in entry.models] == ["claude-test"]
+
+    [spec] = load_provider_specs(env=env)
+    model = build_chat_model(spec, "claude-test")
+    sent = model.anthropic_auth_token if credential == "LLM_AUTH_TOKEN" else model.anthropic_api_key
+    assert sent.get_secret_value() == "test"

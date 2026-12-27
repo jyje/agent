@@ -12,12 +12,15 @@ import os
 from pathlib import Path
 
 from agent_workbench_core import (
+    ProviderConfigurationError,
     ProviderSpec,
     build_chat_agent,
     build_chat_model,
+    default_model,
     load_provider_specs,
     make_chat_model,
-    selectable_model,
+    model_timeout,
+    valid_model_id,
 )
 from agent_workbench_core.runtime import workflow
 from agent_workbench_core.workflow_execution import (
@@ -25,6 +28,7 @@ from agent_workbench_core.workflow_execution import (
     build_workflow_executor,
     review_handler,
 )
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 
 from apps.api.aegra.telemetry import WorkerTracing, traced_task
@@ -40,6 +44,24 @@ def _data_dir() -> Path | None:
     return Path("/var/lib/jyje-agent") if Path("/var/lib/jyje-agent").is_dir() else None
 
 
+class MissingModel(BaseChatModel):
+    """Stands in while a server has no default model.
+
+    Aegra also builds the graph to read or change a thread's state, and then it passes no model.
+    So building must work, and only a run that chose no model may fail.
+    """
+
+    @property
+    def _llm_type(self) -> str:
+        return "missing"
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        raise ProviderConfigurationError("Choose a model, or set LLM_MODEL to a default one.")
+
+
 def resolve_server_model(configurable: dict | None):
     """Resolve a chat model from Aegra's full server-side provider list."""
     cfg = configurable or {}
@@ -51,6 +73,8 @@ def resolve_server_model(configurable: dict | None):
     by_id = {spec.id: spec for spec in specs}
 
     if not requested_provider or requested_provider == "server":
+        if not requested_model and not default_model()[1]:
+            return MissingModel()
         return make_chat_model(model=requested_model or None)
 
     spec = by_id.get(requested_provider)
@@ -62,11 +86,15 @@ def resolve_server_model(configurable: dict | None):
     if spec is None:
         raise ValueError(f"Provider '{requested_provider}' is not configured on this Aegra server.")
 
-    chosen_model = requested_model or (spec.static_models[0] if spec.static_models else "")
-    if chosen_model and spec.type != "fake" and not selectable_model(spec.type, chosen_model, custom_base=spec.custom_base):
-        raise ValueError(f"Model '{chosen_model}' is not selectable for provider '{spec.id}'.")
+    chosen_model = requested_model
+    if not chosen_model:
+        provider, name = default_model()
+        chosen_model = name if provider == spec.id else next(iter(spec.static_models), "")
+    elif not valid_model_id(chosen_model):
+        # Users add their own IDs, so the provider and its key decide what may run.
+        raise ValueError(f"Model '{chosen_model[:80]}' is not a valid model ID.")
 
-    return build_chat_model(spec, chosen_model or None, effort=requested_effort)
+    return build_chat_model(spec, chosen_model or None, effort=requested_effort, timeout=model_timeout())
 
 
 pipeline = workflow.compile()

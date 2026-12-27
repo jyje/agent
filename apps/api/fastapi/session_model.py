@@ -22,6 +22,7 @@ from agent_workbench_core import (
     MAX_DISCOVERY_DEPTH,
     DiscoveryCache,
     FakeLLM,
+    ProviderSettings,
     ProviderSpec,
     build_chat_agent,
     compute_config_hash,
@@ -30,13 +31,15 @@ from agent_workbench_core import (
     merge_provider_catalogs,
     normalize_model_id as _normalize_model_id,
     selectable_model as selectable,
+    valid_model_id,
 )
-from .auth import require_principal
+from .auth import Principal, ensure_browser_principal, require_principal
 from .device_models import Codex, Copilot, DeviceModel, IncompatibleCLI
 from .device_store import agent_header, device_directory, write_private
 from .provider_store import (
     DEFAULT_BASE_URLS,
     ProviderType,
+    SavedProvider,
     create_provider,
     delete_provider,
     get_provider,
@@ -149,19 +152,56 @@ class SavedProviderCreate(BaseModel):
     discovery_enabled: bool = True
 
 
-class SavedProviderUpdate(BaseModel):
+class SavedProviderUpdate(ProviderSettings):
     name: str | None = None
     api_key: str | None = None
     base_url: str | None = None
     enabled: bool | None = None
-    models: list[str] | None = None
-    discovery_enabled: bool | None = None
+
+
+# Providers that a server can take from its environment.
+SERVER_PROVIDERS = {*DEFAULT_BASE_URLS, "nim", "openrouter", "litellm", "openai-compatible", "anthropic-compatible"}
+
+
+async def user_settings(request: Request, principal: Principal) -> dict[str, ProviderSettings]:
+    """The user's discovery settings by provider ID. They go over the server's initial values."""
+    store = getattr(request.app.state, "store", None)
+    return await store.provider_settings(principal.owner) if store is not None else {}
+
+
+async def save_user_settings(
+    request: Request, response: Response, principal: Principal, provider_id: str, change: ProviderSettings
+) -> Principal:
+    store = getattr(request.app.state, "store", None)
+    if store is None:
+        raise HTTPException(503, "Provider settings need a durable store.")
+    principal = ensure_browser_principal(request, response, principal)
+    await store.save_provider_settings(principal.owner, provider_id, change)
+    return principal
+
+
+def public_saved(saved: SavedProvider, settings: ProviderSettings | None) -> dict[str, object]:
+    return {**saved.with_settings(settings).public(), "customized": settings is not None}
+
+
+@router.patch("/settings/{provider_id}")
+async def patch_provider_settings(
+    provider_id: str, change: ProviderSettings, request: Request, response: Response
+) -> dict[str, object]:
+    """Change the signed-in user's discovery settings. A null goes back to the server's initial value."""
+    principal = await require_principal(request, getattr(request.app.state, "store", None))
+    if provider_id not in SERVER_PROVIDERS and get_provider(provider_id, user=principal.user) is None:
+        raise HTTPException(404, "Provider not found.")
+    principal = await save_user_settings(request, response, principal, provider_id, change)
+    saved = (await user_settings(request, principal)).get(provider_id)
+    return {**(saved or ProviderSettings()).model_dump(), "customized": saved is not None}
 
 
 @router.get("/saved")
 async def list_saved_providers(request: Request) -> list[dict[str, object]]:
     principal = await require_principal(request, getattr(request.app.state, "store", None))
-    return [item.public() for item in load_providers(user=principal.user)]
+    settings = await user_settings(request, principal)
+    return [public_saved(item, settings.get(item.id)) for item in load_providers(user=principal.user)]
 
 
 @router.post("/saved")
@@ -183,12 +223,12 @@ async def create_saved_provider(
         discovery_enabled=body.discovery_enabled,
         user=principal.user,
     )
-    return entry.public()
+    return public_saved(entry, None)
 
 
 @router.patch("/saved/{provider_id}")
 async def patch_saved_provider(
-    provider_id: str, body: SavedProviderUpdate, request: Request
+    provider_id: str, body: SavedProviderUpdate, request: Request, response: Response
 ) -> dict[str, object]:
     principal = await require_principal(request, getattr(request.app.state, "store", None))
     existing = get_provider(provider_id, user=principal.user)
@@ -208,17 +248,25 @@ async def patch_saved_provider(
         base_url=body.base_url,
         api_key=body.api_key,
         enabled=body.enabled,
-        models=body.models,
-        discovery_enabled=body.discovery_enabled,
         user=principal.user,
     )
-    return entry.public()
+    changed = body.model_dump(include=body.model_fields_set & set(ProviderSettings.model_fields))
+    if changed:
+        principal = await save_user_settings(
+            request, response, principal, provider_id, ProviderSettings(**changed)
+        )
+    return public_saved(entry, (await user_settings(request, principal)).get(provider_id))
 
 
 @router.delete("/saved/{provider_id}")
 async def remove_saved_provider(provider_id: str, request: Request) -> dict[str, bool]:
-    principal = await require_principal(request, getattr(request.app.state, "store", None))
+    store = getattr(request.app.state, "store", None)
+    principal = await require_principal(request, store)
     delete_provider(provider_id, user=principal.user)
+    if store is not None:
+        await store.save_provider_settings(
+            principal.owner, provider_id, ProviderSettings(discovery_enabled=None, models=None)
+        )
     return {"ok": True}
 
 
@@ -228,15 +276,17 @@ async def discover_saved_provider(provider_id: str, request: Request) -> dict[st
     saved = get_provider(provider_id, user=principal.user)
     if saved is None:
         raise HTTPException(404, "Provider not found.")
+    saved = saved.with_settings((await user_settings(request, principal)).get(provider_id))
     custom_base = saved.base_url.rstrip("/") != DEFAULT_BASE_URLS[saved.type]
-    merged: dict[str, str] = {m: m for m in saved.models if selectable(saved.type, m, custom_base=custom_base)}
+    # The provider's own list comes first, then the models added by hand.
+    merged: dict[str, str] = {}
     if saved.discovery_enabled:
-        discovered = await _discover_models(
+        merged = await _discover_models(
             saved.type, saved.api_key, saved.base_url, custom_base=custom_base
         )
-        # Union static + discovered models under the same saved provider config.
-        for model_id, label in discovered.items():
-            merged[model_id] = label
+    for model_id in saved.models:
+        if valid_model_id(model_id):
+            merged.setdefault(model_id, model_id)
     return merged
 
 
@@ -472,25 +522,30 @@ async def provider_catalog(request: Request) -> dict[str, object]:
 
     from .provider_store import providers_file
 
+    settings = await user_settings(request, principal)
     user_file = providers_file(user=principal.user)
     local_specs = load_provider_specs(data_dir=user_file.parent, env=os.environ)
-    local_entries = [
-        await discover_provider_models(
-            spec,
+    local_entries = await asyncio.gather(*(
+        discover_provider_models(
+            spec.with_settings(settings.get(spec.id)),
             runtime="local",
             cache=_catalog_cache,
             depth=incoming_depth,
             max_depth=MAX_DISCOVERY_DEPTH,
         )
         for spec in local_specs
-    ]
+    ))
 
     remote_entries = []
+    default: dict[str, object] = {}
     truncated = incoming_depth >= MAX_DISCOVERY_DEPTH
     runtime = getattr(request.app.state, "runtime", None)
     if runtime is not None and getattr(runtime, "mode", "local") == "remote" and incoming_depth < MAX_DISCOVERY_DEPTH:
-        remote_payload = await runtime.remote_catalog(depth=incoming_depth)
+        remote_payload = await runtime.remote_catalog(depth=incoming_depth, settings=settings)
         truncated = truncated or bool(remote_payload.get("truncated"))
+        # Older servers do not report a default. Leave it out rather than claim that there is none.
+        if "default" in remote_payload:
+            default["default"] = remote_payload["default"]
         from agent_workbench_core import ModelEntry, ProviderCatalogEntry
 
         for item in remote_payload.get("providers") or []:
@@ -518,17 +573,20 @@ async def provider_catalog(request: Request) -> dict[str, object]:
                     models=models,
                     runtimes=["remote"],
                     truncated=bool(item.get("truncated", False)),
+                    discovery=item["discovery"] if item.get("discovery") in {"ok", "failed"} else "off",
                 )
             )
 
     merged = merge_provider_catalogs(
-        local_entries,
+        list(local_entries),
         remote_entries,
         max_depth=MAX_DISCOVERY_DEPTH,
         current_depth=incoming_depth,
     )
     return {
-        "providers": [entry.as_dict() for entry in merged],
+        # Merging may add a suffix such as "@remote" to an ID.
+        "providers": [{**entry.as_dict(), "customized": entry.id.split("@")[0] in settings} for entry in merged],
+        **default,
         "depth": incoming_depth,
         "max_depth": MAX_DISCOVERY_DEPTH,
         "truncated": truncated,
@@ -590,7 +648,9 @@ def selected_model(
         raise HTTPException(422, "Unknown provider")
     check_key(resolved_provider, key, custom_base=custom_base)
     name = name or (OPENAI_MODEL if resolved_provider == "openai" else "")
-    if not selectable(resolved_provider, name, custom_base=custom_base):
+    # A saved provider also runs the IDs that its user added, whatever they are called.
+    saved_model = bool(provider and provider.startswith("prov_") and valid_model_id(name))
+    if not saved_model and not selectable(resolved_provider, name, custom_base=custom_base):
         raise HTTPException(422, "Select a chat model.")
     effort = agent_header(request, "effort").strip()
     if effort and effort not in effort_levels(resolved_provider, name):

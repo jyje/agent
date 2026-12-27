@@ -13,6 +13,7 @@ from agent_workbench_core import (
     DISCOVERY_DEPTH_HEADER,
     MAX_DISCOVERY_DEPTH,
     SURFACES_KEY,
+    ProviderSettings,
 )
 from agent_workbench_core.workflow_execution import WORKFLOW_RECURSION_LIMIT
 from langgraph.pregel.remote import RemoteGraph
@@ -411,7 +412,9 @@ class AegraRuntime:
                 "error": str(exc),
             }
 
-    async def remote_catalog(self, *, depth: int = 0) -> dict[str, object]:
+    async def remote_catalog(
+        self, *, depth: int = 0, settings: dict[str, ProviderSettings] | None = None
+    ) -> dict[str, object]:
         """Fetch the remote Aegra server's provider catalog with depth-1 recursion cap."""
         if depth >= MAX_DISCOVERY_DEPTH:
             return {
@@ -425,9 +428,14 @@ class AegraRuntime:
             headers["X-Api-Key"] = self.api_key
         try:
             async with httpx.AsyncClient(timeout=15) as client:
-                response = await client.get(
-                    f"{self.url}/providers/catalog", headers=headers
-                )
+                url = f"{self.url}/providers/catalog"
+                response = None
+                if settings:
+                    body = {"settings": {key: value.model_dump() for key, value in settings.items()}}
+                    response = await client.post(url, headers=headers, json=body)
+                # Older servers know only GET, which lists their initial values.
+                if response is None or response.status_code in {404, 405}:
+                    response = await client.get(url, headers=headers)
                 response.raise_for_status()
                 payload = response.json()
                 return payload if isinstance(payload, dict) else {"providers": [], "truncated": True}

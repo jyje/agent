@@ -1435,9 +1435,12 @@ async def resume(run_id: UUID, decision: Decision, http_request: Request) -> Sna
             raise HTTPException(409, "Run is not ready for approval") from exc
         return run.snapshot
     if decision.approved and run.snapshot.model_label:
-        model = selected_model(http_request, bool(_active_aegra()), principal.owner)
+        remote = bool(_active_aegra())
+        model = selected_model(http_request, remote, principal.owner)
+        # A remote server builds the model itself, so compare the name that the client sent.
+        chosen = agent_header(http_request, "model").strip() if remote else model_label(model)
         if (
-            model_label(model) != run.snapshot.model_label
+            chosen != run.snapshot.model_label
             or (agent_header(http_request, "provider") or None) != run.snapshot.provider
         ):
             raise HTTPException(

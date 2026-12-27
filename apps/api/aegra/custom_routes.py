@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.metadata
 import json
 import os
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, Request
+from fastapi import Body, FastAPI, Request
 
 from agent_workbench_core import (
     DISCOVERY_DEPTH_HEADER,
     MAX_DISCOVERY_DEPTH,
     DiscoveryCache,
+    ProviderSettings,
+    default_model,
     discover_provider_models,
     load_provider_specs,
 )
@@ -59,9 +63,28 @@ def _data_dir() -> Path | None:
     return Path("/var/lib/jyje-agent") if Path("/var/lib/jyje-agent").is_dir() else None
 
 
+def _default_model() -> dict[str, str] | None:
+    """The model for runs that choose none, or None when the server has no default."""
+    provider, model = default_model()
+    return {"provider": provider, "model": model} if model else None
+
+
 @app.get("/providers/catalog")
 async def provider_catalog(request: Request) -> dict[str, object]:
-    """Return this server's full provider list (static + discovered union by config hash).
+    return await build_catalog(request, {})
+
+
+@app.post("/providers/catalog")
+async def provider_catalog_for_user(
+    request: Request, settings: Annotated[dict[str, ProviderSettings], Body(embed=True)]
+) -> dict[str, object]:
+    """The same with the calling user's settings by provider ID, which the API keeps in its database."""
+    # Aegra loads this file without registering it as a module, so it cannot declare models of its own.
+    return await build_catalog(request, settings)
+
+
+async def build_catalog(request: Request, settings: dict[str, ProviderSettings]) -> dict[str, object]:
+    """Return this server's providers: the models each API lists, then the ones added by hand.
 
     Enforces MAX_DISCOVERY_DEPTH = 1 for provider-to-provider recursion:
     depth 0 (local caller) -> depth 1 (this remote server) resolves this server's
@@ -82,22 +105,24 @@ async def provider_catalog(request: Request) -> dict[str, object]:
         }
 
     specs = load_provider_specs(data_dir=_data_dir(), env=os.environ)
-    entries = []
     # Do not recurse into nested remote aggregators once we are at MAX_DISCOVERY_DEPTH.
     truncated = incoming_depth >= MAX_DISCOVERY_DEPTH
-    for spec in specs:
-        entry = await discover_provider_models(
-            spec,
+    entries = await asyncio.gather(*(
+        discover_provider_models(
+            spec.with_settings(settings.get(spec.id)),
             runtime="remote",
             cache=_cache,
             # Resolve this server's own direct provider /models endpoints once (depth=0).
             depth=0,
             max_depth=MAX_DISCOVERY_DEPTH,
         )
+        for spec in specs
+    ))
+    for entry in entries:
         entry.truncated = entry.truncated or truncated
-        entries.append(entry.as_dict())
     return {
-        "providers": entries,
+        "providers": [entry.as_dict() for entry in entries],
+        "default": _default_model(),
         "depth": incoming_depth,
         "max_depth": MAX_DISCOVERY_DEPTH,
         "truncated": truncated,

@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, JsonValue
 
+from agent_workbench_core import ProviderSettings
 from agent_workbench_core.checkpoints import SqliteCheckpointSaver, open_private_sqlite
 from agent_workbench_core.events import (
     extract_reasoning_text,
@@ -915,6 +916,15 @@ class SqliteRuns:
                     created_at REAL NOT NULL,
                     expires_at REAL
                 );
+
+                CREATE TABLE IF NOT EXISTS provider_settings (
+                    owner TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    discovery_enabled INTEGER,
+                    models TEXT,
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (owner, provider_id)
+                );
                 """
             )
             for column in ("session_meta ADD COLUMN forked_from TEXT", "user_sessions ADD COLUMN expires_at REAL"):
@@ -1506,6 +1516,54 @@ class SqliteRuns:
     async def delete_user_session(self, token_hash: str) -> None:
         await asyncio.to_thread(self._delete_user_session_sync, token_hash)
 
+    def _provider_settings_sync(self, owner: str) -> dict[str, ProviderSettings]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT provider_id, discovery_enabled, models FROM provider_settings WHERE owner = ?",
+                (owner,),
+            ).fetchall()
+        return {
+            provider_id: ProviderSettings(
+                discovery_enabled=None if enabled is None else bool(enabled),
+                models=None if models is None else json.loads(models),
+            )
+            for provider_id, enabled, models in rows
+        }
+
+    async def provider_settings(self, owner: str) -> dict[str, ProviderSettings]:
+        """One user's settings by provider ID. Providers without a row follow the server."""
+        return await asyncio.to_thread(self._provider_settings_sync, owner)
+
+    def _save_provider_settings_sync(self, owner: str, provider_id: str, change: ProviderSettings) -> None:
+        models = None if change.models is None else json.dumps(change.models)
+        with self.lock, self.conn:
+            self.conn.execute(
+                """
+                INSERT INTO provider_settings (owner, provider_id, discovery_enabled, models, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (owner, provider_id) DO UPDATE SET
+                    discovery_enabled = CASE WHEN ? THEN excluded.discovery_enabled ELSE discovery_enabled END,
+                    models = CASE WHEN ? THEN excluded.models ELSE models END,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    owner, provider_id, change.discovery_enabled, models, time.time(),
+                    "discovery_enabled" in change.model_fields_set,
+                    "models" in change.model_fields_set,
+                ),
+            )
+            self.conn.execute(
+                """
+                DELETE FROM provider_settings WHERE owner = ? AND provider_id = ?
+                    AND discovery_enabled IS NULL AND models IS NULL
+                """,
+                (owner, provider_id),
+            )
+
+    async def save_provider_settings(self, owner: str, provider_id: str, change: ProviderSettings) -> None:
+        """Change only the fields that `change` sets. None goes back to the server's initial value."""
+        await asyncio.to_thread(self._save_provider_settings_sync, owner, provider_id, change)
+
 
 class PostgresRuns:
     """Shared PostgreSQL product run store for FastAPI replicas."""
@@ -1624,6 +1682,18 @@ class PostgresRuns:
             )
             await conn.execute(
                 "ALTER TABLE workbench.user_sessions ADD COLUMN IF NOT EXISTS expires_at timestamptz"
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS workbench.provider_settings (
+                    owner text NOT NULL,
+                    provider_id text NOT NULL,
+                    discovery_enabled boolean,
+                    models jsonb,
+                    updated_at timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (owner, provider_id)
+                )
+                """
             )
             if self.recovery:
                 # Aegra 0.13.3 creates server-side run IDs and persists its run config.
@@ -2194,4 +2264,49 @@ class PostgresRuns:
             await conn.execute(
                 "DELETE FROM workbench.user_sessions WHERE token_hash = %s",
                 (token_hash,),
+            )
+
+    async def provider_settings(self, owner: str) -> dict[str, ProviderSettings]:
+        """One user's settings by provider ID. Providers without a row follow the server."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT provider_id, discovery_enabled, models
+                FROM workbench.provider_settings WHERE owner = %s
+                """,
+                (owner,),
+            )
+            return {
+                provider_id: ProviderSettings(discovery_enabled=enabled, models=models)
+                for provider_id, enabled, models in await cur.fetchall()
+            }
+
+    async def save_provider_settings(self, owner: str, provider_id: str, change: ProviderSettings) -> None:
+        """Change only the fields that `change` sets. None goes back to the server's initial value."""
+        from psycopg.types.json import Jsonb
+
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                INSERT INTO workbench.provider_settings AS saved (owner, provider_id, discovery_enabled, models)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (owner, provider_id) DO UPDATE SET
+                    discovery_enabled =
+                        CASE WHEN %s THEN EXCLUDED.discovery_enabled ELSE saved.discovery_enabled END,
+                    models = CASE WHEN %s THEN EXCLUDED.models ELSE saved.models END,
+                    updated_at = now()
+                """,
+                (
+                    owner, provider_id, change.discovery_enabled,
+                    None if change.models is None else Jsonb(change.models),
+                    "discovery_enabled" in change.model_fields_set,
+                    "models" in change.model_fields_set,
+                ),
+            )
+            await conn.execute(
+                """
+                DELETE FROM workbench.provider_settings WHERE owner = %s AND provider_id = %s
+                    AND discovery_enabled IS NULL AND models IS NULL
+                """,
+                (owner, provider_id),
             )

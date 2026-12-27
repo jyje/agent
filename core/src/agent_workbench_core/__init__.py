@@ -30,6 +30,7 @@ from .provider_registry import (
     DiscoveryCache,
     ModelEntry,
     ProviderCatalogEntry,
+    ProviderSettings,
     ProviderSpec,
     build_chat_model,
     compute_config_hash,
@@ -40,8 +41,14 @@ from .provider_registry import (
     merge_provider_catalogs,
     normalize_model_id,
     selectable_model,
+    valid_model_id,
 )
-from .providers import ProviderConfigurationError, make_chat_model
+from .providers import (
+    ProviderConfigurationError,
+    default_model,
+    make_chat_model,
+    model_timeout,
+)
 from .runtime import build_chat_agent, build_pipeline, chat_agent, pipeline
 from .todo_dag import (
     DagTodoItem,
@@ -70,6 +77,7 @@ __all__ = [
     "ModelEntry",
     "ProviderCatalogEntry",
     "ProviderConfigurationError",
+    "ProviderSettings",
     "ProviderSpec",
     "SqliteCheckpointSaver",
     "SurfaceMiddleware",
@@ -79,6 +87,7 @@ __all__ = [
     "build_pipeline",
     "chat_agent",
     "compute_config_hash",
+    "default_model",
     "discover_provider_models",
     "extract_message_text",
     "extract_reasoning_text",
@@ -88,6 +97,7 @@ __all__ = [
     "make_chat_model",
     "merge_model_entries",
     "merge_provider_catalogs",
+    "model_timeout",
     "normalize_dag_todos",
     "normalize_model_id",
     "normalize_role",
@@ -102,5 +112,6 @@ __all__ = [
     "surface_messages",
     "tool_result_text",
     "update_surface_data",
+    "valid_model_id",
     "validate_messages",
 ]

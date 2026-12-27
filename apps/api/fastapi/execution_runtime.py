@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessageChunk
 from agent_workbench_core import (
     MAX_DISCOVERY_DEPTH,
     SURFACES_KEY,
+    ProviderSettings,
     extract_message_text,
     extract_reasoning_text,
     normalize_role,
@@ -166,7 +167,9 @@ class ExecutionRuntime(Protocol):
 
     async def health(self) -> dict[str, object]: ...
 
-    async def remote_catalog(self, *, depth: int = 0) -> dict[str, object]: ...
+    async def remote_catalog(
+        self, *, depth: int = 0, settings: dict[str, ProviderSettings] | None = None
+    ) -> dict[str, object]: ...
 
 
 class LocalRuntime:
@@ -307,7 +310,9 @@ class LocalRuntime:
     async def health(self) -> dict[str, object]:
         return {"mode": "local", "connected": True}
 
-    async def remote_catalog(self, *, depth: int = 0) -> dict[str, object]:
+    async def remote_catalog(
+        self, *, depth: int = 0, settings: dict[str, ProviderSettings] | None = None
+    ) -> dict[str, object]:
         return {
             "providers": [],
             "depth": depth,
