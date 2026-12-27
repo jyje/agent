@@ -14,8 +14,10 @@ from agent_workbench_core import (
     MAX_DISCOVERY_DEPTH,
     SURFACES_KEY,
     ProviderSettings,
+    answering_model,
     extract_message_text,
     extract_reasoning_text,
+    messages_of_last_turn,
     normalize_role,
     summarize_message_usage,
     tool_result_text,
@@ -131,6 +133,8 @@ def build_run_metrics(
         if tracker.first_token_at is not None
         else None
     )
+    # A thread keeps every turn, so count only the messages after the last prompt.
+    messages = messages_of_last_turn(messages or [])
     usage = span_usage or {}
     if (not usage.get("total_tokens") and not usage.get("calls")) and messages:
         usage = summarize_message_usage(messages)
@@ -147,6 +151,7 @@ def build_run_metrics(
         calls=int(usage.get("calls") or 0),
         tool_calls=len(run.snapshot.tools) if tool_calls is None else tool_calls,
         effort=run.snapshot.effort,
+        model=answering_model(messages),
     )
 
 

@@ -14,9 +14,11 @@ from .a2ui import (
 )
 from .checkpoints import SqliteCheckpointSaver, open_private_sqlite
 from .events import (
+    answering_model,
     extract_message_text,
     extract_reasoning_text,
     json_safe,
+    messages_of_last_turn,
     normalize_role,
     normalize_tool_call,
     summarize_message_usage,
@@ -82,6 +84,7 @@ __all__ = [
     "SqliteCheckpointSaver",
     "SurfaceMiddleware",
     "a2ui_message",
+    "answering_model",
     "build_chat_agent",
     "build_chat_model",
     "build_pipeline",
@@ -97,6 +100,7 @@ __all__ = [
     "make_chat_model",
     "merge_model_entries",
     "merge_provider_catalogs",
+    "messages_of_last_turn",
     "model_timeout",
     "normalize_dag_todos",
     "normalize_model_id",

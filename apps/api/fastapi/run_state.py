@@ -133,6 +133,8 @@ class RunMetrics(BaseModel):
     calls: int = 0
     tool_calls: int = 0
     effort: str | None = None
+    # The model that answered. `model_label` is the one that the user picked, if any.
+    model: str | None = None
 
 
 class Snapshot(BaseModel):
@@ -428,6 +430,24 @@ def _span_type(name: str, payload: dict) -> Literal["generation", "tool", "span"
     return "tool" if name.startswith(("tool.", "task.")) else "span"
 
 
+def run_usage(snapshot: Snapshot, spans: list[dict]) -> UsageSummary:
+    """Token usage of one run, from its model spans or else from its metrics."""
+    usage = UsageSummary()
+    for span in spans:
+        if inference := span.get("inference"):
+            usage.calls += 1
+            usage.input_tokens += int(inference.get("input_tokens") or 0)
+            usage.output_tokens += int(inference.get("output_tokens") or 0)
+            usage.characters += int(inference.get("characters") or 0)
+    if not usage.calls and (metrics := snapshot.metrics):
+        # A remote server runs the model, so its calls leave no spans here.
+        usage.calls = metrics.calls
+        usage.input_tokens = metrics.input_tokens
+        usage.output_tokens = metrics.output_tokens
+    usage.total_tokens = usage.input_tokens + usage.output_tokens
+    return usage
+
+
 OverviewRows = tuple[list[tuple["Snapshot", int | None]], list[tuple[str | None, int, dict]]]
 
 
@@ -446,14 +466,7 @@ def build_overview(
     spans: list[SpanRow] = []
     for snapshot, rating in run_rows:
         rows = sorted(by_run.get(str(snapshot.id), []), key=lambda item: item[0])
-        usage = UsageSummary()
-        for _, payload in rows:
-            if inference := payload.get("inference"):
-                usage.calls += 1
-                usage.input_tokens += int(inference.get("input_tokens") or 0)
-                usage.output_tokens += int(inference.get("output_tokens") or 0)
-                usage.characters += int(inference.get("characters") or 0)
-        usage.total_tokens = usage.input_tokens + usage.output_tokens
+        usage = run_usage(snapshot, [payload for _, payload in rows])
         start = rows[0][0] if rows else None
         end = max((t + payload.get("duration_ms", 0) * 1e6 for t, payload in rows), default=None)
         provider = next(
@@ -466,7 +479,7 @@ def build_overview(
                 kind=snapshot.kind,
                 name=snapshot.prompt[:120],
                 status=snapshot.status,
-                model=snapshot.model_label,
+                model=snapshot.model_label or (snapshot.metrics.model if snapshot.metrics else None),
                 provider=provider,
                 started_at=start / 1e9 if start is not None else None,
                 latency_ms=(
@@ -760,7 +773,7 @@ def _build_session_detail(
 
 def _aggregate_sessions(
     run_rows: list[tuple[str, str, Snapshot, int | None, str | None]],
-    span_payloads: list[dict],
+    spans: list[tuple[str | None, dict]],
     user: str | None,
     meta: dict[str, tuple[str | None, bool, str | None]] | None = None,
 ) -> SessionList:
@@ -817,15 +830,13 @@ def _aggregate_sessions(
         for item in ordered
     ]
 
-    calls = 0
-    input_tokens = 0
-    output_tokens = 0
-    for span in span_payloads:
-        inf = span.get("inference")
-        if inf:
-            calls += 1
-            input_tokens += int(inf.get("input_tokens") or 0)
-            output_tokens += int(inf.get("output_tokens") or 0)
+    spans_by_run: dict[str | None, list[dict]] = {}
+    for run_id, span in spans:
+        spans_by_run.setdefault(run_id, []).append(span)
+    usages = [
+        run_usage(snapshot, spans_by_run.get(str(snapshot.id), []))
+        for _, _, snapshot, _, _ in run_rows
+    ]
 
     return SessionList(
         sessions=sessions,
@@ -833,10 +844,10 @@ def _aggregate_sessions(
         stats=WorkspaceStats(
             runs=len(run_rows),
             waiting=waiting,
-            calls=calls,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            total_tokens=input_tokens + output_tokens,
+            calls=sum(usage.calls for usage in usages),
+            input_tokens=sum(usage.input_tokens for usage in usages),
+            output_tokens=sum(usage.output_tokens for usage in usages),
+            total_tokens=sum(usage.total_tokens for usage in usages),
             helpful=helpful,
             unhelpful=unhelpful,
         ),
@@ -1201,7 +1212,7 @@ class SqliteRuns:
             ).fetchall()
             span_rows = self.conn.execute(
                 """
-                SELECT s.payload FROM run_spans s
+                SELECT s.run_id, s.payload FROM run_spans s
                 INNER JOIN runs r ON r.id = s.run_id
                 WHERE r.owner = ?
                 """,
@@ -1215,7 +1226,7 @@ class SqliteRuns:
             (rid, tid, Snapshot.model_validate_json(snap), rating, sync)
             for rid, tid, snap, rating, sync in raw_runs
         ]
-        parsed_spans = [json.loads(row[0]) for row in span_rows]
+        parsed_spans = [(rid, json.loads(payload)) for rid, payload in span_rows]
         meta = {tid: (title, bool(pinned), forked_from) for tid, title, pinned, forked_from in meta_rows}
         return _aggregate_sessions(parsed_runs, parsed_spans, user, meta)
 
@@ -2004,7 +2015,7 @@ class PostgresRuns:
             raw_runs = await run_cur.fetchall()
             span_cur = await conn.execute(
                 """
-                SELECT s.payload FROM workbench.run_spans s
+                SELECT s.run_id, s.payload FROM workbench.run_spans s
                 INNER JOIN workbench.runs r ON r.id::text = s.run_id
                 WHERE r.owner = %s
                 """,
@@ -2023,7 +2034,7 @@ class PostgresRuns:
             (rid, tid, Snapshot.model_validate(snap), rating, sync)
             for rid, tid, snap, rating, sync in raw_runs
         ]
-        parsed_spans = [row[0] for row in span_rows]
+        parsed_spans = [(rid, payload) for rid, payload in span_rows]
         meta = {
             tid: (title, bool(pinned), forked_from)
             for tid, title, pinned, forked_from in meta_rows
