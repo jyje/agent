@@ -20,10 +20,16 @@ Inspect the current Gallery in Next.js and Vue before changing one of them. Appl
 
 ## Playback
 
-- Start paused. A list click plays through the selected scenario only. Play continues through the remaining scenarios. Pause freezes presentation and stops new submissions. Arrows and direct links select a paused start state.
+- Treat the scenarios of a tab as one conversation that is replayed. Order them so that each prompt follows from the ones before it, and show that conversation in every tab, including Workflow.
+- Open a selected scenario like a link to its place in the conversation: its question near the top, the earlier messages above it, and its recorded reply below. Use `RunConversation` with `replay` in Next.js and `GalleryConversation` in Vue. Hold that place while images and code load, and let go when the reader scrolls. During Play, each new question moves to the top and the view then follows the reply.
+- Start paused. With Auto-play on, a list click or an arrow plays from that scenario to the end. With it off, both only move there and Play plays that scenario. Direct links always open paused. Pause freezes presentation and stops new submissions.
 - Execute missing prerequisite steps with real inputs before a selected step. Display actual server events. Keep stable run and thread identifiers, deduplicate submissions and events, and preserve separate executions for mutually exclusive branches.
 - Automatically save received snapshots and the playback position in the browser. After reload, reuse recorded events for replay and reconnect to an unfinished run when it remains available on the server.
 - For agent conversations, show the steps that motivate a state change. For example, review the input and propose a plan before invoking the tool that creates the to-do list. Display actual tool output and provide an `Agent state` disclosure below the conversation using the current playback snapshot.
+
+## Tests tab
+
+Run the Tests tab in both apps after changing how messages are drawn. When a feature changes what the user sees, add a scenario with its checks to `packages/api-client/gallery-tests.ts` and a fixed reply to `RENDER_REPLIES` in `core/src/agent_workbench_core/fake_llm.py`. Prove that a new check works by breaking the feature once. Test runs send `X-Agent-Workspace: tests`, which keeps them out of the user's sessions, observability and exported traces.
 
 ## Verification
 
