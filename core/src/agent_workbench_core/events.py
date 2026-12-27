@@ -138,6 +138,30 @@ def extract_message_text(raw: object) -> str:
     return ""
 
 
+def _field(message: object, name: str) -> object:
+    return message.get(name) if isinstance(message, dict) else getattr(message, name, None)
+
+
+def messages_of_last_turn(messages: list[object]) -> list[object]:
+    """The messages after the last prompt. A thread also holds the turns before it."""
+    for index in range(len(messages) - 1, -1, -1):
+        if normalize_role(_field(messages[index], "type") or _field(messages[index], "role")) == "user":
+            return messages[index + 1 :]
+    return list(messages)
+
+
+def answering_model(messages: list[object]) -> str | None:
+    """The model that wrote the last answer, as its provider reports it."""
+    for message in reversed(messages):
+        metadata = _field(message, "response_metadata")
+        if isinstance(metadata, dict):
+            # Anthropic reports `model`; OpenAI-compatible APIs report `model_name`.
+            name = metadata.get("model_name") or metadata.get("model")
+            if isinstance(name, str) and name:
+                return name
+    return None
+
+
 def summarize_message_usage(messages: list[object]) -> dict[str, int]:
     """Sum token usage metadata across AI messages (used when local spans are absent, e.g. remote)."""
     calls = 0
@@ -145,18 +169,9 @@ def summarize_message_usage(messages: list[object]) -> dict[str, int]:
     output_tokens = 0
     total_tokens = 0
     for message in messages:
-        role = (
-            message.get("type") or message.get("role")
-            if isinstance(message, dict)
-            else getattr(message, "type", None) or getattr(message, "role", None)
-        )
-        if normalize_role(role) != "assistant":
+        if normalize_role(_field(message, "type") or _field(message, "role")) != "assistant":
             continue
-        usage = (
-            message.get("usage_metadata")
-            if isinstance(message, dict)
-            else getattr(message, "usage_metadata", None)
-        )
+        usage = _field(message, "usage_metadata")
         if not isinstance(usage, dict):
             continue
         in_tok = int(usage.get("input_tokens") or 0)

@@ -99,13 +99,13 @@ from apps.api.fastapi.run_state import (
     SqliteRuns,
     StoredRun,
     ThreadNotFound,
-    UsageSummary,
     WorkbenchTodo,
     WorkflowLog,
     _aggregate_sessions,
     _build_session_detail,
     default_state_path,
     extract_reasoning_text,
+    run_usage,
     todo_dag_changes,
     tool_result_text,
     updated_todos,
@@ -696,7 +696,7 @@ async def list_sessions(request: Request, response: Response) -> SessionList:
         if run.owner == principal.owner
     ]
     spans = [
-        span
+        (str(snap.id), span)
         for _, _, snap, _, _ in owned
         for span in recent.read(snap.trace_id, str(snap.id))
     ]
@@ -1562,7 +1562,7 @@ async def inspect_run(run_id: UUID, http_request: Request) -> ObservabilityRepor
         session=snapshot.thread_id,
         trace=snapshot.trace_id,
         spans=[SpanRecord.model_validate(item) for item in spans],
-        usage=UsageSummary(**summarize_usage(spans)),
+        usage=run_usage(snapshot, spans),
         rating=rating,
     )
 

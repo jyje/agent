@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
-import { createPersonal, defaults, discoveryChange, inference, providerMark, reconnectNotice, spanTree, traceUsage, workspaceSummary } from "./personal";
+import { createPersonal, defaults, discoveryChange, inference, providerMark, reconnectNotice, runMetaDetails, runModelMeta, spanTree, traceUsage, workspaceSummary } from "./personal";
 import { attachmentPrompt, promptParts, readAttachments, submitStatus } from "./index";
 
 function fixture(options: { managed?: boolean; missing?: boolean; denied?: boolean; remote?: boolean } = {}) {
@@ -514,4 +514,12 @@ test("server models load after sign-in and leave with the account", async () => 
 test("a model from a gateway without an icon falls back to the server mark", () => {
   assert.equal(providerMark({ provider: "litellm" }), "server");
   assert.equal(providerMark({ provider: "nim" }), "nim");
+});
+
+test("a run on the default model shows the model that answered", () => {
+  const metrics = { input_tokens: 10, output_tokens: 5, total_tokens: 15, calls: 1, tool_calls: 0, model: "served" };
+  const run = { provider: null, model_label: null, metrics, effort: null, tools: [], checkpoint_id: null };
+  assert.equal(runModelMeta(run), "served · 15 tok");
+  assert.equal(runMetaDetails(run).model, "served");
+  assert.equal(runMetaDetails({ ...run, model_label: "picked" }).model, "picked");
 });

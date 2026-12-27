@@ -535,6 +535,8 @@ export interface components {
             tool_calls: number;
             /** Effort */
             effort?: string | null;
+            /** Model */
+            model?: string | null;
         };
         /** SavedProviderCreate */
         SavedProviderCreate: {

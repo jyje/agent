@@ -20,7 +20,7 @@ from apps.api.fastapi.execution_runtime import (
     normalize_execution_mode,
 )
 from apps.api.fastapi.main import Run, app
-from apps.api.fastapi.run_state import Snapshot
+from apps.api.fastapi.run_state import Snapshot, _aggregate_sessions, build_overview, run_usage
 
 
 def test_normalize_execution_mode_accepts_canonical_and_legacy_names():
@@ -117,6 +117,43 @@ def test_shared_stream_helpers_produce_identical_state_for_local_and_remote():
         assert metrics.tps is not None
 
     asyncio.run(verify())
+
+
+def test_remote_metrics_cover_one_turn_and_name_the_model_that_answered():
+    # The user picked no model, so the run itself does not name one.
+    run = _make_run(provider=None, model_label=None)
+    tracker = StreamTracker(started=0.0)
+
+    def answer(text, tokens, model):
+        return {
+            "type": "ai", "content": text, "response_metadata": {"model_name": model},
+            "usage_metadata": {"input_tokens": tokens, "output_tokens": 5, "total_tokens": tokens + 5},
+        }
+
+    thread = [
+        {"type": "human", "content": "first"}, answer("one", 100, "model-a"),
+        {"type": "human", "content": "second"}, answer("", 200, "model-b"),
+        {"type": "tool", "name": "count_words", "content": "3", "tool_call_id": "c1"},
+        answer("two", 300, "model-b"),
+    ]
+    metrics = build_run_metrics(run, tracker, messages=thread)
+    assert (metrics.calls, metrics.input_tokens, metrics.output_tokens) == (2, 500, 10)
+    assert metrics.model == "model-b"
+
+    # With no spans from the remote server, every view falls back to these metrics.
+    snapshot = run.snapshot.model_copy(update={"metrics": metrics, "status": "completed"})
+    api_span = {"id": "1", "name": "agent.run", "duration_ms": 1}
+    row = build_overview([(snapshot, None)], [(str(snapshot.id), 1, api_span)]).traces[0]
+    assert (row.model, row.usage.calls, row.usage.total_tokens) == ("model-b", 2, 510)
+    stats = _aggregate_sessions(
+        [(str(snapshot.id), str(snapshot.thread_id), snapshot, None, None)],
+        [(str(snapshot.id), api_span)], None,
+    ).stats
+    assert (stats.calls, stats.total_tokens) == (2, 510)
+
+    # Spans that recorded the calls win, so nothing is counted twice.
+    span = {**api_span, "inference": {"input_tokens": 7, "output_tokens": 1}}
+    assert run_usage(snapshot, [span]).total_tokens == 8
 
 
 def test_aegra_runtime_forwards_trace_headers_model_configurable_and_forks():
