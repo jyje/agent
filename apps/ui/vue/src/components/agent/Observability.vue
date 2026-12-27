@@ -12,7 +12,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 // Langfuse-style data grid: every session, trace and span, with a detail panel for the selected row.
-const props = defineProps<{ ui: PersonalState; api?: Personal; t: Copy; focus?: string }>();
+const props = defineProps<{
+  ui: Pick<PersonalState, "sessions" | "ratings" | "locale">;
+  api?: Pick<Personal, "overview" | "runDetail">;
+  t: Copy;
+  focus?: string;
+  // The sessions belong to another workspace, so the grid cannot open them.
+  detached?: boolean;
+}>();
 const emit = defineEmits<{ open: [session: string] }>();
 const data = ref<Overview>(emptyOverview);
 const loading = ref(false);
@@ -192,7 +199,7 @@ const locale = computed(() => props.ui.locale);
             <div><dt>{{ t.errors }}</dt><dd>{{ picked.session.errors }}</dd></div>
             <div><dt>{{ t.started }}</dt><dd>{{ formatTime(picked.session.started_at, locale) }}</dd></div>
           </dl>
-          <Button size="sm" variant="outline" @click="emit('open', picked.session.id)"><ExternalLinkIcon />{{ t.openSession }}</Button>
+          <Button v-if="!detached" size="sm" variant="outline" @click="emit('open', picked.session.id)"><ExternalLinkIcon />{{ t.openSession }}</Button>
           <h4>{{ t.traces }}</h4>
           <ol class="obs-list">
             <li v-for="row in picked.traces" :key="row.id">

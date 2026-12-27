@@ -1,6 +1,6 @@
 export type GalleryRecording = { id: string; label: string };
 
-export function galleryArchive<T>(key: string) {
+export function galleryArchive<T>(key: string, limit = Infinity) {
   type Entry = GalleryRecording & { snapshot: T };
   const archiveKey = `${key}.archive`;
 
@@ -18,7 +18,7 @@ export function galleryArchive<T>(key: string) {
     archive(id: string, snapshot: T) {
       const next = entries().filter(entry => entry.id !== id);
       const label = `${new Date().toLocaleString()} · ${id.slice(0, 8)}`;
-      localStorage.setItem(archiveKey, JSON.stringify([{ id, label, snapshot }, ...next]));
+      localStorage.setItem(archiveKey, JSON.stringify([{ id, label, snapshot }, ...next].slice(0, limit)));
     },
     restore: (id: string) => entries().find(entry => entry.id === id)?.snapshot,
   };

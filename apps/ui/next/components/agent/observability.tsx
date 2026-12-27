@@ -14,7 +14,14 @@ import { Input } from "@/components/ui/input";
 
 // Langfuse-style data grid: every session, trace and span, with a detail panel for the selected row.
 export function Observability({ ui, api, t, focus, onOpen }:
-  { ui: PersonalState; api?: Personal; t: Copy; focus?: string; onOpen: (session: string) => void }) {
+  {
+    ui: Pick<PersonalState, "sessions" | "ratings" | "locale">;
+    api?: Pick<Personal, "overview" | "runDetail">;
+    t: Copy;
+    focus?: string;
+    // Without it, sessions cannot be opened from the grid.
+    onOpen?: (session: string) => void;
+  }) {
   const [data, setData] = useState<Overview>(emptyOverview);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -183,7 +190,7 @@ export function Observability({ ui, api, t, focus, onOpen }:
             <div><dt>{t.errors}</dt><dd>{picked.session.errors}</dd></div>
             <div><dt>{t.started}</dt><dd>{formatTime(picked.session.started_at, locale)}</dd></div>
           </dl>
-          <Button size="sm" variant="outline" onClick={() => onOpen(picked.session.id)}><ExternalLink />{t.openSession}</Button>
+          {onOpen && <Button size="sm" variant="outline" onClick={() => onOpen(picked.session.id)}><ExternalLink />{t.openSession}</Button>}
           <h4>{t.traces}</h4>
           <ol className="obs-list">{picked.traces.map(r => <li key={r.id}>
             <button type="button" onClick={() => pick("traces", r.id)}>

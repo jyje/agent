@@ -69,8 +69,70 @@ A2UI_RULES = (
              "The catalog has no such component, so I showed nothing. I can use the components it offers.", role="tool"),
 )
 
+# Fixed replies for the Gallery Tests tab. packages/api-client/gallery-tests.ts checks how each one is drawn.
+RENDER_REPLIES = {
+    "short reply": "Hello! How can I help?",
+    "table": """Here is the plan for **"Bind the web server"**:
+
+| Stage | Goal | What to do | Where it runs |
+|-------|------|------------|---------------|
+| 1️⃣ **Normalize** | Bring the text into a consistent format. | • Trim whitespace.<br>• Use the `count_words` tool. | On the server, before review |
+| 2️⃣ **Count** | Verify the word count. | • Adjust the wording. | On the server, after review |
+
+The table is complete.""",
+    "lists and code": """**How the plan maps**
+
+1. **Create four pending todos** (indices 0-3).
+2. **Set dependencies**:
+   - Todo 1 depends on todo 0.
+
+- [x] done
+- [ ] todo
+
+```python
+def greet(name: str) -> str:
+    # Return a greeting.
+    return f"hello {name}"
+```
+
+See [the docs](https://example.com/docs) at 10:30 :smile:.""",
+    "images and video": """An image in Markdown:
+
+![Project mark](https://raw.githubusercontent.com/jyje/agent/main/packages/design-tokens/jyje.png)
+
+An image in HTML:
+
+<img src="https://raw.githubusercontent.com/jyje/agent/main/packages/design-tokens/jyje.png" alt="Small mark" width="56">
+
+A video in Markdown:
+
+![Big Buck Bunny](https://www.youtube.com/watch?v=aqz-KE-bpKQ)
+
+A video in HTML:
+
+<iframe src="https://www.youtube.com/embed/aqz-KE-bpKQ" title="Big Buck Bunny" width="560" height="315"></iframe>
+
+A link stays a link: [watch on YouTube](https://www.youtube.com/watch?v=aqz-KE-bpKQ).""",
+    "unsafe HTML": """Safe tags stay: <b style="position:fixed;top:0" onclick="window.__galleryUnsafe=1">bold</b>.
+
+<script>window.__galleryUnsafe=2</script>
+
+<img src="data:image/png;base64,broken" alt="broken" onerror="window.__galleryUnsafe=3"> <iframe src="about:blank"></iframe>
+
+<iframe src="https://www.youtube.com.example.com/embed/aqz-KE-bpKQ"></iframe>
+
+[link](javascript:window.__galleryUnsafe=4)
+
+:iframe{src="about:blank"} and :script{src="data:text/javascript,window.__galleryUnsafe=5"} stay text.""",
+}
+
+RENDER_RULES = tuple(
+    FakeRule(rf"^Rendering test: {name}$", reply) for name, reply in RENDER_REPLIES.items()
+)
+
 DEFAULT_RULES = (
     *A2UI_RULES,
+    *RENDER_RULES,
     FakeRule(r"^Workflow brief: (.+?)\n", "{1}"),
     FakeRule(r"^Review for clarity: (.+)$", "Try a more direct instruction: “{1}” Add a clear owner and deadline."),
     FakeRule(r"^Plan and run an AI review:", tool="write_todos", arguments=json.dumps({

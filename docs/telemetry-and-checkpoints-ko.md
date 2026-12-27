@@ -35,6 +35,10 @@
    - `latency_ms`, `ttft_ms`, `tps`를 계산하고 `tool_calls`와 요청 헤더의 `effort`를 함께 기록합니다.
 4. **스냅샷 단일 저장**: `metrics`와 `checkpoint_id`를 `Snapshot`에 직접 담아 SQLite `runs` 테이블에 저장하고 마지막 SSE 프레임으로 전송합니다. 따라서 UI는 추가 API 요청 없이 즉시 메타데이터를 표시하고, 재시작 후에도 그대로 복원합니다.
 
+### 테스트 작업 공간
+
+Gallery의 Tests 탭은 `X-Agent-Workspace: tests` 헤더를 보냅니다. 이 실행은 사용자마다 별도의 소유자로 저장되어 해당 탭의 관측성 화면에만 나타납니다. 오프라인 모델만 허용하고, 스팬을 외부 수집기로 내보내지 않습니다. 탭에서 **New session**을 누르면 지워집니다.
+
 ## 3. 체크포인트 및 세션 포크
 
 ### 저장 구조

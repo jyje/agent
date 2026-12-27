@@ -154,13 +154,15 @@ uv run --locked --group observability python -m scripts.check_personal_observabi
 uv run --locked python -m scripts.langfuse_lab stop --project agent-langfuse-verify --port-base 18340
 ```
 
-Next.js와 Vue의 **Gallery**에서 실제 대화, 워크플로우, A2UI 실행을 재생합니다. 모든 탭이 같은 탐색 및 녹화 컨트롤을 사용하며 미리보기 아래에서 시나리오 ID, **Agent state**, **Source paths**를 확인할 수 있습니다.
+Next.js와 Vue의 **Gallery**에서 실제 대화, 워크플로우, A2UI 실행을 재생하고 화면 렌더링 테스트를 실행합니다. 모든 탭이 같은 탐색 및 녹화 컨트롤을 사용하며 미리보기 아래에서 시나리오 ID, **Agent state**, **Source paths**를 확인할 수 있습니다.
 
 **Workflow DAG** 섹션은 Next.js의 React Flow와 Vue·Tauri의 Vue Flow에서 시나리오 ID와 소스 경로를 공유합니다. [병렬 실행 시나리오](http://127.0.0.1:3000/gallery?scenario=pipeline.dag.parallel#workflow-dag)나 [Vue 갤러리](http://localhost:1420/gallery?scenario=pipeline.dag.parallel)를 열어볼 수 있습니다. Tauri에서는 **Gallery**를 열고 **Workflow** 탭을 선택합니다.
 
-대화는 `/gallery?tab=chat#2`, 워크플로우는 `/gallery?tab=workflow#2`, A2UI는 `/gallery?tab=a2ui#2`로 엽니다. 기존 `/gallery#2` 링크는 워크플로우로 연결됩니다. 한 탭의 시나리오는 하나의 대화로 이어집니다. 번호 링크로 열면 이전 메시지를 위에 둔 채 해당 시나리오의 질문 위치로 이동하고, 뒤쪽 시나리오를 재생하면 앞선 시나리오를 먼저 실행합니다. **Auto-play**를 켜면 선택한 시나리오부터 끝까지 재생합니다. 끄면 선택한 위치로 이동만 하고 **Play**가 그 시나리오만 재생합니다. 모든 탭이 실제 실행 이벤트를 브라우저에 저장하며 리플레이에 재사용합니다. **Download OTLP JSON**은 워크플로우 이벤트를 스팬 이벤트로 내보냅니다. 공통 조작과 재생 규칙은 [Gallery Design 스킬](.claude/skills/gallery-design/SKILL.md)에 있습니다.
+대화는 `/gallery?tab=chat#2`, 워크플로우는 `/gallery?tab=workflow#2`, A2UI는 `/gallery?tab=a2ui#2`, 테스트는 `/gallery?tab=tests#2`로 엽니다. 기존 `/gallery#2` 링크는 워크플로우로 연결됩니다. 한 탭의 시나리오는 하나의 대화로 이어집니다. 번호 링크로 열면 이전 메시지를 위에 둔 채 해당 시나리오의 질문 위치로 이동하고, 뒤쪽 시나리오를 재생하면 앞선 시나리오를 먼저 실행합니다. **Auto-play**를 켜면 선택한 시나리오부터 끝까지 재생합니다. 끄면 선택한 위치로 이동만 하고 **Play**가 그 시나리오만 재생합니다. 모든 탭이 실제 실행 이벤트를 브라우저에 저장하며 리플레이에 재사용합니다. **Download OTLP JSON**은 워크플로우 이벤트를 스팬 이벤트로 내보냅니다. 공통 조작과 재생 규칙은 [Gallery Design 스킬](.claude/skills/gallery-design/SKILL.md)에 있습니다.
 
 A2UI 탭은 에이전트가 `render_surface`와 `update_surface_data` 도구로 그린 화면을 보여 줍니다. Next.js는 `@a2ui/react`로, Vue는 `@a2ui/web_core` 위에 직접 만든 렌더러로 그립니다. 폼에 입력하고 버튼을 누르면 렌더러가 에이전트에 돌려보내는 액션을 확인할 수 있고, 잘못된 화면이 거부되는 과정도 볼 수 있습니다.
+
+Tests 탭은 화면에서 깨진 적이 있는 응답(표, 목록과 코드, 이미지와 YouTube, 안전하지 않은 HTML, 실행 정보 팝업)을 재생하고 브라우저에 제대로 그려졌는지 검사합니다. 화면을 바꾼 뒤 **Play**를 누르면 항목마다 통과 여부가 표시되며, 전체 보고서는 **Agent state**에 있습니다. 항상 오프라인 모델과 별도 작업 공간을 사용하므로 내 세션, 관측성 화면, 외부로 내보내는 트레이스에는 남지 않습니다. 탭 안에 전용 관측성 화면이 있고, **New session**을 누르면 이전 테스트 실행을 지웁니다. 새 기능을 추가할 때는 `packages/api-client/gallery-tests.ts`에 시나리오와 검사를, `core/src/agent_workbench_core/fake_llm.py`의 `RENDER_REPLIES`에 고정 응답을 추가합니다.
 
 Workflow 탭의 **Execute a workflow plan**을 선택하면 FastAPI 직접 모드 또는 Aegra로 의존성 그래프를 실행합니다. DAG에서 실시간 작업 상태, 로그, JSON 결과를 확인할 수 있습니다. 다른 에이전트에서 자체 작업 핸들러를 등록하는 방법은 [에이전트 WorkflowPlan 계약](docs/agent-workflow-plan.md)에 있습니다.
 

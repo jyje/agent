@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
-import { GitBranchIcon, LayoutTemplateIcon, SparklesIcon } from "@lucide/vue";
+import { FlaskConicalIcon, GitBranchIcon, LayoutTemplateIcon, SparklesIcon } from "@lucide/vue";
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from "reka-ui";
 import { galleryRoute, pushGalleryRoute } from "@workbench/design-tokens/workflow";
 import LiveChatGallery from "./LiveChatGallery.vue";
+import TestsGallery from "./TestsGallery.vue";
 import WorkflowGallery from "./WorkflowGallery.vue";
 
 // The A2UI renderer is large, so it loads when the tab is first opened and stays mounted after that.
@@ -42,6 +43,7 @@ onUnmounted(() => {
           <TabsTrigger :class="tabClass" value="chat"><SparklesIcon class="size-4" /> Agent</TabsTrigger>
           <TabsTrigger :class="tabClass" value="pipeline"><GitBranchIcon class="size-4" /> Workflow (To Do List)</TabsTrigger>
           <TabsTrigger :class="tabClass" value="a2ui"><LayoutTemplateIcon class="size-4" /> A2UI</TabsTrigger>
+          <TabsTrigger :class="tabClass" value="tests"><FlaskConicalIcon class="size-4" /> Tests</TabsTrigger>
         </TabsList>
       </div>
 
@@ -55,6 +57,10 @@ onUnmounted(() => {
 
       <TabsContent value="a2ui" force-mount class="data-[state=inactive]:hidden">
         <A2uiGallery v-if="a2uiOpened" :step="stepOf('a2ui')" @select="navigate('a2ui', $event)" :active="route.tab === 'a2ui'" />
+      </TabsContent>
+
+      <TabsContent value="tests" force-mount class="data-[state=inactive]:hidden">
+        <TestsGallery :step="stepOf('tests')" @select="navigate('tests', $event)" :active="route.tab === 'tests'" />
       </TabsContent>
     </TabsRoot>
   </div>

@@ -36,6 +36,10 @@ During `execute_graph` in `apps/api/fastapi/main.py`:
    - Records `tool_calls` and the request's `effort`.
 4. **Single-source persistence**: `metrics` and `checkpoint_id` are stored directly on `Snapshot` in SQLite (`runs` table) and streamed in the terminal SSE frame, so the UI renders complete metadata immediately with zero follow-up requests and restores it cleanly after restarts.
 
+### Test Workspace
+
+The Gallery Tests tab sends `X-Agent-Workspace: tests`. Its runs belong to a separate owner per user, so they appear only in that tab's own observability panel. They accept the offline model only, and their spans are never exported to an external collector. **New session** in the tab removes them.
+
 ## 3. Durable Checkpoints and Session Forking
 
 ### Storage Model

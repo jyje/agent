@@ -80,17 +80,25 @@ export type GalleryPlaybackOptions = {
   legacy?: readonly Scenario[];
   // The tab draws A2UI surfaces, so its runs may use the surface tools.
   surfaces?: boolean;
+  // Drop a recording whose scenario list is no longer the current one.
+  latest?: boolean;
+  // How many earlier recordings stay in the browser. All of them by default.
+  keep?: number;
+  // Runs after a reply is complete and on screen. Playback waits for it before it moves on.
+  settled?: (run: Run) => Promise<unknown>;
 };
 
 export const chatPlayback: GalleryPlaybackOptions = {
   key: "workbench.gallery.live-chat.v1", scenarios: galleryTurns, legacy: legacyTurns,
 };
 
-function restoreRecording({ key, scenarios, legacy = scenarios }: GalleryPlaybackOptions): SavedPlayback | undefined {
+function restoreRecording({ key, scenarios, legacy = scenarios, latest }: GalleryPlaybackOptions): SavedPlayback | undefined {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return;
     const saved = JSON.parse(raw) as SavedPlayback;
+    const list = (items?: readonly Scenario[]) => JSON.stringify(items?.map(({ id, prompt }) => [id, prompt]));
+    if (latest && list(saved.scenarios) !== list(scenarios)) return;
     if (saved.turns?.length !== (saved.scenarios ?? legacy).length || !Number.isInteger(saved.index)
       || !saved.turns[saved.index] || !Number.isInteger(saved.cursor)
       || saved.cursor < -1 || saved.cursor >= saved.turns[saved.index].frames?.length
@@ -112,9 +120,9 @@ export function newGalleryRunId() {
 export function createGalleryPlayback(connection: string | ReturnType<typeof createClient>, publish: (state: GalleryPlaybackState) => void,
   navigate?: (step: number) => void, initial?: number, options: GalleryPlaybackOptions = chatPlayback) {
   const client = typeof connection === "string" ? createClient(connection) : connection;
-  const { key, scenarios: current, legacy = current, surfaces } = options;
+  const { key, scenarios: current, legacy = current, surfaces, keep, settled } = options;
   const saved = restoreRecording(options);
-  const archive = galleryArchive<SavedPlayback>(key);
+  const archive = galleryArchive<SavedPlayback>(key, keep);
   const freshTurns = () => current.map(() => ({ id: newGalleryRunId(), frames: [], requested: false, accepted: false }));
   let scenarios: readonly Scenario[] = saved ? saved.scenarios ?? legacy : current;
   let turns: Turn[] = saved?.turns.map(turn => ({ ...turn, requested: false })) ?? freshTurns();
@@ -129,6 +137,9 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let unsubscribe: (() => void) | undefined;
+  // The completed frame that `settled` is working on, and the one it finished.
+  let settling: Run | undefined;
+  let settledFrame: Run | undefined;
 
   function snapshot(): SavedPlayback {
     return { index, cursor, scenarios, turns: turns.map(({ id, frames, accepted }) => ({ id, frames, accepted })) };
@@ -168,6 +179,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
       timer = setTimeout(() => {
         timer = undefined;
         const frame = turn.frames[++cursor];
+        settledFrame = undefined;
         persist();
         if (isTerminal(frame.status) && frame.status !== "completed") {
           error = frame.error || `Execution ended with status ${frame.status}.`;
@@ -178,6 +190,19 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
         }
       }, 120);
     } else if (cursor >= 0 && turn.frames[cursor].status === "completed") {
+      const frame = turn.frames[cursor];
+      if (settled && settledFrame !== frame) {
+        if (settling === frame) return;
+        settling = frame;
+        const finish = () => {
+          if (settling !== frame) return;
+          settling = undefined;
+          settledFrame = frame;
+          advance();
+        };
+        void settled(frame).then(finish, finish);
+        return;
+      }
       if (index === stopAt) {
         pause();
         return;
