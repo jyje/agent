@@ -14,7 +14,7 @@ const query = ref("");
 const grouped = computed(() => groupedChoices(props.ui, props.kind, query.value));
 const hasOptions = computed(() => grouped.value.standalone.length > 0 || grouped.value.groups.length > 0);
 const label = (m: Model) => m.provider === "none" ? props.t.none : m.provider === "server" ? props.t.server : m.label;
-const icon = (m: Model) => m.provider === "none" ? CircleOff : m.provider === "server" ? Server : m.provider === "fake" ? FlaskConical : undefined;
+const icon = (m: Model) => m.provider === "none" ? CircleOff : providerMark(m) === "server" ? Server : m.provider === "fake" ? FlaskConical : undefined;
 </script>
 <template>
   <div class="model-picker">
@@ -38,14 +38,14 @@ const icon = (m: Model) => m.provider === "none" ? CircleOff : m.provider === "s
             </Button>
             <div v-for="group in grouped.groups" :key="group.provider" class="model-group">
               <div class="model-group-head">
-                <i class="provider-mark" :data-provider="group.mark" aria-hidden="true" />
+                <Server v-if="group.mark === 'server'" /><i v-else class="provider-mark" :data-provider="group.mark" aria-hidden="true" />
                 <span>{{ group.label }}</span>
               </div>
               <Button v-for="m in group.models" :key="m.provider + ':' + m.id" type="button" variant="ghost"
                 :aria-pressed="ui.model.id === m.id && ui.model.provider === m.provider" @click="api?.choose(m) && (open = false)">
                 <span class="model-option-row">
                   <span class="model-option-name">{{ label(m) }}</span>
-                  <small v-if="m.id" class="model-slug">{{ m.id }}</small>
+                  <small v-if="m.id !== m.label" class="model-slug">{{ m.id }}</small>
                 </span>
                 <Check v-if="ui.model.provider === m.provider && ui.model.id === m.id" />
               </Button>

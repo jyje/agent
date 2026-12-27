@@ -15,13 +15,15 @@ import nim from "@lobehub/icons-static-svg/icons/nvidia-color.svg";
 import copilot from "@lobehub/icons-static-svg/icons/githubcopilot.svg";
 import { canEnterKey, isTerminal, type Kind, type Run } from "@workbench/api-client";
 import {
-  apiGroups, authLocked, copyDeviceCode, defaultBaseUrls, groupedChoices, inference, names,
+  apiGroups, authLocked, copyDeviceCode, defaultBaseUrls, discoveryChange, discoveryReset, groupedChoices, inference, names,
   providerMark, runMetaDetails, runModelMeta, runProviderMark, standaloneProviders,
-  type External, type Model, type Personal, type PersonalState, type ProviderType, type RuntimeTestResult, type SavedProvider,
+  type DiscoveryChange, type DiscoverySettings, type External, type Model, type Personal, type PersonalState, type ProviderType,
+  type RuntimeTestResult, type SavedProvider, type ServerProvider,
 } from "@workbench/api-client/personal";
 import { modeText, type Copy } from "@workbench/design-tokens/locale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 
 export type Panel = "settings" | "observe" | null;
 export type Controls = { ui: PersonalState; api?: Personal; t: Copy; disabled: boolean; show: (panel: Panel, run?: Run) => void };
@@ -73,7 +75,7 @@ export function ModelPicker({ ui, api, t, disabled, show, kind }: Controls & {ki
                 onClick={() => { if (api?.choose(m)) setOpen(false); }}>
                 <span className="model-option-row">
                   <span className="model-option-name">{m.label}</span>
-                  {m.id && <small className="model-slug">{m.id}</small>}
+                  {m.id !== m.label && <small className="model-slug">{m.id}</small>}
                 </span>
                 {selected.provider === m.provider && selected.id === m.id && <Check />}
               </Button>)}
@@ -173,6 +175,64 @@ function suggestedName(savedProviders: readonly SavedProvider[], type: ProviderT
   return base;
 }
 
+type DiscoveryDraft = { enabled: boolean; text: string };
+const draftOf = (item: DiscoverySettings): DiscoveryDraft => ({ enabled: item.discovery_enabled, text: item.models.join("\n") });
+
+function DiscoveryFields({ draft, onChange, t }: { draft: DiscoveryDraft; onChange: (draft: DiscoveryDraft) => void; t: Copy }) {
+  return <>
+    <label className="agent-provider-discovery">
+      <input type="checkbox" checked={draft.enabled} onChange={e => onChange({ ...draft, enabled: e.target.checked })} />
+      {t.discoveryToggle}
+    </label>
+    <label className="agent-provider-added">
+      <span>{t.addedModels}</span>
+      <Textarea rows={3} spellCheck={false} value={draft.text} placeholder={t.addedModelsHint}
+        onChange={e => onChange({ ...draft, text: e.target.value })} />
+    </label>
+  </>;
+}
+
+function ServerProviderItem({ item, ui, api, t }: { item: ServerProvider } & Pick<Controls, "ui" | "api" | "t">) {
+  const [draft, setDraft] = useState<DiscoveryDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const settings: DiscoverySettings = { discovery_enabled: item.discovery !== "off", models: item.added };
+  const toggle = () => { setError(""); setDraft(draft ? null : draftOf(settings)); };
+  const save = async (change: DiscoveryChange) => {
+    if (!api) return;
+    setBusy(true);
+    setError("");
+    const result = Object.keys(change).length ? await api.saveDiscovery(item.id, change) : { ok: true };
+    setBusy(false);
+    if (result.ok) setDraft(null);
+    else setError(result.error || "Failed to update provider.");
+  };
+  return <div className="agent-provider-item">
+    <div className="agent-provider-item-row">
+      <Mark id={item.mark} />
+      <span className="agent-provider-item-name">{item.name}</span>
+      <small>{item.models} {t.models}</small>
+      <div className="agent-provider-item-actions">
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={`${t.editProvider} (${item.name})`}
+          title={t.editProvider} aria-expanded={!!draft} disabled={authLocked(ui)} onClick={toggle}><Pencil /></Button>
+      </div>
+    </div>
+    {item.discovery === "failed" && <p role="alert">{t.discoveryFailed}</p>}
+    {item.discovery === "off" && <p>{t.discoveryOff}</p>}
+    {draft && <form className="agent-provider-form"
+      onSubmit={e => { e.preventDefault(); void save(discoveryChange(settings, draft.enabled, draft.text)); }}>
+      <DiscoveryFields draft={draft} onChange={setDraft} t={t} />
+      {error && <p role="alert">{error}</p>}
+      <div className="agent-provider-form-actions">
+        {item.customized && <Button type="button" variant="ghost" size="sm" disabled={busy}
+          onClick={() => void save(discoveryReset)}>{t.discoveryReset}</Button>}
+        <Button type="button" variant="ghost" size="sm" onClick={toggle}>{t.cancelEdit}</Button>
+        <Button type="submit" size="sm" disabled={busy}>{busy ? t.pending : t.save}</Button>
+      </div>
+    </form>}
+  </div>;
+}
+
 export function ModelSettings({ ui, api, t, disabled }: Controls) {
   const [addOpen, setAddOpen] = useState(false);
   const [addType, setAddType] = useState<ProviderType>("openai");
@@ -186,6 +246,7 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
   const [editName, setEditName] = useState("");
   const [editBaseUrl, setEditBaseUrl] = useState("");
   const [editKey, setEditKey] = useState("");
+  const [editDiscovery, setEditDiscovery] = useState<DiscoveryDraft>({ enabled: true, text: "" });
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState("");
 
@@ -231,18 +292,19 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
     setEditName(item.name);
     setEditBaseUrl(item.base_url === defaultBaseUrls[item.type] ? "" : item.base_url);
     setEditKey("");
+    setEditDiscovery(draftOf(item));
     setEditError("");
   };
 
-  const submitEdit = async (event: React.FormEvent, item: SavedProvider) => {
-    event.preventDefault();
+  const submitEdit = async (item: SavedProvider, reset = false) => {
     if (!api) return;
     setEditBusy(true);
     setEditError("");
-    const result = await api.updateProvider(item.id, {
+    const result = await api.updateProvider(item.id, reset ? discoveryReset : {
       name: editName,
       base_url: editBaseUrl,
       ...(editKey.trim() ? { api_key: editKey } : {}),
+      ...discoveryChange(item, editDiscovery.enabled, editDiscovery.text),
     });
     setEditBusy(false);
     if (result.ok) {
@@ -437,7 +499,12 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
             </Button>
           )}
         </div>
-        {ui.server?.managed ? <p>{t.managed}</p> : <>
+        {ui.server?.managed ? <>
+          <p>{t.managed}</p>
+          {!!ui.serverProviders?.length && <div className="agent-provider-items">
+            {ui.serverProviders.map(item => <ServerProviderItem key={item.id} item={item} ui={ui} api={api} t={t} />)}
+          </div>}
+        </> : <>
           {addOpen && (
             <form className="agent-provider-form" onSubmit={submitAdd}>
               <select aria-label={t.providerType} value={addType}
@@ -499,15 +566,18 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
                       </div>
                       {status?.error && <p role="alert">{status.error}</p>}
                       {editingId === item.id && (
-                        <form className="agent-provider-form" onSubmit={e => void submitEdit(e, item)}>
+                        <form className="agent-provider-form" onSubmit={e => { e.preventDefault(); void submitEdit(item); }}>
                           <Input value={editName} onChange={e => setEditName(e.target.value)}
                             placeholder={t.providerName} aria-label={t.providerName} required />
                           <Input type="password" autoComplete="off" value={editKey} onChange={e => setEditKey(e.target.value)}
                             placeholder={t.apiKeyOptional} aria-label={t.apiKey} />
                           <Input value={editBaseUrl} onChange={e => setEditBaseUrl(e.target.value)}
                             placeholder={defaultBaseUrls[item.type]} aria-label={t.baseUrl} />
+                          <DiscoveryFields draft={editDiscovery} onChange={setEditDiscovery} t={t} />
                           {editError && <p role="alert">{editError}</p>}
                           <div className="agent-provider-form-actions">
+                            {item.customized && <Button type="button" variant="ghost" size="sm" disabled={editBusy}
+                              onClick={() => void submitEdit(item, true)}>{t.discoveryReset}</Button>}
                             <Button type="button" variant="ghost" size="sm" onClick={() => setEditingId(null)}>{t.cancelEdit}</Button>
                             <Button type="submit" size="sm" disabled={editBusy}>{editBusy ? t.pending : t.save}</Button>
                           </div>
@@ -538,8 +608,9 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
               </>)}
             </div>;
           })}
+          <p>{t.savedStoreHint}</p><p>{t.safety}</p>
         </>}
-        <p>{t.savedStoreHint}</p><p>{t.safety}</p>{api?.localDevices && <p>{t.deviceStore}</p>}
+        {api?.localDevices && <p>{t.deviceStore}</p>}
       {ui.error && <p role="alert">{ui.error}</p>}
   </div>;
 }

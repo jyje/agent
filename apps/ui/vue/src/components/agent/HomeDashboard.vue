@@ -92,7 +92,7 @@ const features = computed(() => [
         <button type="button" class="agent-home-kpi" @click="emit('navigate', 'settings')">
           <span>{{ t.homeProvidersLabel }}</span>
           <strong>{{ liveModels }}</strong>
-          <small>{{ ui.savedProviders.length }} {{ t.providers }}</small>
+          <small>{{ (ui.serverProviders ?? ui.savedProviders).length }} {{ t.providers }}</small>
         </button>
         <button type="button" class="agent-home-kpi" :data-alert="summary.waiting > 0 || undefined"
           @click="waitingSession ? emit('openSession', waitingSession.id) : emit('navigate', 'sessions')">

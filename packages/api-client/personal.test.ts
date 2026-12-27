@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
-import { createPersonal, defaults, reconnectNotice, spanTree, traceUsage, workspaceSummary } from "./personal";
+import { createPersonal, defaults, discoveryChange, inference, providerMark, reconnectNotice, spanTree, traceUsage, workspaceSummary } from "./personal";
 import { attachmentPrompt, promptParts, readAttachments, submitStatus } from "./index";
 
 function fixture(options: { managed?: boolean; missing?: boolean; denied?: boolean; remote?: boolean } = {}) {
@@ -85,7 +85,8 @@ test("skip local credentials on managed and remote servers", async () => {
     f.tab.set("agent:codex-model:v1", "model1");
     const api = f.open();
     await wait(0);
-    assert.deepEqual(f.paths, ["/api/providers/default", "/api/runtime"]);
+    assert.deepEqual(f.paths, ["/api/providers/default", "/api/runtime",
+      ...(options.managed ? ["/api/providers/catalog"] : [])]);
     assert.equal(f.state().model.provider, options.managed ? "server" : "fake");
     api.close();
   }
@@ -401,4 +402,116 @@ test("prompt input reads text attachments and reports its submit status", async 
   assert.equal(submitStatus(false, false), "ready");
   assert.equal(submitStatus(true, true), "submitted");
   assert.equal(submitStatus(false, true), "streaming");
+});
+
+function managed(catalog: object, options: { authed?: boolean; run?: object } = {}) {
+  const f = fixture({ managed: true, remote: true });
+  const sent: Array<Record<string, string>> = [];
+  let authed = options.authed ?? true;
+  globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
+    f.paths.push(path);
+    if (path.endsWith("/default")) return Response.json({
+      chat: "server", pipeline: "server", managed: true, persistent: true, auth_required: true, authenticated: authed,
+      sign_in_methods: [{ id: "token" }],
+    });
+    if (path.endsWith("/auth/session")) { authed = true; return Response.json({ authenticated: true, user: "owner" }); }
+    if (path.endsWith("/auth/logout")) { authed = false; return Response.json({ ok: true }); }
+    if (path.endsWith("/sessions")) return Response.json({ sessions: [], ratings: {}, stats: undefined });
+    if (path.endsWith("/catalog")) return Response.json(catalog);
+    if (path.endsWith("/runs")) { sent.push(init.headers as Record<string, string>); return Response.json({ detail: "stop" }, { status: 503 }); }
+    return Response.json({});
+  }) as typeof fetch;
+  return { ...f, sent };
+}
+const litellm = {
+  id: "litellm", type: "litellm", name: "LiteLLM Proxy", runtimes: ["remote"], discovery: "ok",
+  models: [{ id: "google/gemma-4-31b-it", label: "google/gemma-4-31b-it" }, { id: "team/manual", label: "team/manual", sources: ["static"] }],
+};
+const localFake = { id: "fake", type: "fake", name: "FakeLLM", runtimes: ["local"], models: [{ id: "pattern", label: "pattern" }] };
+
+test("a managed server offers the models that it can run and sends the chosen one", async () => {
+  const f = managed({ providers: [localFake, litellm], default: { provider: "litellm", model: "google/gemma-4-31b-it" } });
+  const api = f.open();
+  await wait(5);
+  assert.deepEqual(f.state().models.map(m => `${m.provider}:${m.id}`),
+    ["server:", "litellm:google/gemma-4-31b-it", "litellm:team/manual"]);
+  assert.equal(f.state().model.provider, "server");
+  assert.deepEqual(f.state().serverProviders,
+    [{ id: "litellm", name: "LiteLLM Proxy", mark: "server", models: 2, discovery: "ok", added: ["team/manual"], customized: false }]);
+  assert.equal(api.choose(f.state().models[2]), true);
+  assert.equal(inference(f.state(), "chat"), "live");
+  await api.start("chat", "hello");
+  assert.equal(f.sent[0]["X-Agent-Provider"], "litellm");
+  assert.equal(f.sent[0]["X-Agent-Model"], "team/manual");
+  assert.equal(f.sent[0]["X-Agent-Key"], undefined);
+  api.close();
+});
+
+test("without a server default the first listed model is chosen", async () => {
+  const f = managed({ providers: [{ ...litellm, id: "litellm@remote" }], default: null });
+  const api = f.open();
+  await wait(5);
+  assert.equal(f.state().models.some(m => m.provider === "server"), false);
+  assert.deepEqual([f.state().model.provider, f.state().model.id], ["litellm", "google/gemma-4-31b-it"]);
+  api.close();
+});
+
+test("a user changes discovery on a managed server and sees the new list", async () => {
+  const f = managed({ providers: [litellm], default: null });
+  const api = f.open();
+  await wait(5);
+  const catalog = globalThis.fetch;
+  const changes: object[] = [];
+  let failure: object | undefined;
+  globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
+    if (path.includes("/providers/settings/")) {
+      changes.push([path, init.method, JSON.parse(String(init.body))]);
+      return failure ? Response.json(failure, { status: 422 }) : Response.json({});
+    }
+    if (path.endsWith("/catalog")) return Response.json({
+      providers: [{ ...litellm, discovery: "off", customized: true, models: litellm.models.slice(1) }], default: null });
+    return catalog(path, init);
+  }) as typeof fetch;
+  const before = { discovery_enabled: true, models: ["team/manual"] };
+  assert.deepEqual(discoveryChange(before, true, " team/manual \n"), {});
+  assert.deepEqual(discoveryChange(before, true, "a/b, c\na/b"), { models: ["a/b", "c"] });
+  assert.deepEqual(await api.saveDiscovery("litellm", discoveryChange(before, false, "team/manual")), { ok: true });
+  assert.deepEqual(changes, [["/api/providers/settings/litellm", "PATCH", { discovery_enabled: false }]]);
+  assert.deepEqual(f.state().models.map(m => m.id), ["team/manual"]);
+  assert.equal(f.state().model.id, "team/manual");
+  assert.equal(f.state().serverProviders?.[0].customized, true);
+  failure = { detail: [{ msg: "Value error, Invalid model ID: a b" }] };
+  assert.deepEqual(await api.saveDiscovery("litellm", { models: ["a b"] }), { ok: false, error: "Invalid model ID: a b" });
+  api.close();
+});
+
+test("a server without a model list keeps its default", async () => {
+  for (const catalog of [{ providers: [] }, { providers: [{ ...litellm, models: [], discovery: "failed" }], default: null }]) {
+    const f = managed(catalog);
+    const api = f.open();
+    await wait(5);
+    assert.deepEqual(f.state().models.map(m => m.provider), ["server"]);
+    assert.equal(f.state().model.provider, "server");
+    api.close();
+  }
+});
+
+test("server models load after sign-in and leave with the account", async () => {
+  const f = managed({ providers: [litellm], default: null }, { authed: false });
+  const api = f.open();
+  await wait(5);
+  assert.equal(f.paths.some(p => p.endsWith("/catalog")), false);
+  assert.equal(await api.signIn("test-token"), true);
+  await wait(5);
+  assert.equal(f.state().model.provider, "litellm");
+  await api.signOut();
+  assert.deepEqual(f.state().models.map(m => m.provider), ["server"]);
+  assert.equal(f.state().model.provider, "server");
+  assert.equal(f.state().serverProviders, undefined);
+  api.close();
+});
+
+test("a model from a gateway without an icon falls back to the server mark", () => {
+  assert.equal(providerMark({ provider: "litellm" }), "server");
+  assert.equal(providerMark({ provider: "nim" }), "nim");
 });

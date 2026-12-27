@@ -10,6 +10,8 @@ export type External = typeof external[number];
 export const names: Record<string, string> = {
   openai: "OpenAI API", anthropic: "Anthropic API", gemini: "Google AI API",
   codex: "OpenAI Codex", nim: "NVIDIA NIM API", copilot: "GitHub Copilot",
+  openrouter: "OpenRouter", litellm: "LiteLLM Proxy",
+  "openai-compatible": "OpenAI Compatible", "anthropic-compatible": "Anthropic Compatible",
   fake: "FakeLLM", none: "No LLM", server: "Server default",
 };
 export const defaultBaseUrls: Record<ProviderType, string> = {
@@ -17,7 +19,20 @@ export const defaultBaseUrls: Record<ProviderType, string> = {
   anthropic: "https://api.anthropic.com/v1",
   gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
 };
-export type SavedProvider = {
+// What a user may change over the initial values. null goes back to them.
+export type DiscoverySettings = { discovery_enabled: boolean; models: string[] };
+export type DiscoveryChange = { [K in keyof DiscoverySettings]?: DiscoverySettings[K] | null };
+export const discoveryReset: DiscoveryChange = { discovery_enabled: null, models: null };
+// Send only what changed, so the other setting keeps following the initial value.
+export function discoveryChange(before: DiscoverySettings, enabled: boolean, text: string): DiscoveryChange {
+  const models = [...new Set(text.split(/[\s,]+/).filter(Boolean))];
+  return {
+    ...(enabled !== before.discovery_enabled ? { discovery_enabled: enabled } : {}),
+    ...(models.join("\n") !== before.models.join("\n") ? { models } : {}),
+  };
+}
+export type SavedProvider = DiscoverySettings & {
+  customized: boolean;
   id: string;
   type: ProviderType;
   name: string;
@@ -32,9 +47,24 @@ export type Model = {
   providerType?: External | "fake" | "none" | "server";
   providerName?: string;
 };
+// A managed server lists its own providers. `models` counts what each one offers.
+export type ServerProvider = {
+  id: ModelChoice; name: string; mark: External | "server"; models: number; discovery: "ok" | "failed" | "off";
+  added: string[]; customized: boolean;
+};
+type ServerCatalog = {
+  providers: Array<{
+    id: string; type: string; name: string; runtimes: string[]; discovery?: ServerProvider["discovery"];
+    models: Array<{ id: string; label: string; sources?: string[] }>; customized?: boolean;
+  }>;
+  // null means that runs must name a model. Older servers leave it out.
+  default?: { provider: string; model: string } | null;
+};
 export function providerMark(model: Pick<Model, "provider" | "providerType">): External | "fake" | "none" | "server" {
   if (model.providerType) return model.providerType;
-  return model.provider.startsWith("prov_") ? "openai" : (model.provider as External | "fake" | "none" | "server");
+  if (model.provider.startsWith("prov_")) return "openai";
+  // Gateways such as LiteLLM have no icon of their own.
+  return [...external, "fake", "none"].includes(model.provider) ? (model.provider as External | "fake" | "none") : "server";
 }
 export function providerLabel(model: Pick<Model, "provider" | "providerName">) {
   return model.providerName || names[model.provider] || model.provider;
@@ -265,6 +295,7 @@ export interface PersonalState {
     managed: boolean; persistent?: boolean; auth_required?: boolean; authenticated?: boolean; user?: string | null; sign_in_methods?: SignInMethod[];
     execution_mode?: "local" | "remote"; deployment_profile?: "local" | "cloud"; remote_connected?: boolean; remote_version?: string | null;
   };
+  serverProviders?: ServerProvider[];
   runtime?: RuntimeStatus;
   reconnect?: Model;
   pending?: string;
@@ -272,7 +303,8 @@ export interface PersonalState {
   traceError?: string;
 }
 const fake: Model = { provider: "fake", id: "", label: names.fake };
-const fixed: Model[] = [fake, { provider: "none", id: "", label: names.none }, { provider: "server", id: "", label: names.server }];
+const serverDefault: Model = { provider: "server", id: "", label: names.server };
+const fixed: Model[] = [fake, { provider: "none", id: "", label: names.none }, serverDefault];
 export const defaults: PersonalState = {
   model: fake, models: fixed, savedProviders: [], connections: {}, sessions: [], ratings: {}, observations: {}, locale: "en",
 };
@@ -351,7 +383,9 @@ export function reconnectNotice(ui: PersonalState, t: { unavailable: string; rec
 }
 
 export function inference(ui: PersonalState, kind: Kind) {
-  return ui.model.provider === "server" ? ui.server?.[kind] || "server" : providerMark(ui.model);
+  if (ui.model.provider === "server") return ui.server?.[kind] || "server";
+  const mark = providerMark(ui.model);
+  return mark === "server" ? "live" : mark;
 }
 
 export function choices(state: PersonalState, kind: Kind, search: string) {
@@ -472,7 +506,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
         clearAccount("session_ended");
       }
       const detail = (await response.json().catch(() => ({}))).detail;
-      throw new Error(typeof detail === "string" ? detail : "HTTP " + response.status);
+      const invalid = Array.isArray(detail) && typeof detail[0]?.msg === "string" && detail[0].msg.replace("Value error, ", "");
+      throw new Error(typeof detail === "string" ? detail : invalid || "HTTP " + response.status);
     }
     return response.json();
   }
@@ -558,6 +593,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     clear_api_key?: boolean;
   }) {
     if (authLocked(ui)) return { ok: false as const, error: "Sign in required." };
+    const wasManaged = !!ui.server?.managed;
     try {
       const runtimeStatus = await request<RuntimeStatus>("/runtime", input, undefined, false, "PUT");
       if (closed) return { ok: false as const };
@@ -565,12 +601,12 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       const server = await request<NonNullable<PersonalState["server"]>>("/providers/default");
       if (closed) return { ok: false as const };
       if (server.managed) {
-        const model = fixed.find(m => m.provider === "server")!;
-        update({ server, models: [model], connections: {} });
-        choose(model);
+        update({ server, models: [serverDefault], connections: {} });
+        choose(serverDefault);
+        void syncServerModels();
       } else {
-        update({ server, models: fixed });
-        if (ui.model.provider === "server") choose(fake);
+        update({ server, models: fixed, serverProviders: undefined });
+        if (wasManaged || ui.model.provider === "server") choose(fake);
         if (server.persistent) void syncSavedProviders();
       }
       if (server.persistent) void syncSessions(false);
@@ -595,12 +631,13 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       ...(server.authenticated === false && signInError ? { error: signInError } : {}),
     };
     if (server.managed) {
-      const model = fixed.find(m => m.provider === "server")!;
-      update({ server, auth, models: [model], connections: {} });
-      choose(model);
-      if (auth.authenticated) void refreshRuntime();
+      update({ server, auth, models: [serverDefault], connections: {} });
+      choose(serverDefault);
+      if (auth.authenticated) {
+        void refreshRuntime();
+        void syncServerModels();
+      }
       if (server.persistent && auth.authenticated) {
-        void syncSavedProviders();
         await syncSessions(true);
       }
     } else {
@@ -710,6 +747,48 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     }
   }
 
+  // A managed server holds the keys, so its catalog decides which models can run.
+  async function syncServerModels() {
+    if (!ui.server?.managed || authLocked(ui)) return;
+    const catalog = await request<ServerCatalog>("/providers/catalog").catch(() => undefined);
+    if (!catalog || closed || !ui.server?.managed || authLocked(ui)) return;
+    const models: Model[] = catalog.default === null ? [] : [serverDefault];
+    const serverProviders: ServerProvider[] = [];
+    for (const item of catalog.providers) {
+      // The API's own providers cannot run on the remote server.
+      if (!item.runtimes.includes("remote")) continue;
+      if (item.type === "fake") {
+        if (catalog.default !== undefined && catalog.default?.provider !== "fake") models.push(fake);
+        continue;
+      }
+      // The API adds a suffix when its own provider of this name has other settings.
+      const provider = item.id.split("@")[0] as ModelChoice;
+      const mark: ServerProvider["mark"] = (external as readonly string[]).includes(item.type) ? item.type as External : "server";
+      serverProviders.push({
+        id: provider, name: item.name, mark, models: item.models.length, discovery: item.discovery ?? "off",
+        added: item.models.filter(m => m.sources?.includes("static")).map(m => m.id), customized: !!item.customized,
+      });
+      models.push(...item.models.map(({ id, label }) => ({ provider, providerType: mark, providerName: item.name, id, label })));
+    }
+    if (!models.length) models.push(serverDefault);
+    update({ models, serverProviders });
+    const has = (model: Model) => models.find(m => m.provider === model.provider && m.id === model.id);
+    const original = ui.reconnect && has(ui.reconnect);
+    if (original) choose(original);
+    else if (!current && !ui.reconnect && !has(ui.model)) choose(models[0]);
+  }
+
+  async function saveDiscovery(id: string, change: DiscoveryChange) {
+    if (authLocked(ui)) return { ok: false, error: "Sign in required." };
+    try {
+      await request(`/providers/settings/${id}`, change, undefined, false, "PATCH");
+      await syncServerModels();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  }
+
   async function syncSavedProviders() {
     if (ui.server?.managed || authLocked(ui)) return;
     try {
@@ -745,7 +824,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
 
   async function updateProvider(
     id: string,
-    patch: { name?: string; api_key?: string; base_url?: string; enabled?: boolean },
+    patch: { name?: string; api_key?: string; base_url?: string; enabled?: boolean } & DiscoveryChange,
   ) {
     if (authLocked(ui)) return { ok: false, error: "Sign in required." };
     try {
@@ -755,7 +834,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       const models = ui.models.map(m => m.provider === id ? { ...m, providerName: updated.name } : m);
       const model = ui.model.provider === id ? { ...ui.model, providerName: updated.name } : ui.model;
       update({ savedProviders, models, model });
-      if ((patch.api_key?.trim() || patch.base_url !== undefined) && updated.enabled) {
+      const relist = patch.base_url !== undefined || patch.discovery_enabled !== undefined || patch.models !== undefined;
+      if ((patch.api_key?.trim() || relist) && updated.enabled) {
         void connectSaved(updated);
       }
       return { ok: true, provider: updated };
@@ -926,6 +1006,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       const res = await request<{ authenticated: boolean; user?: string | null }>("/auth/session", { token: trimmed });
       update({ auth: { required: true, authenticated: res.authenticated, user: res.user, methods }, error: "" });
       await syncSessions(true);
+      void syncServerModels();
       if (ui.server?.persistent) void syncSavedProviders();
       return true;
     } catch (err) {
@@ -944,12 +1025,14 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     client.reset();
     try { sessionStorage.removeItem(activeSession); } catch {}
     const required = !!ui.auth?.required;
+    if (ui.server?.managed) choose(serverDefault);
     update({
       sessions: [],
       ratings: {},
       observations: {},
       savedProviders: [],
-      models: fixed,
+      serverProviders: undefined,
+      models: ui.server?.managed ? [serverDefault] : fixed,
       stats: undefined,
       error: "",
       traceError: "",
@@ -1047,7 +1130,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   return {
     ...client, choose, setEffort, connect, inspect, followTrace, open, signIn, startSignIn, signOut, syncSessions,
     renameSession, pinSession, deleteSession, forkSession,
-    addProvider, updateProvider, deleteProvider, toggleSaved, connectSaved, syncSavedProviders,
+    addProvider, updateProvider, deleteProvider, toggleSaved, connectSaved, syncSavedProviders, saveDiscovery,
     refreshRuntime, testRuntime, switchRuntime,
     overview: () => request<Overview>("/observability"),
     runDetail: (id: string) => request<Run>("/runs/" + id),

@@ -795,12 +795,13 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
 .agent-menu button[aria-pressed="true"], .agent-actions button[aria-pressed="true"] { background: var(--color-accent); color: var(--color-primary); }
 .agent-menu small, .agent-menu p { display: block; font-weight: 400; font-size: .75rem; color: var(--color-muted-foreground); }
 .agent-menu > small, .model-list p { padding: .35rem .6rem; }
-.model-group { display: grid; gap: .08rem; margin-top: .45rem; padding-top: .45rem; border-top: 1px solid var(--color-border); }
+.model-group { display: grid; grid-template-columns: minmax(0,1fr); gap: .08rem; margin-top: .45rem; padding-top: .45rem; border-top: 1px solid var(--color-border); }
 .model-group:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .model-group-head { display: flex; align-items: center; gap: .45rem; padding: .2rem .55rem .28rem; font-size: .74rem; font-weight: 600; color: var(--color-muted-foreground); }
 .model-group-head .provider-mark { width: 1rem; height: 1rem; }
 .agent-menu button .model-option-row { display: flex; align-items: baseline; justify-content: space-between; gap: .55rem; min-width: 0; flex: 1; white-space: nowrap; }
 .agent-menu button .model-option-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-menu button .model-option-name:only-child { white-space: normal; }
 .agent-menu .model-slug {
   display: inline-block;
   font-size: .7rem;
@@ -851,7 +852,10 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
   border-radius: .5rem; background: var(--color-card); color: var(--color-foreground);
 }
 :is(.agent-sheet, .agent-settings-page) form.agent-provider-form p { margin-top: 0; }
-.agent-provider-form-actions { display: flex; justify-content: flex-end; gap: .4rem; margin-top: .2rem; }
+.agent-provider-discovery { display: flex; align-items: center; gap: .5rem; font-size: .84rem; cursor: pointer; }
+.agent-provider-discovery input { accent-color: var(--color-primary); width: 1rem; height: 1rem; flex: none; }
+.agent-provider-added { display: grid; gap: .3rem; font-size: .84rem; }
+.agent-provider-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; margin-top: .2rem; }
 .agent-provider-group {
   border: 1px solid var(--color-border); border-radius: .8rem; padding: .8rem .95rem;
   display: grid; gap: .6rem;
@@ -865,6 +869,7 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
   border: 1px solid var(--color-border); border-radius: .65rem; padding: .6rem .75rem;
   background: var(--color-card); display: grid; gap: .45rem;
 }
+.model-group-head > svg, .agent-provider-item-row > svg { width: 1rem; height: 1rem; flex: none; }
 .agent-provider-item-row { display: flex; align-items: center; gap: .45rem; min-width: 0; }
 .agent-provider-item-row label {
   display: flex; align-items: center; gap: .45rem; flex: 1; min-width: 0; font-weight: 550; cursor: pointer;
@@ -872,7 +877,7 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
 .agent-provider-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-provider-item-row small { color: var(--color-muted-foreground); font-size: .74rem; white-space: nowrap; }
 .agent-provider-item-row input[type="checkbox"] { accent-color: var(--color-primary); width: 1rem; height: 1rem; flex: none; }
-.agent-provider-item-actions { display: flex; align-items: center; gap: .15rem; flex: none; }
+.agent-provider-item-actions { margin-left: auto; display: flex; align-items: center; gap: .15rem; flex: none; }
 .agent-provider-item form.agent-provider-form { border-color: var(--color-border); background: transparent; padding: .5rem 0 0; border-width: 1px 0 0; border-radius: 0; }
 .agent-provider-item p { margin-top: 0; font-size: .78rem; }
 .device-code code { letter-spacing: .09em; user-select: text; }

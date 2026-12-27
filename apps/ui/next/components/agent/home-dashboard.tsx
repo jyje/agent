@@ -59,7 +59,7 @@ export function HomeDashboard({ ui, t, ready, onNavigate, onNewSession, onOpenSe
           <button type="button" className="agent-home-kpi" onClick={() => onNavigate("settings")}>
             <span>{t.homeProvidersLabel}</span>
             <strong>{liveModels}</strong>
-            <small>{ui.savedProviders.length} {t.providers}</small>
+            <small>{(ui.serverProviders ?? ui.savedProviders).length} {t.providers}</small>
           </button>
           <button type="button" className="agent-home-kpi" data-alert={summary.waiting > 0 || undefined}
             onClick={() => waitingSession ? onOpenSession(waitingSession.id) : onNavigate("sessions")}>

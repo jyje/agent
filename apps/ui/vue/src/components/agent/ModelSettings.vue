@@ -3,12 +3,14 @@ import { computed, ref, watch } from "vue";
 import { Check, Copy as CopyIcon, Pencil, Plus, Trash2 } from "@lucide/vue";
 import { canEnterKey } from "@workbench/api-client";
 import {
-  apiGroups, authLocked, copyDeviceCode, defaultBaseUrls, names, standaloneProviders,
+  apiGroups, authLocked, copyDeviceCode, defaultBaseUrls, discoveryChange, discoveryReset, names, standaloneProviders,
   type Personal, type PersonalState, type ProviderType, type RuntimeTestResult, type SavedProvider, type StandaloneProvider,
 } from "@workbench/api-client/personal";
 import type { Copy } from "@workbench/design-tokens/locale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import DiscoveryFields from "./DiscoveryFields.vue";
+import ServerProviderItem from "./ServerProviderItem.vue";
 
 const props = defineProps<{ ui: PersonalState; api?: Personal; t: Copy; disabled: boolean }>();
 const copied = ref<Partial<Record<StandaloneProvider, boolean>>>({});
@@ -25,6 +27,8 @@ const editingId = ref<string | null>(null);
 const editName = ref("");
 const editBaseUrl = ref("");
 const editKey = ref("");
+const editEnabled = ref(true);
+const editModels = ref("");
 const editBusy = ref(false);
 const editError = ref("");
 
@@ -163,6 +167,8 @@ function startEdit(item: SavedProvider) {
   editName.value = item.name;
   editBaseUrl.value = item.base_url === defaultBaseUrls[item.type] ? "" : item.base_url;
   editKey.value = "";
+  editEnabled.value = item.discovery_enabled;
+  editModels.value = item.models.join("\n");
   editError.value = "";
 }
 
@@ -171,14 +177,15 @@ function cancelEdit() {
   editError.value = "";
 }
 
-async function submitEdit(item: SavedProvider) {
+async function submitEdit(item: SavedProvider, reset = false) {
   if (!props.api) return;
   editBusy.value = true;
   editError.value = "";
-  const result = await props.api.updateProvider(item.id, {
+  const result = await props.api.updateProvider(item.id, reset ? discoveryReset : {
     name: editName.value,
     base_url: editBaseUrl.value,
     ...(editKey.value.trim() ? { api_key: editKey.value } : {}),
+    ...discoveryChange(item, editEnabled.value, editModels.value),
   });
   editBusy.value = false;
   if (result.ok) {
@@ -304,7 +311,12 @@ function connect(event: Event, provider: StandaloneProvider) {
             <Plus />
           </Button>
         </div>
-        <p v-if="ui.server?.managed">{{ t.managed }}</p>
+        <template v-if="ui.server?.managed">
+          <p>{{ t.managed }}</p>
+          <div v-if="ui.serverProviders?.length" class="agent-provider-items">
+            <ServerProviderItem v-for="item in ui.serverProviders" :key="item.id" :item="item" :ui="ui" :api="api" :t="t" />
+          </div>
+        </template>
 
         <template v-else>
           <form v-if="addOpen" class="agent-provider-form" @submit.prevent="submitAdd">
@@ -360,8 +372,11 @@ function connect(event: Event, provider: StandaloneProvider) {
                   <Input v-model="editName" :placeholder="t.providerName" :aria-label="t.providerName" required />
                   <Input v-model="editKey" type="password" autocomplete="off" :placeholder="t.apiKeyOptional" :aria-label="t.apiKey" />
                   <Input v-model="editBaseUrl" :placeholder="defaultBaseUrls[item.type]" :aria-label="t.baseUrl" />
+                  <DiscoveryFields v-model:enabled="editEnabled" v-model:text="editModels" :t="t" />
                   <p v-if="editError" role="alert">{{ editError }}</p>
                   <div class="agent-provider-form-actions">
+                    <Button v-if="item.customized" type="button" variant="ghost" size="sm" :disabled="editBusy"
+                      @click="submitEdit(item, true)">{{ t.discoveryReset }}</Button>
                     <Button type="button" variant="ghost" size="sm" @click="cancelEdit">{{ t.cancelEdit }}</Button>
                     <Button type="submit" size="sm" :disabled="editBusy">{{ editBusy ? t.pending : t.save }}</Button>
                   </div>
@@ -396,8 +411,9 @@ function connect(event: Event, provider: StandaloneProvider) {
               </template>
             </template>
           </div>
+          <p>{{ t.savedStoreHint }}</p><p>{{ t.safety }}</p>
         </template>
-        <p>{{ t.savedStoreHint }}</p><p>{{ t.safety }}</p><p v-if="api?.localDevices">{{ t.deviceStore }}</p>
+        <p v-if="api?.localDevices">{{ t.deviceStore }}</p>
       <p v-if="ui.error" role="alert">{{ ui.error }}</p>
   </div>
 </template>
