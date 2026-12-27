@@ -1,6 +1,7 @@
 <script lang="ts">
 import { h, type FunctionalComponent } from "vue";
 import type { NodeTransform } from "@comark/vue";
+import { videoPermissions, youtubeEmbed } from "@workbench/api-client/embeds";
 import html from "@comark/vue/plugins/html";
 import linkify from "@comark/vue/plugins/linkify";
 import security from "@comark/vue/plugins/security";
@@ -12,12 +13,20 @@ import MarkdownCodeBlock from "./MarkdownCodeBlock.vue";
 const allowedTags = [
   "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "del", "b", "i", "s", "sub", "sup", "kbd",
   "code", "pre", "blockquote", "ul", "ol", "li", "a", "img", "table", "thead", "tbody", "tr", "th", "td", "input",
+  // transformNode draws only YouTube frames.
+  "iframe",
 ];
 const options = { registerDefaultPlugins: false, headingIds: false } as const;
 const plugins = [html(), linkify(), taskList(), security({ allowedTags })];
 
 // Links open outside the app. Raw HTML keeps its tag but not its style or class.
 const transformNode: NodeTransform = ({ tag, props, node }) => {
+  // ![title](YouTube address) and a pasted YouTube iframe both become the player.
+  if (tag === "img" || tag === "iframe") {
+    const video = youtubeEmbed(props.src);
+    if (video) return { tag: "iframe", props: { ...videoPermissions, src: video, title: props.title || props.alt || "YouTube video" } };
+    if (tag === "iframe") return { tag: "span", props: {} };
+  }
   const html = (node[1] as { $?: { html?: number } }).$?.html;
   if (!html && tag !== "a") return;
   const next = { ...props };

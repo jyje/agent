@@ -1,6 +1,7 @@
 "use client";
 
 import { cloneElement, isValidElement, memo, type ComponentProps, type ElementType } from "react";
+import { youtubeEmbed, videoPermissions } from "@workbench/api-client/embeds";
 import { Streamdown, useIsCodeFenceIncomplete, type ExtraProps } from "streamdown";
 import {
   CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle,
@@ -51,14 +52,27 @@ function MarkdownLink({ node: _node, href, ...props }: ComponentProps<"a"> & Ext
   return <a {...props} href={href === "streamdown:incomplete-link" ? undefined : href} target="_blank" rel="noopener noreferrer" />;
 }
 
+// ![title](YouTube address) and a pasted YouTube iframe both become the player.
+function MarkdownImage({ node: _node, src, alt, ...props }: ComponentProps<"img"> & ExtraProps) {
+  const video = youtubeEmbed(src);
+  return video ? <iframe {...videoPermissions} src={video} title={alt || "YouTube video"} /> : <img {...props} src={src} alt={alt ?? ""} />;
+}
+
+function MarkdownFrame({ src, title }: ComponentProps<"iframe"> & ExtraProps) {
+  const video = youtubeEmbed(src);
+  return video ? <iframe {...videoPermissions} src={video} title={title || "YouTube video"} /> : null;
+}
+
 const plainTags = [
   "h1", "h2", "h3", "h4", "h5", "h6", "strong", "sub", "sup", "blockquote", "hr", "ul", "ol", "li",
   "thead", "tbody", "tr", "th", "td",
 ] as const;
 const components = {
   ...Object.fromEntries(plainTags.map((tag) => [tag, plain(tag)])),
-  a: MarkdownLink, code: MarkdownCode, pre: MarkdownPre, table: MarkdownTable,
+  a: MarkdownLink, img: MarkdownImage, iframe: MarkdownFrame, code: MarkdownCode, pre: MarkdownPre, table: MarkdownTable,
 };
+// The sanitizer lets frames through to MarkdownFrame, which draws only YouTube.
+const allowedTags = { iframe: ["src", "title"] };
 const linkSafety = { enabled: false };
 
 // The shadcn/ui Message pattern: Streamdown renders the Markdown and Code Block renders fenced code.
@@ -68,7 +82,7 @@ export const MessageResponse = memo(function MessageResponse({ text, streaming =
 }) {
   return (
     <Streamdown className="typeset typeset-chat" mode={streaming ? "streaming" : "static"} isAnimating={streaming}
-      controls={false} linkSafety={linkSafety} components={components}>
+      controls={false} linkSafety={linkSafety} components={components} allowedTags={allowedTags}>
       {text}
     </Streamdown>
   );

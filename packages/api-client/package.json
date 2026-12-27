@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node --import tsx --test personal.test.ts a2ui.test.ts"
+    "test": "node --import tsx --test personal.test.ts a2ui.test.ts embeds.test.ts"
   },
   "exports": {
     ".": "./index.ts",
@@ -13,6 +13,7 @@
     "./a2ui": "./a2ui.ts",
     "./a2ui-gallery": "./a2ui-gallery.ts",
     "./gallery-playback": "./gallery-playback.ts",
+    "./embeds": "./embeds.ts",
     "./workflow-gallery-playback": "./workflow-gallery-playback.ts"
   },
   "dependencies": {

@@ -19,7 +19,7 @@ flowchart LR
 
 - `core/`는 `agent-workbench-core` 패키지로 빌드됩니다. 파이프라인 그래프, 대화 에이전트와 도구, 체크포인터 설정을 포함합니다. FastAPI는 SDK를 가져와 호출하고 HTTP와 실행 수명을 관리합니다.
 - `apps/api/fastapi/main.py`는 공통 API 앱을 정의합니다. 데스크톱용 `sidecar.py`는 같은 앱을 사용 가능한 루프백 포트에서 띄웁니다. Tauri가 실행별 토큰을 제공하며, Vue는 `/health`가 응답한 뒤 입력창을 활성화합니다.
-- `packages/api-client`는 JSON 요청, SSE, 현재 대화 상태를 관리합니다. 두 웹 앱 모두 공식 레지스트리의 Message Scroller, Message, Bubble, Input Group으로 같은 응답 형식을 렌더링합니다. 모델 응답은 표를 포함한 Markdown으로 렌더링하며, Next.js는 [Streamdown](https://streamdown.ai), Vue는 [Comark](https://comark.dev)를 사용합니다. 두 앱 모두 레지스트리의 Code Block과 공용 `typeset.css`를 씁니다. 원시 HTML은 `<br>` 같은 안전한 서식 태그만 남기므로 스크립트, 프레임, 이벤트 핸들러, 인라인 스타일은 화면에 적용되지 않습니다. [shadcn/ui AI Elements](https://ui.shadcn.com/docs/ai-elements), [shadcn-vue Chat](https://www.shadcn-vue.com/docs/ai-elements/chat)
+- `packages/api-client`는 JSON 요청, SSE, 현재 대화 상태를 관리합니다. 두 웹 앱 모두 공식 레지스트리의 Message Scroller, Message, Bubble, Input Group으로 같은 응답 형식을 렌더링합니다. 모델 응답은 표를 포함한 Markdown으로 렌더링하며, Next.js는 [Streamdown](https://streamdown.ai), Vue는 [Comark](https://comark.dev)를 사용합니다. 두 앱 모두 레지스트리의 Code Block과 공용 `typeset.css`를 씁니다. 원시 HTML은 `<br>` 같은 안전한 서식 태그만 남기므로 스크립트, 이벤트 핸들러, 인라인 스타일은 화면에 적용되지 않습니다. 이미지는 HTTPS 주소에서 불러옵니다. YouTube 주소를 이미지 문법(`![제목](https://youtu.be/…)`)이나 `<iframe>`으로 쓰면 sandbox를 적용한 youtube-nocookie.com 플레이어로 표시하고, 그 밖의 프레임은 제거합니다. [shadcn/ui AI Elements](https://ui.shadcn.com/docs/ai-elements), [shadcn-vue Chat](https://www.shadcn-vue.com/docs/ai-elements/chat)
 
 [서드파티 고지](third-party-notices.md)
 
