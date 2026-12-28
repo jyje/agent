@@ -326,7 +326,7 @@ def test_configured_user_tokens_enforce_authentication_and_grant_isolation(
             login = (
                 await alice.post("/auth/session", json={"token": "token-alice-123"})
             ).raise_for_status().json()
-            assert login == {"authenticated": True, "user": "alice"}
+            assert login == {"authenticated": True, "user": "alice", "guest": False}
 
             # The cookie is Secure only when the browser reached the proxy over HTTPS
             for proto, secure in (("https", True), ("http", False)):

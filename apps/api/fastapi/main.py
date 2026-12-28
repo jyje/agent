@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, convert_to_messages
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from opentelemetry import trace
 from opentelemetry.context import Context
@@ -48,7 +49,7 @@ from agent_workbench_core.workflow_plan import (
 )
 from agent_workbench_core.workflow_proposal import WorkflowProposal
 
-from apps.api.fastapi import oidc, session_model
+from apps.api.fastapi import guest, oidc, session_model
 from apps.api.fastapi.aegra_runtime import AegraRuntime, RetryRun
 from apps.api.fastapi.cancellation import cancel_operation, execute_operation
 from apps.api.fastapi.execution_runtime import (
@@ -117,6 +118,9 @@ from apps.api.fastapi.session_model import model_label, selected_model, session_
 
 logger = logging.getLogger(__name__)
 trace_context = TraceContextTextMapPropagator()
+
+if guest.is_guest_server():
+    guest.require_isolation()
 
 pipeline_graph = default_pipeline
 plan_executor = build_workflow_executor(BUILTIN_TASK_HANDLERS).compile()
@@ -187,6 +191,7 @@ class AuthLogin(BaseModel):
 class AuthState(BaseModel):
     authenticated: bool
     user: str | None = None
+    guest: bool = False
 
 
 @dataclass
@@ -201,6 +206,15 @@ class Run(StoredRun):
     model: BaseChatModel | None = field(default=None, repr=False)
     callbacks: ToolSpans | None = field(default=None, repr=False)
     active_runtime: AegraRuntime | LocalRuntime | None = field(default=None, repr=False)
+    touched: float = field(default_factory=time.monotonic, repr=False)
+
+    @property
+    def thread(self) -> UUID:
+        return self.snapshot.thread_id
+
+    @property
+    def active(self) -> bool:
+        return self.task is not None and not self.task.done()
 
     def agent(self):
         return session_agent(self.model) if self.model is not None else chat_agent()
@@ -432,6 +446,7 @@ class Run(StoredRun):
                     self.event_history.append(self.snapshot)
                 self.event_history.append(snapshot)
             self.snapshot = snapshot
+            self.touched = time.monotonic()
             self.changed.set()
             self.changed = asyncio.Event()
 
@@ -441,11 +456,38 @@ chat_initialization = asyncio.Lock()
 
 
 def active_run_ids() -> set[UUID]:
-    return {
-        run_id
-        for run_id, item in runs.items()
-        if item.task is not None and not item.task.done()
-    }
+    return {run_id for run_id, item in runs.items() if item.active}
+
+
+async def forget_thread(thread_id: UUID) -> None:
+    """Drop a conversation that lives only in memory, with its checkpoints."""
+    for run_id in [key for key, item in runs.items() if item.thread == thread_id]:
+        runs.pop(run_id, None)
+    for checkpointer in (
+        session_model.chat_memory,
+        getattr(pipeline_graph, "checkpointer", None),
+        getattr(chat_agent(), "checkpointer", None) if chat_agent.cache_info().currsize else None,
+    ):
+        if isinstance(checkpointer, InMemorySaver):
+            await checkpointer.adelete_thread(str(thread_id))
+
+
+async def trim_guest_memory() -> None:
+    for thread_id in guest.threads_to_forget(list(runs.values())):
+        await forget_thread(thread_id)
+    for item in runs.values():
+        # A late reader gets the last state instead of every step.
+        if not item.active and time.monotonic() - item.touched > guest.KEEP_EVENTS_SECONDS:
+            item.event_history.clear()
+
+
+async def keep_guest_memory_small() -> None:
+    while True:
+        await asyncio.sleep(30)
+        try:
+            await trim_guest_memory()
+        except Exception:
+            logger.exception("Could not clear old guest runs")
 
 
 @asynccontextmanager
@@ -495,9 +537,12 @@ async def lifespan(app: FastAPI):
                 if tasks:
                     await asyncio.gather(*tasks, return_exceptions=True)
         else:
+            cleaner = asyncio.create_task(keep_guest_memory_small()) if guest.is_guest_server() else None
             try:
                 yield
             finally:
+                if cleaner:
+                    cleaner.cancel()
                 await local_launcher.shutdown()
 
 
@@ -547,6 +592,11 @@ def configure_direct_store(path: str | Path | None = ...) -> SqliteRuns | None:
 
 
 configure_direct_store()
+
+if guest.is_guest_server():
+    app.add_middleware(guest.GuestOnly)
+elif guest_url := guest.guest_url():
+    app.add_middleware(guest.GuestGateway, url=guest_url)
 
 origins = os.getenv(
     "AGENT_CORS_ORIGINS",
@@ -622,7 +672,8 @@ async def default_mode(request: Request):
         "auth_required": principal.auth_required,
         "authenticated": principal.authenticated,
         "user": principal.user,
-        "sign_in_methods": sign_in_methods(),
+        "sign_in_methods": guest.browser_methods(),
+        "guest": guest.is_guest_server(),
         "execution_mode": runtime_manager.mode,
         "deployment_profile": caps["profile"],
         "recovery_enabled": bool(isinstance(store, PostgresRuns) and store.recovery),
@@ -670,12 +721,28 @@ async def login_session(body: AuthLogin, request: Request, response: Response) -
     return AuthState(authenticated=True, user=username)
 
 
+@app.post("/auth/guest")
+async def enter_guest_view(request: Request, response: Response) -> AuthState:
+    """Start the guest view. Only a cookie marks it, so nothing is stored here."""
+    if not any(method.id == "guest" for method in guest.browser_methods()):
+        raise HTTPException(404, "The guest view is not enabled on this server.")
+    response.headers["Cache-Control"] = "no-store"
+    principal = await resolve_principal(request, store)
+    if principal.authenticated:
+        return AuthState(authenticated=True, user=principal.user)
+    # An expired session would otherwise win over the guest cookie.
+    clear_session_cookie(response, request)
+    guest.set_guest_cookie(response, request, secrets.token_urlsafe(32))
+    return AuthState(authenticated=True, guest=True)
+
+
 @app.post("/auth/logout")
 async def logout_session(request: Request, response: Response) -> AuthState:
     cookie = read_session_cookie(request)
     if cookie and store is not None:
         await store.delete_user_session(token_digest(cookie))
     clear_session_cookie(response, request)
+    guest.clear_guest_cookie(response, request)
     response.headers["Cache-Control"] = "no-store"
     return AuthState(authenticated=False, user=None)
 
@@ -781,6 +848,8 @@ async def remove_session(
         removed = True
     if store is not None:
         removed = await store.delete_session(thread_id, owner=principal.owner) or removed
+    elif removed:
+        await forget_thread(thread_id)
     if not removed:
         raise HTTPException(404, "Session not found.")
     return {"ok": True}
@@ -1137,6 +1206,10 @@ async def execute_graph(
 @app.post("/runs", status_code=202)
 async def create_run(request: CreateRun, http_request: Request) -> Snapshot:
     principal = await workspace_principal(http_request, store)
+    if guest.is_guest_server():
+        await trim_guest_memory()
+        if guest.over_limit(runs.values(), principal.owner):
+            raise HTTPException(429, "Too many guests are running something. Try again in a moment.")
     tracer = getattr(app.state, "tracer", default_tracer)
     parent = extract(http_request.headers, context=Context())
     with tracer.start_as_current_span("POST /runs", context=parent, kind=trace.SpanKind.SERVER):
