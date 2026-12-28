@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
 import { createPersonal, defaults, discoveryChange, inference, providerMark, reconnectNotice, spanTree, traceUsage, visibleMethods, workspaceSummary } from "./personal";
+import { galleryArchive, keepRecordingsInMemory } from "./gallery-recordings";
 import { attachmentPrompt, promptParts, readAttachments, submitStatus } from "./index";
 
 function fixture(options: { managed?: boolean; missing?: boolean; denied?: boolean; remote?: boolean } = {}) {
@@ -530,4 +531,59 @@ test("the access token form is only offered at a local address, or when nothing 
     assert.deepEqual(ids(all), ["oidc", "guest"], hostname);
     assert.deepEqual(ids([{ id: "token" }, { id: "guest" }]), ["token", "guest"], hostname);
   }
+});
+
+test("a guest keeps nothing in the browser and returns to the sign-in page when the guest view ends", async () => {
+  let guest = false;
+  let reloads = 0;
+  const stored = new Map([["agent:personal:v1", JSON.stringify({ sessions: [{ id: "old", title: "Private", runs: [] }], locale: "ko" })],
+    ["workbench.gallery.live-chat.v1.archive", JSON.stringify([{ id: "mine", label: "Mine", snapshot: 1 }])]]);
+  const paths: string[] = [];
+  Object.assign(globalThis, {
+    window: Object.assign(new EventTarget(), { isSecureContext: true }),
+    location: { ...page("agent.example.com"), href: "https://agent.example.com/", reload: () => { reloads++; } },
+    localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value) },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    fetch: async (path: string) => {
+      paths.push(path);
+      if (path.endsWith("/providers/default")) {
+        return Response.json(guest
+          ? { chat: "fake", pipeline: "none", managed: false, persistent: false, auth_required: false, authenticated: true, guest: true, sign_in_methods: [] }
+          : { chat: "server", pipeline: "server", managed: true, persistent: true, auth_required: true, authenticated: false,
+            sign_in_methods: [{ id: "oidc", url: "/auth/oidc/login" }, { id: "token" }, { id: "guest" }] });
+      }
+      if (path.endsWith("/auth/guest")) { guest = true; return Response.json({ authenticated: true, guest: true }); }
+      return Response.json({ detail: "Authentication required." }, { status: 401 });
+    },
+  });
+  let ui = defaults;
+  const open = () => createPersonal("/api", () => {}, next => { ui = next; });
+  const signIn = open();
+  await wait(20);
+  assert.deepEqual(ui.auth?.methods?.map(method => method.id), ["oidc", "guest"]);
+  await signIn.enterGuest();
+  assert.equal(reloads, 1);
+  signIn.close();
+
+  paths.length = 0;
+  const api = open();
+  await wait(20);
+  assert.equal(ui.loaded && ui.auth?.guest, true);
+  assert.deepEqual(ui.models.map(model => model.provider), ["fake", "none"]);
+  assert.deepEqual(ui.sessions, []);
+  assert.deepEqual(paths, ["/api/providers/default"]);
+  assert.equal(stored.get("agent:personal:v1"), JSON.stringify({ locale: "ko" }));
+  const archive = galleryArchive<number>("workbench.gallery.live-chat.v1");
+  assert.deepEqual(archive.list(), []);
+  archive.archive("guest-run", 2);
+  assert.equal(archive.restore("guest-run"), 2);
+  assert.doesNotMatch(JSON.stringify([...stored]), /guest-run/);
+
+  // The guest cookie ran out.
+  assert.ok(!await api.start("chat", "hello"));
+  await wait(20);
+  assert.equal(reloads, 2);
+  api.close();
+  keepRecordingsInMemory(false);
+  assert.deepEqual(archive.list().map(item => item.id), ["mine"]);
 });

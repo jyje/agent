@@ -1,6 +1,6 @@
 import { createClient, isTerminal, type Run, type WorkflowExecution } from "./index";
 import { newGalleryRunId } from "./gallery-playback";
-import { galleryArchive, type GalleryRecording } from "./gallery-recordings";
+import { galleryArchive, recordingStorage, type GalleryRecording } from "./gallery-recordings";
 
 const [normalize, countWords, uppercase, collect] = [1, 2, 3, 4].map(
   n => `00000000-0000-4000-8000-00000000000${n}`,
@@ -61,9 +61,9 @@ const savedScenario = (saved?: SavedWorkflow | null) => saved?.scenario ?? forme
 const key = "workbench.gallery.live-workflow.v2";
 function restore() {
   try {
-    const current = localStorage.getItem(key);
+    const current = recordingStorage().getItem(key);
     if (current) return JSON.parse(current) as SavedWorkflow;
-    const legacy = JSON.parse(localStorage.getItem("workbench.gallery.live-workflow.v1") ?? "null");
+    const legacy = JSON.parse(recordingStorage().getItem("workbench.gallery.live-workflow.v1") ?? "null");
     if (!legacy) return null;
     return { scenario: legacy.scenario, cursor: Number(legacy.cursor), branches: legacy.branches as Branch[] };
   } catch {
@@ -150,7 +150,7 @@ export function createWorkflowGalleryPlayback(
 
   function save() {
     try {
-      localStorage.setItem(key, JSON.stringify(snapshot()));
+      recordingStorage().setItem(key, JSON.stringify(snapshot()));
       recording = branches.some(branch => branch.frames.length) ? "saved" : "empty";
     } catch {
       recording = "unavailable";

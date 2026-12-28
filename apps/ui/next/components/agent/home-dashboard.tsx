@@ -53,7 +53,7 @@ export function HomeDashboard({ ui, t, ready, onNavigate, onNewSession, onOpenSe
                 ? (ui.runtime?.remote_version || ui.server?.remote_version
                     ? `${t.runtimeRemote} (Aegra v${ui.runtime?.remote_version || ui.server?.remote_version})`
                     : t.homeManagedAegra)
-                : t.homeDirectSqlite}
+                : ui.auth?.guest ? t.homeGuestRuntime : t.homeDirectSqlite}
             </small>
           </div>
           <button type="button" className="agent-home-kpi" onClick={() => onNavigate("settings")}>

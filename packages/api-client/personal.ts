@@ -1,3 +1,4 @@
+import { keepRecordingsInMemory } from "./gallery-recordings";
 import type { Overview } from "./observability";
 import { privateHttpOrigin, canEnterKey, createWorkbench, errorMessage, fetchApi, isTerminal, type Kind, type ModelChoice, type Run, type WorkbenchState } from "./index";
 
@@ -175,11 +176,13 @@ export type WorkspaceStats = {
   runs: number; waiting: number; calls: number; input_tokens: number; output_tokens: number;
   total_tokens: number; helpful: number; unhelpful: number;
 };
-// The server lists its enabled methods. One with a url starts in the browser, and "token" is a form.
+// The server lists its enabled methods. One with a url starts in the browser, "token" is a form and "guest" a button.
 export type SignInMethod = { id: string; label?: string; url?: string };
 export type AuthStatus = {
   required: boolean; authenticated: boolean; user?: string | null; busy?: boolean; error?: string;
   methods?: SignInMethod[];
+  // Trying the app without an account. The server keeps nothing.
+  guest?: boolean;
 };
 // Pasting an access token is for local use. Elsewhere it only shows when there is no other way to sign in.
 export function visibleMethods(methods: SignInMethod[]) {
@@ -297,7 +300,7 @@ export interface PersonalState {
   effort?: string;
   efforts?: string[];
   server?: Record<Kind, "fake" | "live" | "none" | "server"> & {
-    managed: boolean; persistent?: boolean; auth_required?: boolean; authenticated?: boolean; user?: string | null; sign_in_methods?: SignInMethod[];
+    managed: boolean; persistent?: boolean; auth_required?: boolean; authenticated?: boolean; user?: string | null; sign_in_methods?: SignInMethod[]; guest?: boolean;
     execution_mode?: "local" | "remote"; deployment_profile?: "local" | "cloud"; remote_connected?: boolean; remote_version?: string | null;
   };
   serverProviders?: ServerProvider[];
@@ -306,10 +309,13 @@ export interface PersonalState {
   pending?: string;
   error?: string;
   traceError?: string;
+  // The server has said who the user is, or could not be reached.
+  loaded?: boolean;
 }
 const fake: Model = { provider: "fake", id: "", label: names.fake };
 const serverDefault: Model = { provider: "server", id: "", label: names.server };
-const fixed: Model[] = [fake, { provider: "none", id: "", label: names.none }, serverDefault];
+const guestModels: Model[] = [fake, { provider: "none", id: "", label: names.none }];
+const fixed: Model[] = [...guestModels, serverDefault];
 export const defaults: PersonalState = {
   model: fake, models: fixed, savedProviders: [], connections: {}, sessions: [], ratings: {}, observations: {}, locale: "en",
 };
@@ -447,6 +453,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   const finishBootstrap = () => {
     if (!bootstrapped) {
       bootstrapped = true;
+      update({ loaded: true });
       resolveBootstrap();
     }
   };
@@ -456,7 +463,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   const keys = new Map<ModelChoice, string>();
   const attempts = new Map<string, number>();
   const persistLocal = () => {
-    const payload = ui.server?.persistent || ui.auth?.required
+    const payload = ui.server?.persistent || ui.auth?.required || ui.auth?.guest
       ? { locale: ui.locale }
       : { sessions: ui.sessions, ratings: ui.ratings, locale: ui.locale };
     try { localStorage.setItem(storageKey, JSON.stringify(payload)); } catch {}
@@ -510,6 +517,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       if (response.status === 401 && !local && ui.auth?.required && ui.auth.authenticated) {
         clearAccount("session_ended");
       }
+      // The guest cookie ran out, so start over at the sign-in page.
+      if (response.status === 401 && !local && ui.auth?.guest) location.reload();
       const detail = (await response.json().catch(() => ({}))).detail;
       const invalid = Array.isArray(detail) && typeof detail[0]?.msg === "string" && detail[0].msg.replace("Value error, ", "");
       throw new Error(typeof detail === "string" ? detail : invalid || "HTTP " + response.status);
@@ -568,7 +577,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }, token, "fake");
 
   async function refreshRuntime() {
-    if (authLocked(ui)) return null;
+    if (authLocked(ui) || ui.auth?.guest) return null;
     try {
       const status = await request<RuntimeStatus>("/runtime");
       if (!closed) update({ runtime: status });
@@ -633,9 +642,14 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       authenticated: server.authenticated !== false,
       user: server.user,
       methods: visibleMethods(server.sign_in_methods ?? (server.auth_required ? [{ id: "token" }] : [])),
+      ...(server.guest ? { guest: true } : {}),
       ...(server.authenticated === false && signInError ? { error: signInError } : {}),
     };
-    if (server.managed) {
+    keepRecordingsInMemory(!!server.guest);
+    if (server.guest) {
+      update({ server, auth, sessions: [], ratings: {}, stats: undefined, models: guestModels, connections: {} });
+      choose(fake);
+    } else if (server.managed) {
       update({ server, auth, models: [serverDefault], connections: {} });
       choose(serverDefault);
       if (auth.authenticated) {
@@ -1020,6 +1034,18 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     }
   }
 
+  // The page starts over, so nothing from before stays on screen.
+  async function enterGuest() {
+    if (!ui.auth || ui.auth.busy) return;
+    update({ auth: { ...ui.auth, busy: true, error: "" } });
+    try {
+      await request("/auth/guest", {});
+      location.reload();
+    } catch (err) {
+      update({ auth: { ...ui.auth, busy: false, error: errorMessage(err) } });
+    }
+  }
+
   function startSignIn(method: SignInMethod) {
     if (!method.url) return;
     if (ui.auth) update({ auth: { ...ui.auth, busy: true, error: "" } });
@@ -1047,7 +1073,9 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
 
   async function signOut() {
     for (const provider of external) drop(provider);
+    const guest = ui.auth?.guest;
     await request("/auth/logout", {}).catch(() => {});
+    if (guest) return location.reload();
     clearAccount();
     if (!ui.auth?.required && ui.server?.persistent) await syncSessions(false);
   }
@@ -1133,7 +1161,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   }
   window.addEventListener("pagehide", release);
   return {
-    ...client, choose, setEffort, connect, inspect, followTrace, open, signIn, startSignIn, signOut, syncSessions,
+    ...client, choose, setEffort, connect, inspect, followTrace, open, signIn, startSignIn, enterGuest, signOut, syncSessions,
     renameSession, pinSession, deleteSession, forkSession,
     addProvider, updateProvider, deleteProvider, toggleSaved, connectSaved, syncSavedProviders, saveDiscovery,
     refreshRuntime, testRuntime, switchRuntime,
@@ -1155,6 +1183,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       const started = await client.start(kind, prompt);
       // A refused run may mean that the session ended. This request shows the sign-in page if so.
       if (!started && ui.auth?.required) void syncSessions();
+      if (!started && ui.auth?.guest) void request("/observability").catch(() => {});
       return started;
     },
     decide(approved: boolean) {

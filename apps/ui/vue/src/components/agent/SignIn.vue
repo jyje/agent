@@ -25,7 +25,11 @@ function submit(event: Event) {
       <p v-if="error" role="alert">{{ t.signInErrors[error] ?? error }}</p>
       <template v-for="(method, index) in methods" :key="method.id">
         <div v-if="index > 0" class="agent-sign-in-or">{{ t.signInOr }}</div>
-        <Button v-if="method.url" type="button" size="lg" :disabled="ui.auth?.busy" @click="api?.startSignIn(method)">
+        <div v-if="method.id === 'guest'" class="agent-sign-in-guest">
+          <Button type="button" variant="outline" size="lg" :disabled="ui.auth?.busy" @click="api?.enterGuest()">{{ t.guestEnter }}</Button>
+          <small>{{ t.guestHint }}</small>
+        </div>
+        <Button v-else-if="method.url" type="button" size="lg" :disabled="ui.auth?.busy" @click="api?.startSignIn(method)">
           {{ t.signInWith.replace("{name}", method.label || method.id) }}
         </Button>
         <form v-else @submit.prevent="submit">
