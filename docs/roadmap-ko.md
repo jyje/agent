@@ -59,7 +59,10 @@
 - [x] 홈, 세션, 관측성, 설정, 갤러리를 경로로 구분하고, 세션 링크를 열 때 체크포인트의 `state.messages`를 복원합니다. 기존 Orbit 사용자 데이터를 `jyje/agent`로 이전합니다.
 - [x] A2UI v1.0 메시지를 검증한 뒤 보여 주는 `render_surface`, `update_surface_data` 에이전트 도구를 추가하고, Gallery에 A2UI 탭을 만들어 Next.js(`@a2ui/react`)와 Vue(`@a2ui/web_core` 위의 자체 렌더러)에서 그립니다.
 - [x] 추론 델타 스트리밍, 접이식 추론·도구 카드, 공급자별 모델 목록과 첫 발화 기반 자동 제목을 지원합니다. 모델·도구 스팬에 Langfuse와 OTel GenAI 속성을 기록합니다.
-- [x] 로컬 LangChain과 원격 Aegra가 [공통 실행 계약](../apps/api/fastapi/execution_runtime.py)을 사용합니다. [독립 Aegra 서버](../compose.aegra-server.yml)와 FastAPI의 `/providers/catalog`는 설정 해시를 기준으로 고정·탐색 모델을 병합하고 원격 탐색을 한 단계로 제한합니다.
+- [x] 로컬 LangChain과 원격 Aegra가 [공통 실행 계약](../apps/api/fastapi/execution_runtime.py)을 공유하며, 설정에서의 라이브 런타임 전환·클라우드 가드·`~/.jyje/agent/bin/` 허용 목록 로컬 런처를 지원합니다. [독립 Aegra 서버](../compose.aegra-server.yml)와 FastAPI의 `/providers/catalog`는 설정 해시를 기준으로 고정·탐색 모델을 병합하고 원격 탐색을 한 단계로 제한합니다.
+- [x] 선택적 FastAPI OIDC 로그인 플러그인, Next.js·Vue 로그인 화면, Helm 차트 설정과 authentik 구성 가이드를 추가했습니다. [OIDC 가이드](oidc-ko.md)
+- [x] 모델 우선 탐색과 사용자별 공급자 설정, 설정 화면의 서버 모델 선택·탐색 편집과 Helm 공급자 설정을 추가했습니다. [공급자 안내](providers-ko.md)
+- [x] 공식 shadcn 컴포넌트로 응답을 렌더링하고 이미지·YouTube 임베드를 지원하며, 모든 갤러리 탭의 단일 대화 리플레이와 분리된 테스트 워크스페이스 기반의 Tests 탭을 추가했습니다.
 
 ## 복제본 취소 검증
 

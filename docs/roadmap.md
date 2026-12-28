@@ -59,7 +59,10 @@ Cover each behavior where it originates. SDK tests exercise the behavior itself.
 - [x] Add routes for home, sessions, observability, settings and Gallery. Restore checkpoint `state.messages` on session deep links and migrate legacy Orbit data to `jyje/agent`.
 - [x] Add `render_surface` and `update_surface_data` agent tools that validate A2UI v1.0 messages before they are shown, and a Gallery A2UI tab that renders them in Next.js (`@a2ui/react`) and Vue (own renderer on `@a2ui/web_core`).
 - [x] Stream reasoning deltas, render collapsible reasoning and tool cards, group models by provider and generate titles from the first turn. Record Langfuse and OTel GenAI attributes on model and tool spans.
-- [x] Share the [execution contract](../apps/api/fastapi/execution_runtime.py) across local LangChain and remote Aegra. The [standalone Aegra server](../compose.aegra-server.yml) and FastAPI expose `/providers/catalog` with configuration-hash merging of static and discovered models and a one-hop discovery limit.
+- [x] Share the [execution contract](../apps/api/fastapi/execution_runtime.py) across local LangChain and remote Aegra with live runtime switching in Settings, cloud deployment guards, and an allowlisted local launcher under `~/.jyje/agent/bin/`. The [standalone Aegra server](../compose.aegra-server.yml) and FastAPI expose `/providers/catalog` with configuration-hash merging of static and discovered models and a one-hop discovery limit.
+- [x] Add OIDC sign-in as an optional FastAPI plugin with Next.js and Vue sign-in pages, Helm chart values, and an authentik setup guide. [OIDC guide](oidc.md)
+- [x] Prioritize model discovery with per-user provider settings, server-model selection and discovery editing in Settings, and Helm provider values. [Providers](providers.md)
+- [x] Render replies with official shadcn components, embed images and YouTube videos, replay every Gallery tab as one conversation, and add a Gallery Tests tab backed by an isolated test workspace.
 
 ## Replica cancellation check
 
