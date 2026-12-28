@@ -34,6 +34,15 @@ oidc:
   # An empty list admits every account that the provider signs in.
   allowedUsers: []
   sessionHours: 12
+
+# Let visitors try the app without an account, next to a sign-in method. Their runs use the offline model
+# and stay in the memory of one separate pod. It uses api.image, gets no Secret, cannot open connections
+# and has a read-only file system, so it cannot reach the database.
+guest:
+  enabled: false
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 768Mi}
 aegra:
   replicas: 2
   image: agent-workbench-aegra:0.13.3

@@ -153,6 +153,9 @@ spec:
             - {name: AGENT_OIDC_SESSION_HOURS, value: {{ .sessionHours | quote }}}
             {{- end }}
             {{- end }}
+            {{- if $.Values.guest.enabled }}
+            - {name: AGENT_GUEST_URL, value: "http://{{ $.Release.Name }}-guest:8000"}
+            {{- end }}
             - {name: AGENT_EXECUTION_MODE, value: remote}
             - {name: AGENT_AEGRA_RECOVERY, value: "1"}
             - {name: AEGRA_URL, value: "http://{{ $.Release.Name }}-aegra:2026"}
