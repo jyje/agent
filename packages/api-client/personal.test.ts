@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
-import { createPersonal, defaults, discoveryChange, inference, providerMark, reconnectNotice, spanTree, traceUsage, workspaceSummary } from "./personal";
+import { createPersonal, defaults, discoveryChange, inference, providerMark, reconnectNotice, spanTree, traceUsage, visibleMethods, workspaceSummary } from "./personal";
 import { attachmentPrompt, promptParts, readAttachments, submitStatus } from "./index";
 
 function fixture(options: { managed?: boolean; missing?: boolean; denied?: boolean; remote?: boolean } = {}) {
@@ -514,4 +514,20 @@ test("server models load after sign-in and leave with the account", async () => 
 test("a model from a gateway without an icon falls back to the server mark", () => {
   assert.equal(providerMark({ provider: "litellm" }), "server");
   assert.equal(providerMark({ provider: "nim" }), "nim");
+});
+
+const page = (hostname: string, protocol = "https:") => ({ hostname, protocol, origin: `${protocol}//${hostname}` });
+
+test("the access token form is only offered at a local address, or when nothing else signs in", () => {
+  const all = [{ id: "oidc", label: "SSO", url: "/auth/oidc/login" }, { id: "token" }, { id: "guest" }];
+  const ids = (methods: typeof all | Array<{ id: string }>) => visibleMethods(methods).map(method => method.id);
+  for (const [hostname, protocol] of [["localhost", "http:"], ["127.0.0.1", "http:"], ["[::1]", "http:"], ["app.localhost", "http:"], ["192.168.0.5", "http:"]]) {
+    Object.assign(globalThis, { location: page(hostname, protocol) });
+    assert.deepEqual(ids(all), ["oidc", "token", "guest"], hostname);
+  }
+  for (const hostname of ["agent.example.com", "localhost.example.com", "127.0.0.1.example.com"]) {
+    Object.assign(globalThis, { location: page(hostname) });
+    assert.deepEqual(ids(all), ["oidc", "guest"], hostname);
+    assert.deepEqual(ids([{ id: "token" }, { id: "guest" }]), ["token", "guest"], hostname);
+  }
 });

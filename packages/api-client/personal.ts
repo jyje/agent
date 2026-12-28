@@ -181,6 +181,11 @@ export type AuthStatus = {
   required: boolean; authenticated: boolean; user?: string | null; busy?: boolean; error?: string;
   methods?: SignInMethod[];
 };
+// Pasting an access token is for local use. Elsewhere it only shows when there is no other way to sign in.
+export function visibleMethods(methods: SignInMethod[]) {
+  const local = /^(localhost|.+\.localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || !!privateHttpOrigin();
+  return local || !methods.some(method => method.url) ? methods : methods.filter(method => method.id !== "token");
+}
 export type RuntimeCapabilities = {
   profile: "local" | "cloud";
   allow_local_runtime: boolean;
@@ -627,7 +632,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       required: !!server.auth_required,
       authenticated: server.authenticated !== false,
       user: server.user,
-      methods: server.sign_in_methods ?? (server.auth_required ? [{ id: "token" }] : []),
+      methods: visibleMethods(server.sign_in_methods ?? (server.auth_required ? [{ id: "token" }] : [])),
       ...(server.authenticated === false && signInError ? { error: signInError } : {}),
     };
     if (server.managed) {
