@@ -673,6 +673,9 @@ def selected_model(
         if resolved_provider == "openai" and not custom_base and name == OPENAI_MODEL
         else {}
     )
+    if resolved_provider == "openai" and not custom_base:
+        # LangChain asks for token usage only without a base URL, and one is always set here.
+        options["stream_usage"] = True
     return ChatOpenAI(
         model=name,
         api_key=key,

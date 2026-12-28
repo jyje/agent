@@ -93,7 +93,7 @@ export function runModelMeta(
   const saved = savedProviders.find(item => item.id === providerId);
   const hasIcon = !!runProviderMark(run, savedProviders);
   const providerName = saved?.name || (providerId ? names[providerId] : "");
-  const model = run.model_label || "";
+  const model = run.model_label || run.metrics?.model || "";
   const head = hasIcon
     ? (model || providerName || "")
     : (providerName && model && providerName !== model
@@ -120,7 +120,7 @@ export function runMetaDetails(
   const providerId = run.provider || "";
   const saved = savedProviders.find(item => item.id === providerId);
   const provider = saved?.name || (providerId ? names[providerId] : "") || undefined;
-  const model = run.model_label || undefined;
+  const model = run.model_label || run.metrics?.model || undefined;
   const m = run.metrics;
   const fmtMs = (ms?: number | null) =>
     ms == null ? undefined : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;

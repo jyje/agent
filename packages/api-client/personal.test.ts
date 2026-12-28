@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
-import { createPersonal, defaults, discoveryChange, inference, providerMark, reconnectNotice, spanTree, traceUsage, visibleMethods, workspaceSummary } from "./personal";
+import { createPersonal, defaults, discoveryChange, inference, providerMark, reconnectNotice, runMetaDetails, runModelMeta, spanTree, traceUsage, visibleMethods, workspaceSummary } from "./personal";
 import { galleryArchive, keepRecordingsInMemory } from "./gallery-recordings";
 import { attachmentPrompt, promptParts, readAttachments, submitStatus } from "./index";
 
@@ -586,4 +586,12 @@ test("a guest keeps nothing in the browser and returns to the sign-in page when 
   api.close();
   keepRecordingsInMemory(false);
   assert.deepEqual(archive.list().map(item => item.id), ["mine"]);
+});
+
+test("a run on the default model shows the model that answered", () => {
+  const metrics = { input_tokens: 10, output_tokens: 5, total_tokens: 15, calls: 1, tool_calls: 0, model: "served" };
+  const run = { provider: null, model_label: null, metrics, effort: null, tools: [], checkpoint_id: null };
+  assert.equal(runModelMeta(run), "served · 15 tok");
+  assert.equal(runMetaDetails(run).model, "served");
+  assert.equal(runMetaDetails({ ...run, model_label: "picked" }).model, "picked");
 });

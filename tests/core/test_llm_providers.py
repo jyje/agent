@@ -2,7 +2,14 @@ import os
 import unittest
 from unittest.mock import patch
 
-from agent_workbench_core import FakeLLM, FakeRule, ProviderConfigurationError, make_chat_model
+from agent_workbench_core import (
+    FakeLLM,
+    FakeRule,
+    ProviderConfigurationError,
+    ProviderSpec,
+    build_chat_model,
+    make_chat_model,
+)
 from agent_workbench_core.runtime import count_words
 from examples.fake_llm import deepagents_example, langchain_example, langgraph_example
 
@@ -54,6 +61,21 @@ class ProviderTests(unittest.TestCase):
             for provider, adapter in adapters.items():
                 with self.subTest(provider=provider):
                     self.assertEqual(type(make_chat_model(provider=provider, model="fixture")).__name__, adapter)
+
+    def test_litellm_reports_token_usage(self):
+        env = {"LITELLM_API_KEY": "test", "LITELLM_BASE_URL": "http://localhost:4000"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertTrue(make_chat_model(provider="litellm", model="fixture").stream_usage)
+
+            def usage(kind, base_url):
+                spec = ProviderSpec(id=kind, type=kind, name=kind, base_url=base_url, api_key="test")
+                return build_chat_model(spec, "fixture").stream_usage
+
+            self.assertTrue(usage("litellm", "http://localhost:4000"))
+            self.assertTrue(usage("openai", "https://api.openai.com/v1"))
+            # Other servers may reject the option, so LangChain's default stays.
+            self.assertFalse(usage("openai", "http://localhost:9000/v1"))
+            self.assertFalse(usage("openai-compatible", "http://localhost:9000/v1"))
 
     def test_missing_provider_settings(self):
         with patch.dict(os.environ, {}, clear=True):
