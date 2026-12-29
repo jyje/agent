@@ -9,8 +9,6 @@ import os
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Body, FastAPI, Request
-
 from agent_workbench_core import (
     DISCOVERY_DEPTH_HEADER,
     MAX_DISCOVERY_DEPTH,
@@ -20,6 +18,11 @@ from agent_workbench_core import (
     discover_provider_models,
     load_provider_specs,
 )
+from fastapi import Body, FastAPI, Request
+
+from apps.api.aegra.redis_cluster import install_redis_cluster_adapter
+
+install_redis_cluster_adapter()
 
 app = FastAPI(title="jyje/agent Aegra extensions")
 _cache = DiscoveryCache(ttl_seconds=300.0)
@@ -83,7 +86,9 @@ async def provider_catalog_for_user(
     return await build_catalog(request, settings)
 
 
-async def build_catalog(request: Request, settings: dict[str, ProviderSettings]) -> dict[str, object]:
+async def build_catalog(
+    request: Request, settings: dict[str, ProviderSettings]
+) -> dict[str, object]:
     """Return this server's providers: the models each API lists, then the ones added by hand.
 
     Enforces MAX_DISCOVERY_DEPTH = 1 for provider-to-provider recursion:
@@ -107,17 +112,19 @@ async def build_catalog(request: Request, settings: dict[str, ProviderSettings])
     specs = load_provider_specs(data_dir=_data_dir(), env=os.environ)
     # Do not recurse into nested remote aggregators once we are at MAX_DISCOVERY_DEPTH.
     truncated = incoming_depth >= MAX_DISCOVERY_DEPTH
-    entries = await asyncio.gather(*(
-        discover_provider_models(
-            spec.with_settings(settings.get(spec.id)),
-            runtime="remote",
-            cache=_cache,
-            # Resolve this server's own direct provider /models endpoints once (depth=0).
-            depth=0,
-            max_depth=MAX_DISCOVERY_DEPTH,
+    entries = await asyncio.gather(
+        *(
+            discover_provider_models(
+                spec.with_settings(settings.get(spec.id)),
+                runtime="remote",
+                cache=_cache,
+                # Resolve this server's own direct provider /models endpoints once (depth=0).
+                depth=0,
+                max_depth=MAX_DISCOVERY_DEPTH,
+            )
+            for spec in specs
         )
-        for spec in specs
-    ))
+    )
     for entry in entries:
         entry.truncated = entry.truncated or truncated
     return {
