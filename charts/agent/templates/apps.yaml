@@ -98,10 +98,10 @@ spec:
             - |
               import asyncio, os, time, psycopg
               from urllib.parse import quote
-              from aegra_api.core.migrations import run_migrations_async
               {{- if include "agent.buildsPostgresUrl" $ }}
               {{- include "agent.buildUrlSnippet" (dict "pgVar" "DATABASE_URL" "redis" false) | nindent 14 }}
               {{- end }}
+              from aegra_api.core.migrations import run_migrations_async
               for _ in range(60):
                   try:
                       db = psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=3)

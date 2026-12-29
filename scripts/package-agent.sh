@@ -97,4 +97,24 @@ grep -F 'name: agent-extra-str' "$out/app-of-apps"
 grep -F "namespace: 'agent'" "$out/app-of-apps"
 grep -F 'namespace: "agent"' "$out/app-of-apps"
 
+# Guard against importing aegra_api.settings before DATABASE_URL is assembled in host+secret mode.
+helm template agent "$chart" \
+  --set production=true \
+  --set local.enabled=false \
+  --set externalPostgres.host=agent-pg-rw \
+  --set externalPostgres.existingSecret=agent-pg-creds \
+  --set externalPostgres.usernameKey=username \
+  --set externalPostgres.passwordKey=password \
+  --set externalRedis.host=agent-redis-rw \
+  --set externalRedis.existingSecret=agent-redis-auth \
+  --set externalRedis.passwordKey=auth \
+  --set api.envSecret=agent-auth > "$out/host-secret"
+python3 - "$out/host-secret" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+pos_build = text.index('os.environ["DATABASE_URL"]')
+pos_import = text.index("from aegra_api.core.migrations import run_migrations_async")
+assert pos_build < pos_import, "DATABASE_URL must be built before importing aegra_api.core.migrations"
+PY
+
 cp "$chart" "${DESTINATION:-.}/"
