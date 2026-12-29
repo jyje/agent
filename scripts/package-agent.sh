@@ -41,6 +41,7 @@ externalRedis:
   database: 0
   existingSecret: agent-redis-auth
   passwordKey: default-password
+  cluster: true
 api:
   envSecret: agent-auth
   env:
@@ -83,7 +84,10 @@ test "$(grep -c '^kind: ServiceAccount' "$out/app-of-apps")" = 1
 grep -F 'name: "agent-pg-app"' "$out/app-of-apps"
 grep -F 'key: "uri"' "$out/app-of-apps"
 grep -F 'key: "default-password"' "$out/app-of-apps"
-grep -F 'value: "redis://:$(AGENT_REDIS_PASSWORD)@agent-redis-rw:6379/0"' "$out/app-of-apps"
+grep -F 'name: AGENT_REDIS_HOST' "$out/app-of-apps"
+grep -F 'value: "agent-redis-rw"' "$out/app-of-apps"
+grep -F 'name: REDIS_CLUSTER_MODE' "$out/app-of-apps"
+grep -F 'os.execvp("uvicorn"' "$out/app-of-apps"
 grep -F 'value: "cloud"' "$out/app-of-apps"
 grep -F 'name: AGENT_RELEASE_NAME' "$out/app-of-apps"
 grep -F "example.io/release: 'agent'" "$out/app-of-apps"

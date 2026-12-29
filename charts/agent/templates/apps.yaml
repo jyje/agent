@@ -97,7 +97,11 @@ spec:
           args:
             - |
               import asyncio, os, time, psycopg
+              from urllib.parse import quote
               from aegra_api.core.migrations import run_migrations_async
+              {{- if include "agent.buildsPostgresUrl" $ }}
+              {{- include "agent.buildUrlSnippet" (dict "pgVar" "DATABASE_URL" "redis" false) | nindent 14 }}
+              {{- end }}
               for _ in range(60):
                   try:
                       db = psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=3)
@@ -159,7 +163,17 @@ spec:
           {{- end }}
           {{- if eq $component "aegra" }}
           workingDir: /app/apps/api/aegra
+          {{- if or (include "agent.buildsPostgresUrl" $) (include "agent.buildsRedisUrl" $) }}
+          command: ["python", "-c"]
+          args:
+            - |
+              import os
+              from urllib.parse import quote
+              {{- include "agent.buildUrlSnippet" (dict "pgVar" (ternary "DATABASE_URL" "" (not (empty (include "agent.buildsPostgresUrl" $)))) "redis" (not (empty (include "agent.buildsRedisUrl" $)))) | nindent 14 }}
+              os.execvp("uvicorn", ["uvicorn", "aegra_api.main:app", "--host", "0.0.0.0", "--port", "2026"])
+          {{- else }}
           command: ["uvicorn", "aegra_api.main:app", "--host", "0.0.0.0", "--port", "2026"]
+          {{- end }}
           env:
             - {name: AUTH_TYPE, value: noop}
             - {name: RUN_MIGRATIONS_ON_STARTUP, value: "false"}
@@ -174,6 +188,15 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           {{- else }}
+          {{- if include "agent.buildsPostgresUrl" $ }}
+          command: ["python", "-c"]
+          args:
+            - |
+              import os
+              from urllib.parse import quote
+              {{- include "agent.buildUrlSnippet" (dict "pgVar" "AGENT_RUN_DATABASE_URL" "redis" false) | nindent 14 }}
+              os.execvp("uvicorn", ["uvicorn", "apps.api.fastapi.main:app", "--host", "0.0.0.0", "--port", "8000"])
+          {{- end }}
           env:
             {{- if $.Values.production }}
             - {name: AGENT_REQUIRE_AUTH, value: "1"}

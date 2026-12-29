@@ -59,6 +59,44 @@ app.kubernetes.io/component: {{ .component }}
 {{- if or $redis.existingSecret $redis.host -}}true{{- end -}}
 {{- end -}}
 
+{{- define "agent.buildsPostgresUrl" -}}
+{{- $pg := .Values.externalPostgres | default dict -}}
+{{- if and (not .Values.local.enabled) $pg.host $pg.existingSecret (not $pg.uriKey) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "agent.buildsRedisUrl" -}}
+{{- $redis := .Values.externalRedis | default dict -}}
+{{- if and (not .Values.local.enabled) $redis.host $redis.existingSecret (not $redis.uriKey) -}}true{{- end -}}
+{{- end -}}
+
+{{- /* Build RFC 3986 percent-encoded connection URLs in Python so secret passwords
+      with reserved characters (#, ?, %, @, /, :) never break URI parsers. */ -}}
+{{- define "agent.buildUrlSnippet" -}}
+{{- if .pgVar }}
+if not os.environ.get({{ .pgVar | quote }}) and os.environ.get("AGENT_POSTGRES_HOST"):
+    u = quote(os.environ.get("AGENT_POSTGRES_USER", ""), safe="")
+    p = quote(os.environ.pop("AGENT_POSTGRES_PASSWORD", ""), safe="")
+    h = os.environ["AGENT_POSTGRES_HOST"]
+    h = f"[{h}]" if ":" in h and not h.startswith("[") else h
+    port = os.environ.get("AGENT_POSTGRES_PORT", "5432")
+    db = quote(os.environ.get("AGENT_POSTGRES_DB", "aegra"), safe="")
+    ssl = os.environ.get("AGENT_POSTGRES_SSLMODE", "")
+    q = f"?sslmode={quote(ssl, safe='')}" if ssl else ""
+    os.environ[{{ .pgVar | quote }}] = f"postgresql://{u}:{p}@{h}:{port}/{db}{q}"
+{{- end }}
+{{- if .redis }}
+if not os.environ.get("REDIS_URL") and os.environ.get("AGENT_REDIS_HOST"):
+    s = os.environ.get("AGENT_REDIS_SCHEME", "redis")
+    u = quote(os.environ.get("AGENT_REDIS_USER", ""), safe="")
+    p = quote(os.environ.pop("AGENT_REDIS_PASSWORD", ""), safe="")
+    h = os.environ["AGENT_REDIS_HOST"]
+    h = f"[{h}]" if ":" in h and not h.startswith("[") else h
+    port = os.environ.get("AGENT_REDIS_PORT", "6379")
+    db = os.environ.get("AGENT_REDIS_DB", "0")
+    os.environ["REDIS_URL"] = f"{s}://{u}:{p}@{h}:{port}/{db}"
+{{- end }}
+{{- end -}}
+
 {{- define "agent.validateDatastores" -}}
 {{- if .Values.local.enabled -}}
 {{- if or .Values.connectionSecret (include "agent.hasExternalPostgres" .) (include "agent.hasExternalRedis" .) -}}
@@ -103,21 +141,31 @@ app.kubernetes.io/component: {{ .component }}
 {{- $query = printf "?sslmode=%s" $pg.sslMode -}}
 {{- end -}}
 {{- if $pg.existingSecret -}}
-{{- if $pg.usernameKey -}}
+- name: AGENT_POSTGRES_HOST
+  value: {{ $pg.host | quote }}
+- name: AGENT_POSTGRES_PORT
+  value: {{ $port | quote }}
+- name: AGENT_POSTGRES_DB
+  value: {{ $db | quote }}
+{{- if $pg.sslMode }}
+- name: AGENT_POSTGRES_SSLMODE
+  value: {{ $pg.sslMode | quote }}
+{{- end }}
+{{- if $pg.usernameKey }}
 - name: AGENT_POSTGRES_USER
   valueFrom:
     secretKeyRef:
       name: {{ $pg.existingSecret | quote }}
       key: {{ $pg.usernameKey | quote }}
-{{- $user = "$(AGENT_POSTGRES_USER)" -}}
+{{- else }}
+- name: AGENT_POSTGRES_USER
+  value: {{ $user | quote }}
 {{- end }}
 - name: AGENT_POSTGRES_PASSWORD
   valueFrom:
     secretKeyRef:
       name: {{ $pg.existingSecret | quote }}
       key: {{ $pg.passwordKey | default "password" | quote }}
-- name: {{ $varName }}
-  value: {{ printf "postgresql://%s:$(AGENT_POSTGRES_PASSWORD)@%s:%v/%s%s" $user $pg.host $port $db $query | quote }}
 {{- else -}}
 - name: {{ $varName }}
   value: {{ printf "postgresql://%s@%s:%v/%s%s" $user $pg.host $port $db $query | quote }}
@@ -144,6 +192,13 @@ app.kubernetes.io/component: {{ .component }}
       key: REDIS_URL
 {{- else -}}
 {{- $redis := .Values.externalRedis | default dict -}}
+{{- if $redis.cluster }}
+{{- if ne (int ($redis.database | default 0)) 0 }}
+{{- fail "externalRedis.database must be 0 when externalRedis.cluster is true" }}
+{{- end }}
+- name: REDIS_CLUSTER_MODE
+  value: "true"
+{{ end -}}
 {{- if and $redis.existingSecret $redis.uriKey -}}
 - name: REDIS_URL
   valueFrom:
@@ -156,21 +211,29 @@ app.kubernetes.io/component: {{ .component }}
 {{- $db := $redis.database | default 0 -}}
 {{- $user := $redis.username | default "" -}}
 {{- if $redis.existingSecret -}}
-{{- if $redis.usernameKey -}}
+- name: AGENT_REDIS_SCHEME
+  value: {{ $scheme | quote }}
+- name: AGENT_REDIS_HOST
+  value: {{ $redis.host | quote }}
+- name: AGENT_REDIS_PORT
+  value: {{ $port | quote }}
+- name: AGENT_REDIS_DB
+  value: {{ $db | quote }}
+{{- if $redis.usernameKey }}
 - name: AGENT_REDIS_USER
   valueFrom:
     secretKeyRef:
       name: {{ $redis.existingSecret | quote }}
       key: {{ $redis.usernameKey | quote }}
-{{- $user = "$(AGENT_REDIS_USER)" -}}
+{{- else if $user }}
+- name: AGENT_REDIS_USER
+  value: {{ $user | quote }}
 {{- end }}
 - name: AGENT_REDIS_PASSWORD
   valueFrom:
     secretKeyRef:
       name: {{ $redis.existingSecret | quote }}
       key: {{ $redis.passwordKey | default "password" | quote }}
-- name: REDIS_URL
-  value: {{ printf "%s://%s:$(AGENT_REDIS_PASSWORD)@%s:%v/%v" $scheme $user $redis.host $port $db | quote }}
 {{- else if $user -}}
 - name: REDIS_URL
   value: {{ printf "%s://%s@%s:%v/%v" $scheme $user $redis.host $port $db | quote }}

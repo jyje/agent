@@ -97,12 +97,11 @@ externalPostgres:
   passwordKey: password
   sslMode: ""
 
-# External Redis-compatible broker (standalone or primary-writer HA endpoint).
+# External Redis-compatible broker (standalone, primary-writer HA, or Redis Cluster).
 # Supports either:
 #   1) existingSecret + uriKey (full REDIS_URL), or
 #   2) host/port/database + optional scheme/username/existingSecret/usernameKey/passwordKey.
-# Note: Aegra 0.13.x uses a non-cluster client (redis:// or rediss:// only);
-# sharded Redis Cluster mode and direct redis+sentinel:// URLs are not supported.
+# Set cluster: true when targeting a Redis Cluster endpoint (database must be 0).
 externalRedis:
   existingSecret: ""
   uriKey: ""
@@ -113,6 +112,7 @@ externalRedis:
   username: ""
   usernameKey: ""
   passwordKey: password
+  cluster: false
 
 local:
   enabled: true
