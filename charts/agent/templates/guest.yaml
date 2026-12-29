@@ -1,10 +1,15 @@
 {{- if .Values.guest.enabled }}
-{{- $name := printf "%s-guest" .Release.Name }}
+{{- $config := .Values.guest }}
+{{- $name := printf "%s-guest" (include "agent.fullname" .) }}
 {{- $selector := include "agent.selector" (dict "root" . "component" "guest") }}
+{{- $labels := include "agent.labels" (dict "root" . "component" "guest") }}
+{{- $podAnnotations := merge (deepCopy ($config.podAnnotations | default dict)) (deepCopy (.Values.podAnnotations | default dict)) }}
+{{- $podLabels := merge (deepCopy ($config.podLabels | default dict)) (deepCopy (.Values.podLabels | default dict)) }}
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ $name }}
+  labels: {{ $labels | nindent 4 }}
 spec:
   selector: {{ $selector | nindent 4 }}
   ports:
@@ -16,6 +21,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $name }}
+  labels: {{ $labels | nindent 4 }}
 spec:
   # Runs live in this pod's memory, so a second one could not answer for them.
   replicas: 1
@@ -24,7 +30,15 @@ spec:
     matchLabels: {{ $selector | nindent 6 }}
   template:
     metadata:
-      labels: {{ $selector | nindent 8 }}
+      labels:
+        {{- $labels | nindent 8 }}
+        {{- with $podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
@@ -35,6 +49,15 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         seccompProfile: {type: RuntimeDefault}
+      {{- with $config.nodeSelector | default .Values.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $config.tolerations | default .Values.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $config.affinity | default .Values.affinity }}
+      affinity: {{ toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: guest
           image: {{ .Values.api.image | quote }}
@@ -43,7 +66,7 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
-          resources: {{ .Values.guest.resources | toYaml | nindent 12 }}
+          resources: {{ $config.resources | toYaml | nindent 12 }}
           ports:
             - {name: http, containerPort: 8000}
           # The server refuses to start when it gets a database, a Secret for sign-in or a trace exporter.
@@ -69,6 +92,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ $name }}
+  labels: {{ $labels | nindent 4 }}
 spec:
   podSelector:
     matchLabels: {{ $selector | nindent 6 }}

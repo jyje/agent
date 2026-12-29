@@ -12,9 +12,9 @@ helm template agent ./agent -f ./agent/values-production.yaml --namespace agent
 ```
 
 1. 배포 계정에서 차트와 이미지 세 개를 모두 받을 수 있는지 확인합니다. 패키지 공개 여부는 저장소와 별개입니다. 비공개라면 Helm 인증과 네임스페이스의 imagePullSecrets를 준비합니다. ARM64 노드를 사용합니다.
-2. values-production.yaml을 적용합니다. 비밀 관리 도구로 agent-ha-connections에 HA 쓰기 엔드포인트 DATABASE_URL과 REDIS_URL을, agent-auth에 사용자별 AGENT_USER_TOKENS나 [OIDC 로그인](oidc-ko.md)에 쓸 AGENT_OIDC_CLIENT_SECRET을 넣습니다. 둘 다 넣어도 됩니다. 인증 값이 비면 API 시작이 차단됩니다. 개발 기본값은 로컬 저장소와 모의 추론입니다.
-3. NetworkPolicy를 지원하는 CNI를 사용합니다. agent-web의 3000 포트만 TLS로 노출하고 SSE 버퍼링을 끄고 읽기 제한 시간을 충분히 둡니다. 다른 Pod에서 agent-api와 agent-aegra 접근이 차단되는지 확인합니다. Aegra는 API를 신뢰하므로 네임스페이스를 격리합니다. 외부 Langfuse와 영속 OTel 큐는 [HA 검증](kind-ha-ko.md)을 따릅니다.
-4. jyje/cluster에 추적 이슈를 만들고 차트만 등록하는 PR을 먼저 제출합니다. 승인 후 별도 Argo CD Application PR에 운영 설정을 적용합니다. Synced, Healthy, Ready와 이미지 태그를 확인하고 익명 요청 거부, 인증 채팅, 승인과 재개, Pod 교체 후 SSE 재연결을 검증합니다.
+2. `production: true`, `local.enabled: false`를 적용합니다. 외부 저장소는 `externalPostgres`(예: CloudNativePG `<cluster>-app` Secret의 `existingSecret` + `uriKey: uri`)와 `externalRedis`(예: Valkey 등 Redis 호환 Standalone 또는 단일 Primary Writer 엔드포인트의 `host` + `existingSecret`/`passwordKey`, 또는 `existingSecret` + `uriKey`. Aegra 0.13.x는 샤딩 Redis Cluster 모드 및 `redis+sentinel://` URL을 지원하지 않음)로 각각 연결하거나, 기존 `connectionSecret`(`DATABASE_URL` + `REDIS_URL`)을 사용합니다. `agent-auth` Secret에는 사용자별 `AGENT_USER_TOKENS`나 [OIDC 로그인](oidc-ko.md)용 `AGENT_OIDC_CLIENT_SECRET`을 넣고, `AGENT_DEPLOYMENT_PROFILE: "cloud"` 같은 일반 환경변수는 `api.env`에 지정합니다. 인증 값이 비면 API 시작이 차단됩니다. 개발 기본값은 로컬 저장소와 모의 추론입니다.
+3. NetworkPolicy를 지원하는 CNI를 사용합니다. 최상위 `ingress`로 `agent-web`의 3000 포트만 TLS 노출하고 SSE 버퍼링을 끄고 읽기 제한 시간을 충분히 둡니다. 다른 Pod에서 `agent-api`와 `agent-aegra` 접근이 차단되는지 확인합니다. Aegra는 API를 신뢰하므로 네임스페이스를 격리합니다. 외부 Langfuse와 영속 OTel 큐는 [HA 검증](kind-ha-ko.md)을 따릅니다.
+4. `jyje/cluster`에 추적 이슈를 만들고 차트만 등록하는 PR을 먼저 제출합니다. 승인 후 별도 Argo CD Application PR에 운영 설정을 적용합니다. 앱에 종속된 SealedSecret, CloudNativePG `Cluster`·백업 리소스, Redis 호환 오퍼레이터 CR은 차트의 `extraResources`에 넣어 단일 Argo CD Application으로 통합 배포합니다. Synced, Healthy, Ready와 이미지 태그를 확인하고 익명 요청 거부, 인증 채팅, 승인과 재개, Pod 교체 후 SSE 재연결을 검증합니다.
 5. 실패하면 DB 마이그레이션 호환성을 확인하고 직전 검증된 Application 버전과 설정으로 복구합니다. 실측 기록을 남길 때까지 이슈를 열어 둡니다.
 
 ## 탐색 검증

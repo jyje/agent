@@ -1,4 +1,5 @@
 {{- if .Values.local.enabled }}
+{{- $fullname := include "agent.fullname" . }}
 {{- $name := include "agent.secret" . }}
 {{- $secret := lookup "v1" "Secret" .Release.Namespace $name }}
 {{- $password := randAlphaNum 40 }}
@@ -7,21 +8,24 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: {{ $name }}
+  labels: {{ include "agent.commonLabels" . | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
 stringData:
   POSTGRES_PASSWORD: {{ $password | quote }}
-  DATABASE_URL: "postgresql://aegra:{{ $password }}@{{ .Release.Name }}-postgres:5432/aegra"
-  REDIS_URL: "redis://{{ .Release.Name }}-redis:6379/0"
+  DATABASE_URL: "postgresql://aegra:{{ $password }}@{{ $fullname }}-postgres:5432/aegra"
+  REDIS_URL: "redis://{{ $fullname }}-redis:6379/0"
 {{- range $component, $port := dict "postgres" 5432 "redis" 6379 }}
 {{- $selector := include "agent.selector" (dict "root" $ "component" $component) }}
+{{- $labels := include "agent.labels" (dict "root" $ "component" $component) }}
 {{- $config := index $.Values.local $component }}
-{{- $service := printf "%s-%s" $.Release.Name $component }}
+{{- $service := printf "%s-%s" $fullname $component }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ $service }}
+  labels: {{ $labels | nindent 4 }}
 spec:
   clusterIP: None
   selector: {{ $selector | nindent 4 }}
@@ -32,6 +36,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: {{ $service }}
+  labels: {{ $labels | nindent 4 }}
 spec:
   serviceName: {{ $service }}
   replicas: 1
