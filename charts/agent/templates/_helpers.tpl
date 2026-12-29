@@ -1,23 +1,193 @@
+{{- define "agent.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "agent.fullname" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := include "agent.name" . -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "agent.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- /* Immutable Deployment/Service selector labels — never add chart version here. */ -}}
 {{- define "agent.selector" -}}
-app.kubernetes.io/name: agent
+app.kubernetes.io/name: {{ include "agent.name" .root }}
 app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
 app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
-{{- define "agent.secret" -}}
+{{- define "agent.commonLabels" -}}
+helm.sh/chart: {{ include "agent.chart" . }}
+app.kubernetes.io/name: {{ include "agent.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
+{{- if .Chart.AppVersion }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+{{- end }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end -}}
+
+{{- define "agent.labels" -}}
+{{ include "agent.commonLabels" .root }}
+app.kubernetes.io/component: {{ .component }}
+{{- end -}}
+
+{{- define "agent.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "agent.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "agent.hasExternalPostgres" -}}
+{{- $pg := .Values.externalPostgres | default dict -}}
+{{- if or $pg.existingSecret $pg.host -}}true{{- end -}}
+{{- end -}}
+
+{{- define "agent.hasExternalRedis" -}}
+{{- $redis := .Values.externalRedis | default dict -}}
+{{- if or $redis.existingSecret $redis.host -}}true{{- end -}}
+{{- end -}}
+
+{{- define "agent.validateDatastores" -}}
 {{- if .Values.local.enabled -}}
-{{- if .Values.connectionSecret }}{{ fail "Disable local.enabled to supply connectionSecret" }}{{ end -}}
-{{ .Release.Name }}-connections
+{{- if or .Values.connectionSecret (include "agent.hasExternalPostgres" .) (include "agent.hasExternalRedis" .) -}}
+{{- fail "Disable local.enabled to supply externalPostgres, externalRedis or connectionSecret" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "agent.secret" -}}
+{{- include "agent.validateDatastores" . -}}
+{{- if .Values.local.enabled -}}
+{{ include "agent.fullname" . }}-connections
 {{- else -}}
 {{ required "Set connectionSecret for external PostgreSQL and Redis" .Values.connectionSecret }}
 {{- end -}}
 {{- end -}}
 
-{{- define "agent.database" -}}
-valueFrom:
-  secretKeyRef:
-    name: {{ include "agent.secret" . }}
-    key: DATABASE_URL
+{{- define "agent.databaseEnv" -}}
+{{- $root := .root -}}
+{{- $varName := .name -}}
+{{- include "agent.validateDatastores" $root -}}
+{{- if $root.Values.local.enabled -}}
+- name: {{ $varName }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "agent.fullname" $root }}-connections
+      key: DATABASE_URL
+{{- else -}}
+{{- $pg := $root.Values.externalPostgres | default dict -}}
+{{- if and $pg.existingSecret $pg.uriKey -}}
+- name: {{ $varName }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $pg.existingSecret | quote }}
+      key: {{ $pg.uriKey | quote }}
+{{- else if $pg.host -}}
+{{- $user := $pg.username | default "aegra" -}}
+{{- $port := $pg.port | default 5432 -}}
+{{- $db := $pg.database | default "aegra" -}}
+{{- $query := "" -}}
+{{- if $pg.sslMode -}}
+{{- $query = printf "?sslmode=%s" $pg.sslMode -}}
+{{- end -}}
+{{- if $pg.existingSecret -}}
+{{- if $pg.usernameKey -}}
+- name: AGENT_POSTGRES_USER
+  valueFrom:
+    secretKeyRef:
+      name: {{ $pg.existingSecret | quote }}
+      key: {{ $pg.usernameKey | quote }}
+{{- $user = "$(AGENT_POSTGRES_USER)" -}}
+{{- end }}
+- name: AGENT_POSTGRES_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ $pg.existingSecret | quote }}
+      key: {{ $pg.passwordKey | default "password" | quote }}
+- name: {{ $varName }}
+  value: {{ printf "postgresql://%s:$(AGENT_POSTGRES_PASSWORD)@%s:%v/%s%s" $user $pg.host $port $db $query | quote }}
+{{- else -}}
+- name: {{ $varName }}
+  value: {{ printf "postgresql://%s@%s:%v/%s%s" $user $pg.host $port $db $query | quote }}
+{{- end -}}
+{{- else if $root.Values.connectionSecret -}}
+- name: {{ $varName }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $root.Values.connectionSecret | quote }}
+      key: DATABASE_URL
+{{- else -}}
+{{- fail "Set externalPostgres (existingSecret+uriKey or host) or connectionSecret when local.enabled is false" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "agent.redisEnv" -}}
+{{- include "agent.validateDatastores" . -}}
+{{- if .Values.local.enabled -}}
+- name: REDIS_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "agent.fullname" . }}-connections
+      key: REDIS_URL
+{{- else -}}
+{{- $redis := .Values.externalRedis | default dict -}}
+{{- if and $redis.existingSecret $redis.uriKey -}}
+- name: REDIS_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ $redis.existingSecret | quote }}
+      key: {{ $redis.uriKey | quote }}
+{{- else if $redis.host -}}
+{{- $scheme := $redis.scheme | default "redis" -}}
+{{- $port := $redis.port | default 6379 -}}
+{{- $db := $redis.database | default 0 -}}
+{{- $user := $redis.username | default "" -}}
+{{- if $redis.existingSecret -}}
+{{- if $redis.usernameKey -}}
+- name: AGENT_REDIS_USER
+  valueFrom:
+    secretKeyRef:
+      name: {{ $redis.existingSecret | quote }}
+      key: {{ $redis.usernameKey | quote }}
+{{- $user = "$(AGENT_REDIS_USER)" -}}
+{{- end }}
+- name: AGENT_REDIS_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ $redis.existingSecret | quote }}
+      key: {{ $redis.passwordKey | default "password" | quote }}
+- name: REDIS_URL
+  value: {{ printf "%s://%s:$(AGENT_REDIS_PASSWORD)@%s:%v/%v" $scheme $user $redis.host $port $db | quote }}
+{{- else if $user -}}
+- name: REDIS_URL
+  value: {{ printf "%s://%s@%s:%v/%v" $scheme $user $redis.host $port $db | quote }}
+{{- else -}}
+- name: REDIS_URL
+  value: {{ printf "%s://%s:%v/%v" $scheme $redis.host $port $db | quote }}
+{{- end -}}
+{{- else if .Values.connectionSecret -}}
+- name: REDIS_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.connectionSecret | quote }}
+      key: REDIS_URL
+{{- else -}}
+{{- fail "Set externalRedis (existingSecret+uriKey or host) or connectionSecret when local.enabled is false" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- /* Aegra calls the models, so only its pods get these. The generic providers read LLM_. */ -}}
@@ -57,10 +227,10 @@ valueFrom:
     secretKeyRef: {name: {{ $secret }}, key: LANGFUSE_SECRET_KEY}
 {{- end }}
 - name: OTEL_SERVICE_NAME
-  value: {{ printf "%s-%s" .root.Release.Name .component | quote }}
+  value: {{ printf "%s-%s" (include "agent.fullname" .root) .component | quote }}
 {{- if .root.Values.otel.enabled }}
 - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
-  value: {{ printf "http://%s-otel:4318/v1/traces" .root.Release.Name | quote }}
+  value: {{ printf "http://%s-otel:4318/v1/traces" (include "agent.fullname" .root) | quote }}
 {{- else }}
 - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
   value: {{ printf "%s/api/public/otel/v1/traces" $web | quote }}

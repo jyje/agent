@@ -1,12 +1,14 @@
 {{- if .Values.otel.enabled }}
 {{- if not .Values.langfuse.enabled }}{{ fail "otel.enabled requires langfuse.enabled" }}{{ end }}
-{{- $name := printf "%s-otel" .Release.Name }}
+{{- $name := printf "%s-otel" (include "agent.fullname" .) }}
 {{- $selector := include "agent.selector" (dict "root" . "component" "otel") }}
+{{- $labels := include "agent.labels" (dict "root" . "component" "otel") }}
 {{- $lf := .Values.langfuse }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ $name }}
+  labels: {{ $labels | nindent 4 }}
 data:
   config.yaml: |
     extensions:

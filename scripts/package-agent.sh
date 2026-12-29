@@ -20,4 +20,77 @@ done
 test "$(grep -c '^kind: NetworkPolicy' "$out/rendered")" = 2
 helm template agent "$chart" -f "$out/agent/values-kind.yaml" > "$out/kind"
 test "$(grep -c '^kind: Deployment' "$out/kind")" = 2
+
+# Verify single-Application App-of-Apps overlay: externalPostgres (CNPG),
+# externalRedis (Redis-compatible primary), top-level ingress, api.env/extraEnv,
+# serviceAccount, podAnnotations, and extraResources (object + string).
+cat > "$out/values-app-of-apps.yaml" <<'EOF'
+production: true
+local:
+  enabled: false
+serviceAccount:
+  create: true
+podAnnotations:
+  prometheus.io/scrape: "false"
+externalPostgres:
+  existingSecret: agent-pg-app
+  uriKey: uri
+externalRedis:
+  host: agent-redis-rw
+  port: 6379
+  database: 0
+  existingSecret: agent-redis-auth
+  passwordKey: default-password
+api:
+  envSecret: agent-auth
+  env:
+    AGENT_DEPLOYMENT_PROFILE: cloud
+  extraEnv:
+    - name: AGENT_RELEASE_NAME
+      value: agent
+ingress:
+  enabled: true
+  className: higress
+  annotations:
+    example.io/release: "{{ .Release.Name }}"
+  hosts:
+    - host: agent.example.com
+  tls:
+    - secretName: agent.example.com
+      hosts:
+        - agent.example.com
+extraResources:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: agent-extra-obj
+      namespace: "{{ .Release.Namespace }}"
+    data:
+      owner: "{{ .Release.Name }}"
+  - |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: agent-extra-str
+      namespace: "{{ .Release.Namespace }}"
+    data:
+      mode: single-app
+EOF
+helm lint "$out/agent" -f "$out/values-app-of-apps.yaml"
+helm template agent "$chart" --namespace agent -f "$out/values-app-of-apps.yaml" > "$out/app-of-apps"
+test "$(grep -c '^kind: Ingress' "$out/app-of-apps")" = 1
+test "$(grep -c '^kind: ServiceAccount' "$out/app-of-apps")" = 1
+grep -F 'name: "agent-pg-app"' "$out/app-of-apps"
+grep -F 'key: "uri"' "$out/app-of-apps"
+grep -F 'key: "default-password"' "$out/app-of-apps"
+grep -F 'value: "redis://:$(AGENT_REDIS_PASSWORD)@agent-redis-rw:6379/0"' "$out/app-of-apps"
+grep -F 'value: "cloud"' "$out/app-of-apps"
+grep -F 'name: AGENT_RELEASE_NAME' "$out/app-of-apps"
+grep -F "example.io/release: 'agent'" "$out/app-of-apps"
+grep -F 'prometheus.io/scrape: "false"' "$out/app-of-apps"
+grep -F 'name: agent-extra-obj' "$out/app-of-apps"
+grep -F 'name: agent-extra-str' "$out/app-of-apps"
+grep -F "namespace: 'agent'" "$out/app-of-apps"
+grep -F 'namespace: "agent"' "$out/app-of-apps"
+
 cp "$chart" "${DESTINATION:-.}/"

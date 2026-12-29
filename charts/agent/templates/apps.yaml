@@ -1,3 +1,5 @@
+{{- $fullname := include "agent.fullname" . }}
+{{- $saName := include "agent.serviceAccountName" . }}
 {{- $ports := dict "api" 8000 "aegra" 2026 }}
 {{- if .Values.web.enabled }}{{ $_ := set $ports "web" 3000 }}{{ end }}
 {{- if and .Values.production (or .Values.local.enabled (not .Values.api.envSecret) (not .Values.web.enabled)) }}
@@ -7,13 +9,20 @@
 {{- $web := eq $component "web" }}
 {{- $health := ternary "/" "/health" $web }}
 {{- $selector := include "agent.selector" (dict "root" $ "component" $component) }}
+{{- $labels := include "agent.labels" (dict "root" $ "component" $component) }}
 {{- $config := index $.Values $component }}
-{{- $name := printf "%s-%s" $.Release.Name $component }}
+{{- $name := printf "%s-%s" $fullname $component }}
+{{- $podAnnotations := merge (deepCopy ($config.podAnnotations | default dict)) (deepCopy ($.Values.podAnnotations | default dict)) }}
+{{- $podLabels := merge (deepCopy ($config.podLabels | default dict)) (deepCopy ($.Values.podLabels | default dict)) }}
+{{- $nodeSelector := $config.nodeSelector | default $.Values.nodeSelector }}
+{{- $tolerations := $config.tolerations | default $.Values.tolerations }}
+{{- $affinity := $config.affinity | default $.Values.affinity }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ $name }}
+  labels: {{ $labels | nindent 4 }}
 spec:
   selector: {{ $selector | nindent 4 }}
   ports:
@@ -25,6 +34,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $name }}
+  labels: {{ $labels | nindent 4 }}
 spec:
   replicas: {{ $config.replicas }}
   strategy:
@@ -33,18 +43,38 @@ spec:
     matchLabels: {{ $selector | nindent 6 }}
   template:
     metadata:
-      labels: {{ $selector | nindent 8 }}
+      labels:
+        {{- $labels | nindent 8 }}
+        {{- with $podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       {{- with $.Values.imagePullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}
-      automountServiceAccountToken: false
+      {{- with $saName }}
+      serviceAccountName: {{ . }}
+      {{- end }}
+      automountServiceAccountToken: {{ $.Values.serviceAccount.automount }}
       enableServiceLinks: false
       terminationGracePeriodSeconds: 45
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ ternary 1000 10001 $web }}
         seccompProfile: {type: RuntimeDefault}
+      {{- with $nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $affinity }}
+      affinity: {{ toYaml . | nindent 8 }}
+      {{- end }}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -63,8 +93,7 @@ spec:
           {{- if eq $component "aegra" }}
           workingDir: /app/apps/api/aegra
           env:
-            - name: DATABASE_URL
-              {{- include "agent.database" $ | nindent 14 }}
+            {{- include "agent.databaseEnv" (dict "root" $ "name" "DATABASE_URL") | nindent 12 }}
           args:
             - |
               import asyncio, os, time, psycopg
@@ -94,7 +123,7 @@ spec:
               import time, urllib.request
               for _ in range(90):
                   try:
-                      urllib.request.urlopen("http://{{ $.Release.Name }}-aegra:2026/health", timeout=2).close()
+                      urllib.request.urlopen("http://{{ $fullname }}-aegra:2026/health", timeout=2).close()
                       break
                   except OSError:
                       time.sleep(2)
@@ -114,7 +143,14 @@ spec:
             - {name: http, containerPort: {{ $port }}}
           {{- if $web }}
           env:
-            - {name: AGENT_API_URL, value: "http://{{ $.Release.Name }}-api:8000"}
+            - {name: AGENT_API_URL, value: "http://{{ $fullname }}-api:8000"}
+            {{- range $key := keys ($config.env | default dict) | sortAlpha }}
+            - name: {{ $key }}
+              value: {{ index $config.env $key | quote }}
+            {{- end }}
+            {{- with $config.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- else }}
           {{- with $config.envSecret }}
           envFrom:
@@ -128,14 +164,14 @@ spec:
             - {name: AUTH_TYPE, value: noop}
             - {name: RUN_MIGRATIONS_ON_STARTUP, value: "false"}
             - {name: REDIS_BROKER_ENABLED, value: "true"}
-            - name: DATABASE_URL
-              {{- include "agent.database" $ | nindent 14 }}
-            - name: REDIS_URL
-              valueFrom:
-                secretKeyRef: {name: {{ include "agent.secret" $ }}, key: REDIS_URL}
-            {{- range $key, $value := $config.env }}
+            {{- include "agent.databaseEnv" (dict "root" $ "name" "DATABASE_URL") | nindent 12 }}
+            {{- include "agent.redisEnv" $ | nindent 12 }}
+            {{- range $key := keys ($config.env | default dict) | sortAlpha }}
             - name: {{ $key }}
-              value: {{ $value | quote }}
+              value: {{ index $config.env $key | quote }}
+            {{- end }}
+            {{- with $config.extraEnv }}
+            {{- toYaml . | nindent 12 }}
             {{- end }}
           {{- else }}
           env:
@@ -155,9 +191,15 @@ spec:
             {{- end }}
             - {name: AGENT_EXECUTION_MODE, value: remote}
             - {name: AGENT_AEGRA_RECOVERY, value: "1"}
-            - {name: AEGRA_URL, value: "http://{{ $.Release.Name }}-aegra:2026"}
-            - name: AGENT_RUN_DATABASE_URL
-              {{- include "agent.database" $ | nindent 14 }}
+            - {name: AEGRA_URL, value: "http://{{ $fullname }}-aegra:2026"}
+            {{- include "agent.databaseEnv" (dict "root" $ "name" "AGENT_RUN_DATABASE_URL") | nindent 12 }}
+            {{- range $key := keys ($config.env | default dict) | sortAlpha }}
+            - name: {{ $key }}
+              value: {{ index $config.env $key | quote }}
+            {{- end }}
+            {{- with $config.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           {{- if $.Values.langfuse.enabled }}
             {{- include "agent.langfuse" (dict "root" $ "component" $component) | nindent 12 }}
@@ -185,6 +227,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: {{ $name }}
+  labels: {{ $labels | nindent 4 }}
 spec:
   maxUnavailable: 1
   selector:
