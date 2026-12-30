@@ -58,7 +58,17 @@ A real LiteLLM Proxy 1.113.2 ran over loopback with a deterministic HTTP fixture
 | OpenAI Responses | 243.8 ms | 40.2 ms | 41.4 ms | 11.3 ms |
 | Anthropic Messages | 310.3 ms | 15.2 ms | 15.8 ms | 12.6 ms |
 
-The three adapters also passed the same checks directly against the fixture. NVIDIA NIM, OpenRouter, and metered OpenAI API were not exercised live because their credentials were unavailable in the test environment.
+The three adapters also passed the same checks directly against the fixture. Direct NVIDIA NIM, OpenRouter, and metered OpenAI API adapters were not exercised live because their direct credentials were unavailable in the test environment.
+
+### Live in-cluster LiteLLM Proxy to NVIDIA NIM
+
+Measured on 2026-12-30 from a live `agent-aegra` pod on `r4spi` using `provider=litellm` against the in-cluster LiteLLM Proxy (`v1.110.4`) forwarding to `nvidia/nemotron-3.5-lightning-30b-a3b` with reasoning enabled.
+
+| Path | Result | First text | Total |
+| --- | --- | ---: | ---: |
+| SDK invoke | Returned `READY` (22 in / 145 out, 141 reasoning) | | 2,833 ms |
+| SDK stream | Returned `READY` with streamed usage (12 in / 129 out, 128 reasoning) | 2,408 ms | 2,554 ms |
+| SDK tool call | Called `count_words`, executed locally, returned `4` | | 2,512 ms |
 
 ## Local Langfuse AI Gateway and OTel
 
