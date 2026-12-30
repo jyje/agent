@@ -63,6 +63,9 @@ Cover each behavior where it originates. SDK tests exercise the behavior itself.
 - [x] Add OIDC sign-in as an optional FastAPI plugin with Next.js and Vue sign-in pages, Helm chart values, and an authentik setup guide. [OIDC guide](oidc.md)
 - [x] Prioritize model discovery with per-user provider settings, server-model selection and discovery editing in Settings, and Helm provider values. [Providers](providers.md)
 - [x] Render replies with official shadcn components, embed images and YouTube videos, replay every Gallery tab as one conversation, and add a Gallery Tests tab backed by an isolated test workspace.
+- [x] Standardize the [Helm chart](../charts/agent/) for single-Application GitOps (`externalPostgres`, `externalRedis` with RFC 3986 percent-encoded secret URLs and cluster-mode guard, top-level `ingress`, `extraResources`, shared labels, and scheduling/metadata controls). [Production guide](production.md)
+- [x] Add an opt-in, cleanly isolated Redis Cluster adapter for Aegra (`apps/api/aegra/redis_cluster.py`, enabled via `REDIS_CLUSTER_MODE=true`) without affecting local or standalone/Sentinel runtimes.
+- [x] Add an isolated guest view (`guest.enabled`) that proxies guest traffic to an in-memory offline server with no storage, secrets, or egress, keeps guest state out of browser storage, and hides the access-token form at public addresses when another sign-in method exists. [OIDC and guest guide](oidc.md)
 
 ## Replica cancellation check
 

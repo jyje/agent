@@ -63,6 +63,9 @@
 - [x] 선택적 FastAPI OIDC 로그인 플러그인, Next.js·Vue 로그인 화면, Helm 차트 설정과 authentik 구성 가이드를 추가했습니다. [OIDC 가이드](oidc-ko.md)
 - [x] 모델 우선 탐색과 사용자별 공급자 설정, 설정 화면의 서버 모델 선택·탐색 편집과 Helm 공급자 설정을 추가했습니다. [공급자 안내](providers-ko.md)
 - [x] 공식 shadcn 컴포넌트로 응답을 렌더링하고 이미지·YouTube 임베드를 지원하며, 모든 갤러리 탭의 단일 대화 리플레이와 분리된 테스트 워크스페이스 기반의 Tests 탭을 추가했습니다.
+- [x] 단일 Argo CD Application GitOps에 맞춰 [Helm 차트](../charts/agent/)를 표준화했습니다(`externalPostgres`, RFC 3986 퍼센트 인코딩 시크릿 URL과 클러스터 모드 가드를 지원하는 `externalRedis`, 최상위 `ingress`, `extraResources`, 공통 라벨, 스케줄링·메타데이터 제어). [운영 배포 가이드](production-ko.md)
+- [x] 로컬·단독·Sentinel 런타임에 영향을 주지 않도록 분리된 Aegra용 선택적 Redis Cluster 어댑터(`apps/api/aegra/redis_cluster.py`, `REDIS_CLUSTER_MODE=true`로 활성화)를 추가했습니다.
+- [x] 저장소·시크릿·외부 연결이 없는 인메모리 오프라인 서버로 게스트 트래픽을 격리 프록시하고, 브라우저 저장소에 게스트 상태를 남기지 않으며, 다른 로그인 수단이 있는 공개 주소에서 액세스 토큰 폼을 숨기는 게스트 보기(`guest.enabled`)를 추가했습니다. [OIDC·게스트 가이드](oidc-ko.md)
 
 ## 복제본 취소 검증
 
