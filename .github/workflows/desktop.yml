@@ -1,5 +1,7 @@
 name: Desktop
 
+# Automatic push/pull_request triggers are paused due to repeated GitHub-hosted
+# macOS ARM64 runner queue timeouts (tracked in #12). Run manually via workflow_dispatch.
 on:
   workflow_dispatch:
     inputs:
@@ -7,24 +9,6 @@ on:
         description: Also build the Windows installer on a GitHub-hosted runner.
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths: &paths
-      - .github/workflows/desktop.yml
-      - apps/api/fastapi/**
-      - apps/ui/tauri/**
-      # The installer bundles the Vue UI and the workspace packages it imports.
-      - apps/ui/vue/**
-      - packages/**
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
-      - core/**
-      - scripts/build_sidecar.py
-      - scripts/check_desktop.py
-      - uv.lock
-  pull_request:
-    paths: *paths
 
 permissions:
   contents: read
