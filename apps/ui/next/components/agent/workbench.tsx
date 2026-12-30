@@ -197,6 +197,10 @@ export function Workbench({ initialView = "home", initialSessionId }: { initialV
             aria-controls="navigation" onClick={() => { setRail(!rail); focusRail(!rail); }}><PanelLeft /></Button>
           <div className="workbench-current"><ViewIcon aria-hidden="true" /> {t[view]}</div>
           {currentRun && view === "sessions" && <RunStatus t={t} status={currentRun.status} />}
+          {ui.auth?.guest && <div className="workbench-guest">
+            <span>{t.guestView}<small>{t.guestNotSaved}</small></span>
+            <Button variant="outline" size="sm" onClick={() => void controller.current?.signOut()}>{t.signIn}</Button>
+          </div>}
           <Button variant="ghost" size="icon" aria-label={t.shortcuts} popoverTarget="shortcuts"><Keyboard /></Button>
           <div id="shortcuts" popover="auto" className="workbench-keys">
             <strong>{t.shortcuts}</strong>
@@ -211,7 +215,7 @@ export function Workbench({ initialView = "home", initialSessionId }: { initialV
         </div> : view === "observe" ? <div className="workbench-page">
           <Observability ui={ui} api={controller.current} t={t} focus={inspectId} onOpen={openSession} />
         </div> : view === "gallery" ? <div className="workbench-page">
-          <Gallery />
+          {ui.loaded && <Gallery />}
         </div> : <div className="workbench-body" data-mode={kind}>
           <div className="workbench-flow" data-empty={!timeline.length}>
             <div className="min-h-0 flex-1">

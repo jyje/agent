@@ -1,5 +1,5 @@
 import { createClient, isTerminal, type Run } from "./index";
-import { galleryArchive, type GalleryRecording } from "./gallery-recordings";
+import { galleryArchive, recordingStorage, type GalleryRecording } from "./gallery-recordings";
 
 const legacyTurns = [
   { title: "Remember the document", prompt: "Remember this document title: LAN deployment guide" },
@@ -94,7 +94,7 @@ export const chatPlayback: GalleryPlaybackOptions = {
 
 function restoreRecording({ key, scenarios, legacy = scenarios, latest }: GalleryPlaybackOptions): SavedPlayback | undefined {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = recordingStorage().getItem(key);
     if (!raw) return;
     const saved = JSON.parse(raw) as SavedPlayback;
     const list = (items?: readonly Scenario[]) => JSON.stringify(items?.map(({ id, prompt }) => [id, prompt]));
@@ -147,7 +147,7 @@ export function createGalleryPlayback(connection: string | ReturnType<typeof cre
 
   function persist() {
     try {
-      localStorage.setItem(key, JSON.stringify(snapshot()));
+      recordingStorage().setItem(key, JSON.stringify(snapshot()));
       recording = turns.some(turn => turn.frames.length) ? "saved" : "empty";
     } catch {
       recording = "unavailable";

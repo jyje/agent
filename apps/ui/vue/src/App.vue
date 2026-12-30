@@ -233,6 +233,10 @@ function useExample(text: string) {
           aria-controls="navigation" @click="toggleRail"><PanelLeft /></Button>
         <div class="workbench-current"><component :is="viewIcons[view]" aria-hidden="true" /> {{ t[view] }}</div>
         <span v-if="currentRun && view === 'sessions'" class="workbench-status" :data-status="currentRun.status" role="status">{{ t[currentRun.status] }}</span>
+        <div v-if="ui.auth?.guest" class="workbench-guest">
+          <span>{{ t.guestView }}<small>{{ t.guestNotSaved }}</small></span>
+          <Button variant="outline" size="sm" @click="workbench?.signOut()">{{ t.signIn }}</Button>
+        </div>
         <Button variant="ghost" size="icon" :aria-label="t.shortcuts" popovertarget="shortcuts"><Keyboard /></Button>
         <div id="shortcuts" popover="auto" class="workbench-keys">
           <strong>{{ t.shortcuts }}</strong>
@@ -254,7 +258,7 @@ function useExample(text: string) {
         <Observability :ui="ui" :api="workbench" :t="t" :focus="inspectId" @open="openSession" />
       </div>
       <div v-else-if="view === 'gallery'" class="workbench-page">
-        <Gallery />
+        <Gallery v-if="ui.loaded" />
       </div>
       <div v-else class="workbench-body" :data-mode="kind">
         <div class="workbench-flow" :data-empty="ready && !timeline.length">

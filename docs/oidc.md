@@ -68,11 +68,27 @@ To use `allowedUsers` as well, replace the default email mapping with one that r
 
 ## How it behaves
 
-- `AGENT_USER_TOKENS` and `AGENT_API_TOKEN` keep working next to OIDC. Scripts and the TUI send a bearer token, and the sign-in page shows both options.
+- `AGENT_USER_TOKENS` and `AGENT_API_TOKEN` keep working next to OIDC. Scripts and the TUI send a bearer token. The sign-in page shows the access token form only at a local address, or when there is no other way to sign in. This hides the form and does not turn the tokens off.
 - Each account owns its sessions by issuer and subject. A new name or email keeps the data. Data from access token users or anonymous browsers does not move to the OIDC account.
 - The API verifies the ID token's signature, issuer, audience, expiry and nonce, and uses PKCE. It does not store the provider's tokens.
 - Signing out ends the session here. The user stays signed in at the provider.
 - Access is checked at sign-in. Removing a user at the provider takes effect when the session ends.
+
+## Guest view
+
+Set `guest.enabled: true` in the chart to add a "Continue as a guest" button to the sign-in page. Guests can chat, run workflows and play the Gallery with the offline model. Provider settings, device logins and runtime settings need an account.
+
+Nothing a guest does is stored:
+
+- The API passes a guest's requests to a separate server, `agent-guest`, before any route or the store sees them.
+- That server keeps runs in memory for up to an hour. It refuses to start when it has a database address, a state file, a sign-in secret or a trace exporter.
+- In the chart its pod gets no Secret, has a read-only file system, and a NetworkPolicy blocks every outgoing connection. The policy needs a CNI that enforces it.
+- The browser keeps a guest's sessions, ratings and Gallery recordings in memory only.
+- The usual access logs remain, with request paths and addresses. Prompts and replies are not logged.
+
+Runs disappear when the guest pod restarts. It has one replica, because runs live in its memory.
+
+To try it locally, start a second API with `AGENT_GUEST_SERVER=1 AGENT_STATE_PATH=none AGENT_EXECUTION_MODE=local LLM_PROVIDER=fake` and set `AGENT_GUEST_URL` to its address on the first one. The button appears only when a sign-in method is configured.
 
 ## Add another method
 

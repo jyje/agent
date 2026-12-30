@@ -85,7 +85,7 @@ const features = computed(() => [
                 ? (ui.runtime?.remote_version || ui.server?.remote_version
                     ? `${t.runtimeRemote} (Aegra v${ui.runtime?.remote_version || ui.server?.remote_version})`
                     : t.homeManagedAegra)
-                : t.homeDirectSqlite
+                : ui.auth?.guest ? t.homeGuestRuntime : t.homeDirectSqlite
             }}
           </small>
         </div>

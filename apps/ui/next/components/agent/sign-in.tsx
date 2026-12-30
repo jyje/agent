@@ -16,7 +16,12 @@ export function SignIn({ ui, api, t }: { ui: PersonalState; api?: Personal; t: C
       {error && <p role="alert">{t.signInErrors[error] ?? error}</p>}
       {methods.map((method, index) => <Fragment key={method.id}>
         {index > 0 && <div className="agent-sign-in-or">{t.signInOr}</div>}
-        {method.url
+        {method.id === "guest"
+          ? <div className="agent-sign-in-guest">
+              <Button type="button" variant="outline" size="lg" disabled={busy} onClick={() => void api?.enterGuest()}>{t.guestEnter}</Button>
+              <small>{t.guestHint}</small>
+            </div>
+          : method.url
           ? <Button type="button" size="lg" disabled={busy} onClick={() => api?.startSignIn(method)}>
               {t.signInWith.replace("{name}", method.label || method.id)}
             </Button>

@@ -37,6 +37,7 @@ flowchart LR
 | `GET /sessions` | Lists the caller's persisted threads, ratings, and workspace token/feedback stats |
 | `POST /auth/session` | Exchanges a configured access token for an `HttpOnly` session cookie |
 | `GET /auth/oidc/login`, `GET /auth/oidc/callback` | Sign in with an OpenID Connect provider. Present only when [OIDC](oidc.md) is on |
+| `POST /auth/guest` | Starts the [guest view](oidc.md#guest-view), which stores nothing. Present only when it is on |
 | `POST /auth/logout` | Revokes the active session cookie |
 | `GET /health` | Reports API readiness |
 

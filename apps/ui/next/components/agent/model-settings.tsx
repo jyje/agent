@@ -369,7 +369,7 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
     }
   };
 
-  return <div className="agent-settings-page">
+  const head = <>
       <header className="agent-settings-head">
         <h2>{t.settings}</h2>
         <p>{t.settingsHint}</p>
@@ -379,6 +379,22 @@ export function ModelSettings({ ui, api, t, disabled }: Controls) {
             <option value="en">English</option><option value="ko">한국어</option>
           </select>
         </label>
+  </>;
+
+  // A guest has no account to keep settings in.
+  if (ui.auth?.guest) return <div className="agent-settings-page">
+    {head}
+    <div className="agent-provider">
+      <div className="agent-language">
+        <strong>{t.guestView}</strong>
+        <Button type="button" variant="outline" size="sm" onClick={() => void api?.signOut()}>{t.signIn}</Button>
+      </div>
+      <p>{t.guestNotice}</p>
+    </div>
+  </div>;
+
+  return <div className="agent-settings-page">
+      {head}
         {ui.auth?.required && <div className="agent-provider">
           <div className="agent-language">
             <strong>{t.access}</strong>

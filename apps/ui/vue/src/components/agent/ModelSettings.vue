@@ -214,6 +214,15 @@ function connect(event: Event, provider: StandaloneProvider) {
             <option value="en">English</option><option value="ko">한국어</option>
           </select>
         </label>
+        <!-- A guest has no account to keep settings in. -->
+        <div v-if="ui.auth?.guest" class="agent-provider">
+          <div class="agent-language">
+            <strong>{{ t.guestView }}</strong>
+            <Button type="button" variant="outline" size="sm" @click="api?.signOut()">{{ t.signIn }}</Button>
+          </div>
+          <p>{{ t.guestNotice }}</p>
+        </div>
+        <template v-else>
         <div v-if="ui.auth?.required" class="agent-provider">
           <div class="agent-language">
             <strong>{{ t.access }}</strong>
@@ -414,6 +423,7 @@ function connect(event: Event, provider: StandaloneProvider) {
           <p>{{ t.savedStoreHint }}</p><p>{{ t.safety }}</p>
         </template>
         <p v-if="api?.localDevices">{{ t.deviceStore }}</p>
+        </template>
       <p v-if="ui.error" role="alert">{{ ui.error }}</p>
   </div>
 </template>

@@ -37,6 +37,7 @@ flowchart LR
 | `GET /sessions` | 현재 사용자의 영속 세션 목록, 평가, 누적 토큰·평가 통계를 반환합니다. |
 | `POST /auth/session` | 설정된 접근 토큰을 검증해 `HttpOnly` 세션 쿠키를 발급합니다. |
 | `GET /auth/oidc/login`, `GET /auth/oidc/callback` | OpenID Connect 공급자로 로그인합니다. [OIDC](oidc-ko.md)를 켰을 때만 있습니다. |
+| `POST /auth/guest` | 아무것도 저장하지 않는 [게스트 보기](oidc-ko.md#게스트-보기)를 시작합니다. 켰을 때만 쓸 수 있습니다. |
 | `POST /auth/logout` | 현재 세션 쿠키를 폐기합니다. |
 | `GET /health` | API 준비 상태를 반환합니다. |
 

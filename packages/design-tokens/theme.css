@@ -58,6 +58,10 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
 .agent-sign-in-card button { white-space: normal; height: auto; min-height: 2.5rem; }
 .agent-sign-in-or { display: flex; align-items: center; gap: .75rem; font-size: .8rem; color: var(--color-muted-foreground); }
 .agent-sign-in-or::before, .agent-sign-in-or::after { content: ""; flex: 1; border-top: 1px solid var(--color-border); }
+.agent-sign-in-guest { display: grid; gap: .5rem; }
+.agent-sign-in-guest small { text-align: center; text-wrap: balance; word-break: keep-all; font-size: .8rem; line-height: 1.5; color: var(--color-muted-foreground); }
+.workbench-guest { display: flex; align-items: center; gap: .6rem; font-size: .8rem; font-weight: 550; white-space: nowrap; }
+.workbench-guest small { margin-left: .4rem; font-size: .75rem; font-weight: 400; color: var(--color-muted-foreground); }
 .agent-sign-in .agent-language { font-size: .85rem; color: var(--color-muted-foreground); }
 .agent-home, .agent-settings-page {
   width: min(100%, 64rem);
@@ -530,6 +534,7 @@ footer > .todo-artifact { margin: 0 0 -.35rem; padding-bottom: .8rem; border-bot
   .workbench-current { padding-left: .45rem; font-size: .85rem; }
   .workbench-top:has([role="status"]) [aria-label="Keyboard shortcuts"] { display: none; }
   .workbench-top [role="status"] { max-width: 6rem; white-space: normal; font-size: .68rem; }
+  .workbench-guest small { display: none; }
 }
 
 /* The rail moves at its full width. Its children never reflow mid-transition. */
