@@ -89,7 +89,7 @@ jobs:
       contents: read
       packages: write
     env:
-      VERSION: 0.2.${{ github.run_number }}-build.${{ github.run_attempt }}
+      VERSION: 0.2.${{ github.run_number }}
       REGISTRY: ghcr.io/${{ github.repository_owner }}/charts
     steps:
       - uses: actions/checkout@v7
@@ -102,6 +102,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # A rerun keeps its version, so leave a chart that is already out as it is.
+          if published=$(helm show chart "oci://$REGISTRY/agent" --version "$VERSION" 2>/dev/null); then
+            grep -Fx "appVersion: $GITHUB_SHA" <<< "$published"
+            echo "Already published oci://$REGISTRY/agent $VERSION ($GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           helm push "agent-$VERSION.tgz" "oci://$REGISTRY"
           helm pull "oci://$REGISTRY/agent" --version "$VERSION" -d "$RUNNER_TEMP"
           cmp "agent-$VERSION.tgz" "$RUNNER_TEMP/agent-$VERSION.tgz"
