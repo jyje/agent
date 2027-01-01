@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
-import { createPersonal, defaults, discoveryChange, inference, providerMark, reconnectNotice, runMetaDetails, runModelMeta, spanTree, traceUsage, visibleMethods, workspaceSummary } from "./personal";
+import { authLocked, authPending, createPersonal, defaults, discoveryChange, inference, providerMark, reconnectNotice, runMetaDetails, runModelMeta, spanTree, traceUsage, visibleMethods, workspaceSummary } from "./personal";
 import { galleryArchive, keepRecordingsInMemory } from "./gallery-recordings";
 import { attachmentPrompt, promptParts, readAttachments, submitStatus } from "./index";
 
@@ -40,6 +40,55 @@ test("an unreachable API is explained instead of showing the browser's fetch err
   await ui.connect("codex", "", true);
   assert.equal(f.state().connections.codex?.error, "Could not reach the API. Check that it is running, then retry.");
   ui.close();
+});
+
+test("only the sign-in check leaves the browser before the server answers", async t => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const saved = JSON.stringify({ sessions: [{ id, title: "Private title", runs: [id] }], ratings: {}, locale: "ko" });
+  const stored = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value),
+  } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "localStorage"); });
+
+  async function visit(answer: () => Response) {
+    stored.set("agent:personal:v1", saved);
+    const f = fixture();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const paths: string[] = [];
+    globalThis.fetch = (async (path: string) => {
+      paths.push(path);
+      if (!path.endsWith("/providers/default")) return Response.json({ detail: "Authentication required." }, { status: 401 });
+      await held;
+      return answer();
+    }) as typeof fetch;
+    const api = f.open();
+    const opened = api.open(id);
+    const connected = api.connect("codex", "", true);
+    assert.equal(await api.start("chat", "blocked"), false);
+    await wait(20);
+    assert.deepEqual(paths, ["/api/providers/default"]);
+    assert.deepEqual([authPending(f.state()), f.state().sessions, f.state().locale], [true, [], "ko"]);
+    assert.equal(stored.get("agent:personal:v1"), saved);
+    release();
+    await Promise.all([opened, connected]);
+    await wait(20);
+    api.close();
+    return { state: f.state(), paths: paths.slice(1) };
+  }
+
+  const locked = await visit(() => Response.json({ managed: true, persistent: true, auth_required: true, authenticated: false }));
+  assert.equal(authLocked(locked.state), true);
+  assert.deepEqual(locked.state.sessions, []);
+  assert.equal(locked.paths.some(path => /sessions|runs|catalog|runtime/.test(path)), false);
+
+  const offline = await visit(() => { throw new TypeError("Failed to fetch"); });
+  assert.deepEqual([offline.state.loaded, authPending(offline.state), offline.state.sessions, offline.paths], [true, true, [], []]);
+
+  // An open server without its own storage still gets the sessions that this browser kept.
+  const open = await visit(() => Response.json({ managed: false }));
+  assert.equal(open.state.sessions[0]?.title, "Private title");
 });
 
 test("reload restores only the chosen local Codex model and never submits a prompt", async () => {

@@ -6,7 +6,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PanelLeft, Keyboard, Activity, Settings, ThumbsUp, ThumbsDown, ListChecks, WholeWord, FileTextIcon, GitBranchIcon, GitFork, HomeIcon, LayoutGridIcon, PlusIcon, SearchIcon, SparklesIcon } from "@lucide/vue";
 import { focusRail, watchRail, chatSuggestions, pushWorkbenchView, workbenchRoute, type WorkbenchView } from "@workbench/design-tokens/workspace";
 import { chatWorkflow, liveWorkflow } from "@workbench/design-tokens/workflow";
-import { authLocked, reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
+import { authLocked, authPending, reconnectNotice, reconnecting, inference, createPersonal, defaults, type Personal } from "@workbench/api-client/personal";
 import { copy, exampleHint } from "@workbench/design-tokens/locale";
 import PromptInput from "@/components/agent/PromptInput.vue";
 import ModelSettings from "@/components/agent/ModelSettings.vue";
@@ -14,6 +14,7 @@ import Observability from "@/components/agent/Observability.vue";
 import Gallery from "@/components/agent/Gallery.vue";
 import HomeDashboard from "@/components/agent/HomeDashboard.vue";
 import SessionRow from "@/components/agent/SessionRow.vue";
+import AuthPending from "@/components/agent/AuthPending.vue";
 import SignIn from "@/components/agent/SignIn.vue";
 import TodoArtifact from "@/components/agent/TodoArtifact.vue";
 import ToolTrace from "@/components/agent/ToolTrace.vue";
@@ -102,6 +103,11 @@ async function connect() {
   }
 }
 
+function retryConnection() {
+  if (ready.value) location.reload();
+  else void connect();
+}
+
 const kind = ref<Kind>("chat");
 const prompt = ref("");
 const sessionQuery = ref("");
@@ -177,7 +183,9 @@ function useExample(text: string) {
 </script>
 
 <template>
-  <SignIn v-if="authLocked(ui)" :ui="ui" :api="workbench" :t="t" />
+  <AuthPending v-if="authPending(ui)" :loading="isTauri() ? t.startup : t.loading"
+    :error="startupError || (ui.loaded ? t.unreachable : '')" :busy="starting" :t="t" @retry="retryConnection" />
+  <SignIn v-else-if="authLocked(ui)" :ui="ui" :api="workbench" :t="t" />
   <main v-else class="workbench" :data-rail="rail">
     <a href="#workspace-content" class="workspace-skip">{{ t.skip }}</a>
     <aside @keydown.esc="!$event.defaultPrevented && toggleRail()" id="navigation" :inert="!rail" class="workbench-rail flex flex-col gap-3 px-4 py-3 min-[761px]:gap-5 min-[761px]:px-5 min-[761px]:py-6">
@@ -248,10 +256,6 @@ function useExample(text: string) {
         <HomeDashboard :ui="ui" :t="t" :ready="ready" @navigate="show" @new-session="newSession" @open-session="openSession" />
       </div>
       <div v-else-if="view === 'settings'" class="workbench-page">
-        <div v-if="!ready" role="status" class="mx-auto flex w-full max-w-[46rem] flex-wrap items-center gap-3 px-6 pt-4 text-sm">
-          <p :class="{ 'text-destructive': startupError }">{{ startupError || t.startup }}</p>
-          <Button v-if="startupError" variant="outline" size="sm" :disabled="starting" @click="connect">{{ t.retryConnection }}</Button>
-        </div>
         <ModelSettings :ui="ui" :api="workbench" :t="t" :disabled="!ready || state.busy || active" />
       </div>
       <div v-else-if="view === 'observe'" class="workbench-page">
@@ -264,11 +268,7 @@ function useExample(text: string) {
         <div class="workbench-flow" :data-empty="ready && !timeline.length">
           <MessageScrollerProvider auto-scroll>
             <div class="min-h-0 flex-1">
-              <div v-if="!ready" class="grid h-full place-content-center gap-3 px-6 text-center" role="status">
-                <p>{{ startupError || t.startup }}</p>
-                <Button v-if="startupError" variant="outline" :disabled="starting" @click="connect">{{ t.retryConnection }}</Button>
-              </div>
-              <div v-else-if="!timeline.length" class="workbench-empty">
+              <div v-if="!timeline.length" class="workbench-empty">
                 <div class="workbench-welcome">
                   <span class="workbench-emblem" aria-hidden="true">
                     <i v-for="n in 36" :key="n" :style="{ transform: `rotate(${(n - 1) * 5}deg)` }" />

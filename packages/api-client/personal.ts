@@ -340,6 +340,15 @@ function readMigratedStorage(storage: Storage, key: string, legacyKey: string): 
   return null;
 }
 
+// No user data may load or show before the server says whether this browser has to sign in. An
+// unreachable server never answers, so this stays true and the apps offer a retry instead.
+export function authPending(ui: PersonalState) {
+  return !ui.auth;
+}
+
+// The only request that leaves the browser before the sign-in state is known. It returns no user data.
+const signInCheck = "/providers/default";
+
 export function authLocked(ui: PersonalState) {
   return !!ui.auth?.required && !ui.auth.authenticated;
 }
@@ -450,7 +459,12 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   let requestedSessionId = "";
   let resolveBootstrap!: () => void;
   const bootstrapReady = new Promise<void>(resolve => { resolveBootstrap = resolve; });
+  // Resolves when the server has said who the user is, or when it is clear that it will not.
+  let resolveAuth!: () => void;
+  const authAnswered = new Promise<void>(resolve => { resolveAuth = resolve; });
+  const barred = () => closed || authPending(ui) || authLocked(ui);
   const finishBootstrap = () => {
+    resolveAuth();
     if (!bootstrapped) {
       bootstrapped = true;
       update({ loaded: true });
@@ -463,6 +477,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   const keys = new Map<ModelChoice, string>();
   const attempts = new Map<string, number>();
   const persistLocal = () => {
+    // Until then the saved sessions are still only in the browser, and this would erase them.
+    if (authPending(ui)) return;
     const payload = ui.server?.persistent || ui.auth?.required || ui.auth?.guest
       ? { locale: ui.locale }
       : { sessions: ui.sessions, ratings: ui.ratings, locale: ui.locale };
@@ -471,16 +487,21 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
   const update = (changes: Partial<PersonalState>) => {
     if (closed) return;
     ui = { ...ui, ...changes };
+    if (changes.auth) resolveAuth();
     onChange(ui);
     if (changes.sessions || changes.ratings || changes.locale || changes.server || changes.auth) {
       persistLocal();
     }
   };
-  try {
-    const raw = readMigratedStorage(localStorage, storageKey, legacyStorageKey);
-    const { sessions = [], ratings = {}, locale } = JSON.parse(raw || "{}");
-    ui = { ...ui, sessions, ratings, locale: locale === "ko" ? "ko" : "en" };
-  } catch {}
+  const readLocal = (): Partial<Pick<PersonalState, "sessions" | "ratings" | "locale">> => {
+    try {
+      return JSON.parse(readMigratedStorage(localStorage, storageKey, legacyStorageKey) || "{}") ?? {};
+    } catch {
+      return {};
+    }
+  };
+  // Saved session titles are the user's data, so they wait for the sign-in check.
+  ui = { ...ui, locale: readLocal().locale === "ko" ? "ko" : "en" };
   // Private network addresses are always trusted.
   if (privateOrigin) ui.trustPrivateHttp = true;
   // Remember only the chosen model ID for this tab. Never persist a grant or API key.
@@ -502,6 +523,11 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
     local = false,
     method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   ): Promise<T> {
+    // The sign-in check goes first. Everything else waits, and is never sent without an answer.
+    if (authPending(ui) && path !== signInCheck) {
+      await authAnswered;
+      if (authPending(ui)) throw new Error("Could not reach the API. Check that it is running, then retry.");
+    }
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = "Bearer " + token;
     if (key) headers["X-Agent-Key"] = key;
@@ -632,7 +658,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
 
   const restoreSelection = ui.reconnect;
   const signInError = takeSignInError();
-  void request<NonNullable<PersonalState["server"]>>("/providers/default").then(async server => {
+  void request<NonNullable<PersonalState["server"]>>(signInCheck).then(async server => {
     if (closed) {
       finishBootstrap();
       return;
@@ -646,11 +672,13 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       ...(server.authenticated === false && signInError ? { error: signInError } : {}),
     };
     keepRecordingsInMemory(!!server.guest);
+    // A server that stores sessions sends them itself. Only an open one without storage uses the browser's.
+    const { sessions = [], ratings = {} } = auth.required || server.guest || server.persistent ? {} : readLocal();
     if (server.guest) {
       update({ server, auth, sessions: [], ratings: {}, stats: undefined, models: guestModels, connections: {} });
       choose(fake);
     } else if (server.managed) {
-      update({ server, auth, models: [serverDefault], connections: {} });
+      update({ server, auth, sessions, ratings, models: [serverDefault], connections: {} });
       choose(serverDefault);
       if (auth.authenticated) {
         void refreshRuntime();
@@ -663,7 +691,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       update({
         server,
         auth,
-        ...(auth.required && !auth.authenticated ? { sessions: [], ratings: {}, stats: undefined } : {}),
+        sessions,
+        ratings,
       });
       if (auth.authenticated) void refreshRuntime();
       if (server.persistent && auth.authenticated) {
@@ -972,6 +1001,8 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
 
   async function open(id: string) {
     requestedSessionId = id;
+    await authAnswered;
+    if (barred()) return false;
     if (!bootstrapped && !ui.sessions.some(s => s.id === id)) {
       await bootstrapReady;
     }
@@ -1179,7 +1210,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       update({ error: "" });
     },
     async start(kind: Kind, prompt: string) {
-      if (ui.reconnect || authLocked(ui)) return false;
+      if (ui.reconnect || barred()) return false;
       const started = await client.start(kind, prompt);
       // A refused run may mean that the session ended. This request shows the sign-in page if so.
       if (!started && ui.auth?.required) void syncSessions();
@@ -1187,7 +1218,7 @@ export function createPersonal(base: string, onRun: (state: WorkbenchState) => v
       return started;
     },
     decide(approved: boolean) {
-      if (authLocked(ui) || (approved && ui.reconnect)) return Promise.resolve(false);
+      if (barred() || (approved && ui.reconnect)) return Promise.resolve(false);
       return client.decide(approved);
     },
     setLocale(locale: PersonalState["locale"]) { update({ locale }); },
