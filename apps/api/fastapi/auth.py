@@ -16,6 +16,7 @@ LEGACY_SESSION_COOKIE = "orbit_session"
 SESSION_MAX_AGE = 60 * 60 * 24 * 90
 _COOKIE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 _SAFE_USER = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_FALSEY = {"0", "false", "no", "off"}
 
 
 @dataclass(frozen=True)
@@ -52,8 +53,15 @@ def token_digest(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def token_auth_enabled() -> bool:
+    """Return whether access-token sign-in and Bearer tokens are allowed on this server."""
+    return os.getenv("AGENT_TOKEN_AUTH_ENABLED", "").strip().lower() not in _FALSEY
+
+
 def configured_tokens() -> dict[str, str]:
     """Parse AGENT_USER_TOKENS (JSON object or 'alice=secret,bob=secret') and AGENT_API_TOKEN."""
+    if not token_auth_enabled():
+        return {}
     mapping: dict[str, str] = {}
     raw_users = os.getenv("AGENT_USER_TOKENS", "").strip()
     if raw_users:

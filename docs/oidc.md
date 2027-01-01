@@ -68,7 +68,7 @@ To use `allowedUsers` as well, replace the default email mapping with one that r
 
 ## How it behaves
 
-- `AGENT_USER_TOKENS` and `AGENT_API_TOKEN` keep working next to OIDC. Scripts and the TUI send a bearer token. The sign-in page shows the access token form only at a local address, or when there is no other way to sign in. This hides the form and does not turn the tokens off.
+- `AGENT_USER_TOKENS` and `AGENT_API_TOKEN` keep working next to OIDC. Scripts and the TUI send a bearer token. The sign-in page shows the access token form only at a local address, or when there is no other way to sign in. This hides the form and does not turn the tokens off. To block access tokens completely on the server (login route, bearer tokens and existing token cookies, even if the secret still holds `AGENT_USER_TOKENS`), set `AGENT_TOKEN_AUTH_ENABLED=false`.
 - Each account owns its sessions by issuer and subject. A new name or email keeps the data. Data from access token users or anonymous browsers does not move to the OIDC account.
 - The API verifies the ID token's signature, issuer, audience, expiry and nonce, and uses PKCE. It does not store the provider's tokens.
 - Signing out ends the session here. The user stays signed in at the provider.

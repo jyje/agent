@@ -377,6 +377,40 @@ def test_oidc_satisfies_the_production_auth_requirement(provider, monkeypatch):
     run(scenario)
 
 
+def test_token_auth_env_flag_blocks_all_token_access(provider, monkeypatch):
+    monkeypatch.setenv("AGENT_USER_TOKENS", "ci=token-ci")
+    monkeypatch.setenv("AGENT_REQUIRE_AUTH", "1")
+    enable(provider)
+
+    async def scenario(api):
+        # Issue a valid token session cookie first while token auth is still enabled.
+        login = await api.post("/auth/session", json={"token": "token-ci"})
+        assert login.status_code == 200
+        assert (await api.get("/sessions")).json()["user"] == "ci"
+
+        # Disabling token auth blocks the login route, Bearer headers, and existing token cookies.
+        monkeypatch.setenv("AGENT_TOKEN_AUTH_ENABLED", "false")
+        info = (await api.get("/providers/default")).json()
+        assert [method["id"] for method in info["sign_in_methods"]] == ["oidc"]
+        assert (await api.post("/auth/session", json={"token": "token-ci"})).status_code == 409
+        assert (
+            await api.get("/sessions", headers={"Authorization": "Bearer token-ci"})
+        ).status_code == 401
+        assert (await api.get("/sessions")).status_code == 401
+
+        # OIDC sign-in keeps working when token auth is disabled.
+        await sign_in(api, provider)
+        assert (await api.get("/sessions")).json()["user"] == "alice"
+
+    run(scenario)
+
+    # Without another sign-in method, AGENT_REQUIRE_AUTH still fails closed at startup.
+    auth._plugins.clear()
+    monkeypatch.setenv("AGENT_TOKEN_AUTH_ENABLED", "0")
+    with pytest.raises(RuntimeError, match="AGENT_USER_TOKENS"):
+        run(lambda api: api.get("/health"))
+
+
 @pytest.mark.parametrize("path", [
     "//evil.test", "/\\evil.test", "https://evil.test", "/a\\b", "/\t/evil.test", "", "/" + "a" * 1024,
 ])
