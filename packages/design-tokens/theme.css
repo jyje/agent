@@ -58,6 +58,30 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sa
 .agent-sign-in-card button { white-space: normal; height: auto; min-height: 2.5rem; }
 .agent-sign-in-or { display: flex; align-items: center; gap: .75rem; font-size: .8rem; color: var(--color-muted-foreground); }
 .agent-sign-in-or::before, .agent-sign-in-or::after { content: ""; flex: 1; border-top: 1px solid var(--color-border); }
+.agent-auth-failed { text-align: center; color: var(--color-muted-foreground); }
+.agent-auth-failed .workbench-logo { width: 2.75rem; height: 2.75rem; border-radius: .6rem; }
+.agent-auth-failed p { margin: 0; }
+/* Empty boxes in the shape of the workspace. They hold no text, names or counts. */
+.agent-skeleton { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); height: 100dvh; overflow: hidden; }
+.agent-skeleton i { display: block; height: 1rem; border-radius: .5rem; background: var(--color-secondary); }
+.agent-skeleton-rail { display: grid; align-content: start; gap: 1.5rem; padding: 1.75rem 1.5rem; background: linear-gradient(170deg, #301c2b, #231620 65%); }
+.agent-skeleton-rail i { background: #ffffff1a; }
+.agent-skeleton-rail i:first-child { height: 2rem; }
+.agent-skeleton-rail i:nth-child(even) { width: 70%; }
+.agent-skeleton-top { display: flex; align-items: center; min-height: 4rem; padding: .75rem 1.35rem; border-bottom: 1px solid var(--color-border); }
+.agent-skeleton-top i { width: 9rem; }
+.agent-skeleton-body { display: grid; gap: 1.1rem; width: min(100%, 48rem); margin: 0 auto; padding: 2.5rem 1.5rem; }
+.agent-skeleton-body i:nth-child(3n) { width: 60%; }
+.agent-skeleton-body i:first-child { height: 7rem; border-radius: 1rem; }
+@media (max-width: 760px) {
+  .agent-skeleton { grid-template-columns: minmax(0, 1fr); }
+  .agent-skeleton-rail { display: none; }
+  .agent-skeleton-top { min-height: 3rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agent-skeleton i { animation: agent-skeleton 1.4s ease-in-out infinite alternate; }
+}
+@keyframes agent-skeleton { to { opacity: .45; } }
 .agent-sign-in-guest { display: grid; gap: .5rem; }
 .agent-sign-in-guest small { text-align: center; text-wrap: balance; word-break: keep-all; font-size: .8rem; line-height: 1.5; color: var(--color-muted-foreground); }
 .workbench-guest { display: flex; align-items: center; gap: .6rem; font-size: .8rem; font-weight: 550; white-space: nowrap; }
