@@ -24,6 +24,8 @@ To help triage the issue quickly, please include:
 - Minimal reproduction steps or a proof of concept
 - Expected vs. actual behavior and potential security impact
 
+Leave out real tokens, API keys and other people's data. Test on your own copy, not on a deployment that someone else runs.
+
 ### What to Expect
 
 - **Acknowledgement:** within 5 business days of your report.
